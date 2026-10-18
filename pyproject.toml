@@ -1,0 +1,19 @@
+[build-system]
+requires = ["maturin>=1.7,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "vpipe"
+version = "0.1.0"
+description = "Zero-Copy Unix Video Pipeline with Shared Memory & Tinygrad ONNX"
+requires-python = ">=3.10"
+dependencies = [
+    "orjson>=3.10",
+    "numpy>=1.26",
+    "tinygrad",
+]
+
+[tool.maturin]
+manifest-path = "crates/vpipe-py/Cargo.toml"
+python-source = "python"
+module-name = "vpipe._core"
