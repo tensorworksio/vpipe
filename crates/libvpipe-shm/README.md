@@ -1,0 +1,139 @@
+# `libvpipe-shm` — Zero-Copy Ring Buffer in `/dev/shm`
+
+This crate owns the **data plane** of VPipe. It allocates a fixed pool of frame slots in POSIX shared memory (`/dev/shm`) and coordinates the processes of a pipeline without locks, using an atomic reference counter (`AtomicU32`) in each slot header.
+
+It is the **single source of truth** for the binary layout. The Rust CLI tools use it directly, and Python uses the same compiled code through [`vpipe-py`](../vpipe-py/README.md). No other component reimplements the header or the atomics.
+
+---
+
+## Where it sits
+
+```mermaid
+flowchart TB
+    SHM["libvpipe-shm<br/>(ShmArena, SlotHeader)"]
+    CLI["vpipe-cli<br/>vpipe-source, vpipe-tee, vpipe-join, vpipe-sink"]
+    PY["vpipe-py<br/>(vpipe._core.PyShmArena)"]
+    SDK["python/vpipe<br/>(VPipePlugin)"]
+    DEV[("/dev/shm/&lt;name&gt;")]
+
+    CLI -->|"Rust dependency"| SHM
+    PY -->|"Rust dependency"| SHM
+    SDK -->|"import"| PY
+    SHM -->|"mmap"| DEV
+```
+
+---
+
+## Memory layout of an arena
+
+An arena is one file, `/dev/shm/<name>`, of size `num_slots × slot_stride`. Each slot is a 64-byte header followed by the raw pixels.
+
+```text
+slot_stride = 64 + frame_bytes            frame_bytes = H × W × C
+
+offset 0                     slot_stride                 2 × slot_stride
+│                            │                           │
+▼                            ▼                           ▼
+┌────────┬──────────────────┬────────┬──────────────────┬────────┬────── ─ ─
+│ header │ pixels (slot 0)  │ header │ pixels (slot 1)  │ header │  ...
+│  64 B  │  frame_bytes     │  64 B  │  frame_bytes     │  64 B  │
+└────────┴──────────────────┴────────┴──────────────────┴────────┴────── ─ ─
+```
+
+```mermaid
+flowchart LR
+    subgraph ARENA ["/dev/shm/vpipe_cam1 (num_slots × slot_stride bytes)"]
+        direction LR
+        subgraph S0 ["Slot 0"]
+            direction TB
+            H0["SlotHeader<br/>64 B"] --- P0["Pixels<br/>H × W × C bytes"]
+        end
+        subgraph S1 ["Slot 1"]
+            direction TB
+            H1["SlotHeader<br/>64 B"] --- P1["Pixels<br/>H × W × C bytes"]
+        end
+        subgraph SN ["Slot N-1"]
+            direction TB
+            HN["SlotHeader<br/>64 B"] --- PN["Pixels<br/>H × W × C bytes"]
+        end
+        S0 ~~~ S1 ~~~ SN
+    end
+```
+
+### `SlotHeader` (64 bytes, `#[repr(C, align(64))]`)
+
+The header is exactly one CPU cache line, so the atomic counter of one slot never shares a cache line with another slot's header (no *false sharing* between pipeline processes).
+
+| Offset | Size | Field | Type | Meaning |
+| ---: | ---: | :--- | :--- | :--- |
+| 0 | 4 | `ref_count` | `AtomicU32` | 0 = free, > 0 = number of pipeline branches still holding the frame |
+| 4 | 4 | `width` | `u32` | Frame width in pixels |
+| 8 | 4 | `height` | `u32` | Frame height in pixels |
+| 12 | 4 | `channels` | `u32` | Channels per pixel (3 for RGB) |
+| 16 | 8 | `frame_id` | `AtomicU64` | Frame counter |
+| 24 | 8 | `timestamp_ns` | `u64` | Capture time in nanoseconds |
+| 32 | 32 | `_padding` | `[u8; 32]` | Pads the header to 64 bytes |
+
+The payload is raw `uint8` pixels in `HWC` order (RGB), read-only for every downstream stage.
+
+> [!IMPORTANT]
+> Slot headers are only 64-byte aligned when `frame_bytes` is a multiple of 64 (true for common resolutions: 640×480×3, 1280×720×3, 1920×1080×3). This isn't enforced yet. With other sizes, the atomics in later slots end up misaligned.
+
+---
+
+## `ref_count` lifecycle
+
+```mermaid
+stateDiagram-v2
+    [*] --> Free : arena created (ref_count = 0)
+    Free --> InUse : acquire_free_slot() by the source<br/>CAS 0 → 1
+    InUse --> Branched : retain_slot(N-1) by vpipe-tee<br/>fetch_add(N-1)
+    Branched --> InUse : vpipe-join merges N copies<br/>release_slot() × (N-1)
+    InUse --> Free : release_slot() by vpipe-sink<br/>fetch_sub(1), counter reaches 0
+    Free --> Free : release_slot() on a free slot<br/>error "double free"
+```
+
+A typical two-branch frame goes 0 → 1 (source) → 2 (tee) → 1 (join) → 0 (sink).
+
+---
+
+## API
+
+```rust
+use libvpipe_shm::ShmArena;
+
+// Producer side (vpipe-source): create and pre-allocate the arena
+let arena = ShmArena::create("/vpipe_cam1", 32, 1920 * 1080 * 3)?;
+let slot = arena.acquire_free_slot(0).expect("every slot is busy");
+let pixels: *mut u8 = arena.payload_ptr(slot);   // write the frame here
+
+// Consumer side (plugins, sink): open the existing arena once
+let arena = ShmArena::open("/vpipe_cam1", 32, 1920 * 1080 * 3)?;
+let remaining = arena.release_slot(slot)?;      // Ok(0) means the slot is free again
+```
+
+| Method | Used by | Description |
+| :--- | :--- | :--- |
+| `ShmArena::create(name, num_slots, frame_bytes)` | source | Creates (or truncates) `/dev/shm/<name>`, sizes it and maps it read/write |
+| `ShmArena::open(name, num_slots, frame_bytes)` | plugins, sink | Maps an existing arena. Called **once** per process, on the first frame |
+| `header(slot_id) -> &SlotHeader` | all | Reference to the slot header |
+| `payload_ptr(slot_id) -> *mut u8` | all | Raw pointer to the slot pixels |
+| `acquire_free_slot(start_hint) -> Option<usize>` | source | Scans from `start_hint` for a slot with `ref_count == 0` and claims it with a compare-and-swap (0 → 1). Returns `None` when every slot is busy (backpressure) |
+| `retain_slot(slot_id, extra_refs)` | `vpipe-tee` | Adds `extra_refs` readers before fanning out |
+| `release_slot(slot_id) -> Result<u32>` | sink, `vpipe-join` | Decrements `ref_count` and returns the new value. Errors on a double free |
+
+All atomic operations use `AcqRel` ordering, so the pixel writes made before an acquire are visible to every process that later sees the counter.
+
+> [!NOTE]
+> `name` may start with `/` (POSIX style). It is stripped, so `"/vpipe_cam1"` and `"vpipe_cam1"` both map to `/dev/shm/vpipe_cam1`. The file isn't removed when the arena is dropped.
+
+---
+
+## Development
+
+```bash
+cargo test   --package libvpipe-shm
+cargo clippy --package libvpipe-shm -- -D warnings
+```
+
+After any change to the public API, rebuild the Python module (`uv run maturin develop --release`) and update [`vpipe-py`](../vpipe-py/README.md) and `python/vpipe/_core.pyi`. See [`AGENTS.md`](../../AGENTS.md).

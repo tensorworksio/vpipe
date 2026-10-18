@@ -4,16 +4,16 @@ use std::fs::OpenOptions;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
-/// En-tête de 64 octets placé au début de CHAQUE slot dans /dev/shm
+/// 64-byte header placed at the start of EVERY slot in /dev/shm
 #[repr(C, align(64))]
 pub struct SlotHeader {
-    pub ref_count: AtomicU32, // 0 = libre, >0 = en cours de lecture dans le pipe
+    pub ref_count: AtomicU32, // 0 = free, >0 = in flight in the pipeline
     pub width: u32,
     pub height: u32,
     pub channels: u32,
     pub frame_id: AtomicU64,
     pub timestamp_ns: u64,
-    _padding: [u8; 32],       // Complète jusqu'à 64 octets (alignement cache line)
+    _padding: [u8; 32], // Pads up to 64 bytes (cache-line alignment)
 }
 
 pub struct ShmArena {
@@ -30,7 +30,7 @@ impl ShmArena {
         PathBuf::from(format!("/dev/shm/{}", clean))
     }
 
-    /// Crée et pré-alloue le Ring Buffer dans /dev/shm (appelé par vpipe-source)
+    /// Creates and pre-allocates the ring buffer in /dev/shm (called by vpipe-source)
     pub fn create(name: &str, num_slots: usize, frame_bytes: usize) -> Result<Self> {
         let slot_stride = std::mem::size_of::<SlotHeader>() + frame_bytes;
         let total_size = num_slots * slot_stride;
@@ -42,7 +42,7 @@ impl ShmArena {
             .create(true)
             .truncate(true)
             .open(&path)
-            .with_context(|| format!("Impossible de créer {:?}", path))?;
+            .with_context(|| format!("Failed to create {:?}", path))?;
 
         file.set_len(total_size as u64)?;
         let mmap = unsafe { MmapOptions::new().map_mut(&file)? };
@@ -56,7 +56,7 @@ impl ShmArena {
         })
     }
 
-    /// Ouvre un Ring Buffer existant (appelé une seule fois par chaque plugin)
+    /// Opens an existing ring buffer (called once by each plugin)
     pub fn open(name: &str, num_slots: usize, frame_bytes: usize) -> Result<Self> {
         let slot_stride = std::mem::size_of::<SlotHeader>() + frame_bytes;
         let path = Self::shm_path(name);
@@ -65,7 +65,7 @@ impl ShmArena {
             .read(true)
             .write(true)
             .open(&path)
-            .with_context(|| format!("Impossible d'ouvrir {:?}", path))?;
+            .with_context(|| format!("Failed to open {:?}", path))?;
 
         let mmap = unsafe { MmapOptions::new().map_mut(&file)? };
 
@@ -90,7 +90,7 @@ impl ShmArena {
         unsafe { self.mmap.as_ptr().add(offset) as *mut u8 }
     }
 
-    /// Trouve un slot avec ref_count == 0 et le verrouille avec ref_count = 1
+    /// Finds a slot with ref_count == 0 and claims it by setting ref_count = 1
     pub fn acquire_free_slot(&self, start_hint: usize) -> Option<usize> {
         for i in 0..self.num_slots {
             let slot_id = (start_hint + i) % self.num_slots;
@@ -106,16 +106,21 @@ impl ShmArena {
         None
     }
 
-    /// Utilisé par vpipe-tee (MIMO) pour ajouter des lecteurs parallèles
+    /// Used by vpipe-tee (MIMO) to add parallel readers
     pub fn retain_slot(&self, slot_id: usize, extra_refs: u32) {
-        self.header(slot_id).ref_count.fetch_add(extra_refs, Ordering::AcqRel);
+        self.header(slot_id)
+            .ref_count
+            .fetch_add(extra_refs, Ordering::AcqRel);
     }
 
-    /// Utilisé par vpipe-sink ou vpipe-join quand une branche a terminé
+    /// Used by vpipe-sink or vpipe-join when a branch is done
     pub fn release_slot(&self, slot_id: usize) -> Result<u32> {
-        let prev = self.header(slot_id).ref_count.fetch_sub(1, Ordering::AcqRel);
+        let prev = self
+            .header(slot_id)
+            .ref_count
+            .fetch_sub(1, Ordering::AcqRel);
         if prev == 0 {
-            bail!("Double free détecté sur le slot {}", slot_id);
+            bail!("Double free detected on slot {}", slot_id);
         }
         Ok(prev - 1)
     }

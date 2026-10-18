@@ -1,0 +1,44 @@
+# Rust / Cargo
+/target/
+**/*.rs.bk
+Cargo.lock
+
+# Python / uv / Maturin
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.pyd
+*.egg-info/
+.Python
+.venv/
+venv/
+ENV/
+dist/
+build/
+wheels/
+
+# Type checking & Testing caches
+.mypy_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Tinygrad / ONNX models & caches
+*.onnx
+*.pt
+*.safetensors
+.cache/
+
+# Shared Memory dumps or FIFOs in local tests
+*.Arena
+*.fifo
+*.raw
+*.mp4
+
+# VSCode / IDEs
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+.idea/
+*.swp

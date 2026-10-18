@@ -1,20 +1,28 @@
+import ctypes
 import os
 import sys
-import ctypes
-import orjson
+from typing import Any
+
 import numpy as np
+import numpy.typing as npt
+import orjson
+
 from ._core import PyShmArena
 
+Frame = npt.NDArray[np.uint8]
+Meta = dict[str, Any]
+
+
 class VPipePlugin:
-    def __init__(self):
+    def __init__(self) -> None:
         self._arenas: dict[str, PyShmArena] = {}
 
-    def _get_zero_copy_array(self, mem_info: dict) -> np.ndarray:
+    def _get_zero_copy_array(self, mem_info: dict[str, Any]) -> Frame:
         shm_name = mem_info["shm_name"]
         h, w, c = mem_info["shape"]
         frame_bytes = h * w * c
 
-        # Ouvre et mmap l'arène /dev/shm une seule fois au 1er passage
+        # Opens and mmaps the /dev/shm arena only once, on the first frame
         if shm_name not in self._arenas:
             self._arenas[shm_name] = PyShmArena.open(
                 shm_name, mem_info["num_slots"], frame_bytes
@@ -23,16 +31,17 @@ class VPipePlugin:
         arena = self._arenas[shm_name]
         ptr_addr = arena.slot_ptr_addr(mem_info["slot_id"])
 
-        # Crée une vue directe sur le pointeur mémoire (0 copie !)
+        # Creates a direct view over the memory pointer (zero copy)
         c_buf = (ctypes.c_uint8 * frame_bytes).from_address(ptr_addr)
-        return np.ndarray(shape=(h, w, c), dtype=np.uint8, buffer=c_buf)
+        frame: Frame = np.ndarray(shape=(h, w, c), dtype=np.uint8, buffer=c_buf)
+        return frame
 
-    def process_frame(self, frame: np.ndarray, meta: dict) -> dict:
-        """À surcharger dans vos plugins (ex: YOLO, Re-ID, OCR)"""
+    def process_frame(self, frame: Frame, meta: Meta) -> Meta:
+        """Override in your plugins (e.g. YOLO, Re-ID, OCR)"""
         return meta
 
-    def run(self):
-        # Protège le pipe JSONL : redirige tout print() standard vers stderr
+    def run(self) -> None:
+        # Protects the JSONL pipe: redirects every standard print() to stderr
         real_stdout_fd = os.dup(1)
         os.dup2(2, 1)
         pipe_out = os.fdopen(real_stdout_fd, "wb", buffering=0)
@@ -42,8 +51,8 @@ class VPipePlugin:
                 continue
             meta = orjson.loads(raw_line)
             frame_view = self._get_zero_copy_array(meta["memory"])
-            
-            # Exécute la logique du plugin (lecture seule sur frame_view)
+
+            # Runs the plugin logic (read-only access to frame_view)
             updated_meta = self.process_frame(frame_view, meta)
-            
+
             pipe_out.write(orjson.dumps(updated_meta) + b"\n")

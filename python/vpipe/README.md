@@ -1,0 +1,148 @@
+# `python/vpipe` — Python Plugin SDK
+
+This package is what plugin authors import. It provides **`VPipePlugin`**, a base class that turns a single `process_frame()` method into a complete pipeline stage, and re-exports the native **`PyShmArena`** from [`vpipe._core`](../../crates/vpipe-py/README.md). Official ONNX plugins (`vpipe-detect`, `vpipe-reid`, `vpipe-ocr`) running on **Tinygrad** will also live here.
+
+| File | Content |
+| :--- | :--- |
+| `__init__.py` | Public API: `PyShmArena`, `VPipePlugin` |
+| `plugin.py` | `VPipePlugin`: stdio loop, `stdout` protection, zero-copy frame view |
+| `_core.pyi` | Type stub for the compiled Rust module |
+| `_core.*.so` | Compiled Rust module (build output, not committed) |
+| `plugins/` | 🚧 Planned: official Tinygrad ONNX plugins |
+| `tensor_bridge.py` | 🚧 Planned: `/dev/shm` → `tinygrad.Tensor` through `Tensor.from_blob` |
+
+---
+
+## Execution loop of `VPipePlugin.run()`
+
+```mermaid
+flowchart TD
+    START["plugin.run()"] --> DUP["Protect stdout:<br/>real_out = os.dup(1)<br/>os.dup2(2, 1), so print() goes to stderr"]
+    DUP --> READ["read a line from sys.stdin.buffer"]
+    READ --> BLANK{"blank line?"}
+    BLANK -->|"yes"| READ
+    BLANK -->|"no"| PARSE["orjson.loads(line)"]
+    PARSE --> VIEW["_get_zero_copy_array(meta['memory'])<br/>opens the arena on first use, then wraps the slot as an np.ndarray"]
+    VIEW --> PROC["process_frame(frame, meta)<br/>your code: inference, enrich meta"]
+    PROC --> WRITE["real_out.write(orjson.dumps(meta) + newline)"]
+    WRITE --> READ
+    READ -->|"EOF"| END["exit"]
+```
+
+### Why `stdout` is redirected
+
+A stray `printf("Loading model...")` from a C++ library, or a `print()` from your own code, would corrupt the JSONL stream for the next process. So, at startup, `run()`:
+
+1. duplicates the real `stdout` (fd 1) to a private descriptor that only the SDK writes to,
+2. points fd 1 at `stderr` (fd 2).
+
+From then on, any output from any library ends up in the terminal logs, and only valid JSON lines reach the pipe.
+
+### How the frame view is built
+
+On the first frame from a given `shm_name`, the plugin opens the arena with `PyShmArena.open(...)` and caches it. For every frame after that:
+
+```python
+addr = arena.slot_ptr_addr(meta["memory"]["slot_id"])
+buf = (ctypes.c_uint8 * (h * w * c)).from_address(addr)
+frame = np.ndarray(shape=(h, w, c), dtype=np.uint8, buffer=buf)  # no copy
+```
+
+Accessing a frame costs a pointer lookup: no system call and no memory copy.
+
+---
+
+## Writing a plugin
+
+Subclass `VPipePlugin`, override `process_frame`, call `run()`:
+
+```python
+#!/usr/bin/env python3
+from typing import Any
+
+import numpy as np
+
+from vpipe import VPipePlugin
+
+
+class BrightnessPlugin(VPipePlugin):
+    def process_frame(self, frame: np.ndarray, meta: dict[str, Any]) -> dict[str, Any]:
+        meta["brightness"] = float(frame.mean())
+        return meta
+
+
+if __name__ == "__main__":
+    BrightnessPlugin().run()
+```
+
+### The `process_frame` contract
+
+| | |
+| :--- | :--- |
+| **`frame`** | `np.ndarray` of shape `(H, W, C)`, `uint8`, RGB, pointing **into shared memory**. Read it, never write to it: other stages see the same bytes. Copy it (`frame.copy()`) if you need to keep it after returning. |
+| **`meta`** | The parsed JSON line. Add your results (usually in `meta["detections"]`, or in `det["attributes"]` for per-object data) and keep every field you don't know. |
+| **return** | The enriched `meta`. It becomes the next line on `stdout`. |
+| **logging** | `print()` and `logging` are safe. They go to `stderr`. |
+| **slots** | Don't call `release_slot`. That's the sink's job. |
+
+### Running a model with Tinygrad (sketch)
+
+Models are ONNX files, run through Tinygrad so the same plugin works on CUDA, Metal, AMD, OpenCL or CPU. Kernels are compiled on the first frame and cached. With `@TinyJit`, later frames replay the compiled kernels without going through the Python graph again.
+
+```python
+from typing import Any
+
+import numpy as np
+from tinygrad import Tensor
+from tinygrad.nn.onnx import OnnxRunner
+
+from vpipe import VPipePlugin
+
+
+class ReIDPlugin(VPipePlugin):
+    def __init__(self, model_path: str) -> None:
+        super().__init__()
+        self.runner = OnnxRunner(model_path)
+
+    def process_frame(self, frame: np.ndarray, meta: dict[str, Any]) -> dict[str, Any]:
+        for det in meta.get("detections", []):
+            if det["class"] != "person":
+                continue
+            x1, y1, x2, y2 = det["bbox"]
+            crop = frame[y1:y2, x1:x2]                     # still a view, no copy
+            inp = Tensor(preprocess(crop))                 # resize + normalize: your code
+            emb = next(iter(self.runner({"input": inp}).values()))
+            det.setdefault("attributes", {})["reid"] = emb.numpy().ravel().tolist()
+        return meta
+```
+
+`preprocess` stands for model-specific code (resize, normalization, NCHW layout). The planned `tensor_bridge.py` will build a Tinygrad tensor straight from the shared-memory address (`Tensor.from_blob`) to skip the NumPy step.
+
+### Publishing a plugin from another repository
+
+```toml
+[project]
+name = "vpipe-plugin-brightness"
+dependencies = ["vpipe"]
+
+[project.scripts]
+vpipe-brightness = "vpipe_plugin_brightness:main"
+```
+
+After `uv tool install .` (or `pip install`), the `vpipe-brightness` command can go anywhere in a pipeline:
+
+```bash
+vpipe-source --video test.mp4 | vpipe-brightness | vpipe-sink
+```
+
+---
+
+## Development
+
+```bash
+uv run invoke fmt         # isort + black (and rustfmt)
+uv run invoke typecheck   # mypy, strict mode: every function needs full type annotations
+uv run invoke test        # pytest (and cargo test)
+```
+
+If you change the Rust binding, rebuild it (`uv run invoke build`) and update `_core.pyi`. See [`AGENTS.md`](../../AGENTS.md).

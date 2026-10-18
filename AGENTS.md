@@ -1,0 +1,177 @@
+# AGENTS.md — Development Guide & Conventions for `vpipe`
+
+This file defines the architecture rules, tooling, formatting, typing and testing requirements for **every AI agent and human contributor** working on the `vpipe` monorepo. Read it before making any change.
+
+---
+
+## 1. Project map
+
+| Path | Language | What it is | Docs |
+| :--- | :--- | :--- | :--- |
+| `crates/libvpipe-shm/` | Rust | Ring buffer in `/dev/shm`, `SlotHeader`, atomic `ref_count` | [README](./crates/libvpipe-shm/README.md) |
+| `crates/vpipe-py/` | Rust (PyO3) | Native Python module `vpipe._core` | [README](./crates/vpipe-py/README.md) |
+| `crates/vpipe-cli/` | Rust | CLI binaries (`src/bin/*.rs`): `vpipe-sink`, later `vpipe-source`, `vpipe-tee`, `vpipe-join` | [README](./crates/vpipe-cli/README.md) |
+| `python/vpipe/` | Python | Plugin SDK (`VPipePlugin`), type stub `_core.pyi`, later the official plugins | [README](./python/vpipe/README.md) |
+| `tests/` | Python | `pytest` tests (directory to create with the first test) | — |
+| `tasks.py` | Python | invoke tasks: format, lint, type-check, build, test | [§4](#4-task-runner-taskspy) |
+| `Cargo.toml` | — | Rust workspace and shared dependency versions | — |
+| `pyproject.toml` | — | Python package (maturin backend) and the black / isort / mypy / pytest configs | — |
+
+---
+
+## 2. Architecture rules (non-negotiable)
+
+### 2.1 Control plane vs data plane
+
+| Plane | Channel | Rule |
+| :--- | :--- | :--- |
+| **Control** | `stdin` / `stdout` | **JSONL only**: exactly one valid JSON object per line, ending with `\n`. Nothing else ever goes to `stdout`. All logs, warnings and progress output go to `stderr`. |
+| **Data** | `/dev/shm` | Frames live in the POSIX ring buffer managed by `libvpipe-shm`: 64-byte slot headers with an atomic `ref_count` (`AtomicU32`), followed by raw pixels. |
+
+### 2.2 Zero copy
+
+- Plugins read shared memory **read-only**, through a direct pointer (`mmap` → NumPy view / Tinygrad `Tensor.from_blob`).
+- Plugins **only enrich the JSON**. They never modify pixels and never copy whole frames onto the pipe.
+- An arena is mapped **once per process** (on its first frame) and cached. Never map or open it again for each frame.
+
+### 2.3 Slot ownership
+
+- Each reference is released **exactly once**. `retain_slot` and `release_slot` calls must balance across the whole pipeline.
+- Only the source acquires, only `vpipe-tee` retains, and only `vpipe-join` and `vpipe-sink` release.
+- A stage that drops a line before the sink must release that line's slot itself.
+
+### 2.4 Single source of truth
+
+- The binary layout (`SlotHeader`, slot stride) and the atomics exist **only** in `crates/libvpipe-shm`. Python and CLI code call it. They never reimplement offsets or atomic operations.
+- Stages must keep every JSON field they don't recognize.
+
+### 2.5 Deep learning
+
+- Every model is a standard **ONNX** file.
+- Inference runs through **Tinygrad** (`tinygrad.nn.onnx.OnnxRunner` + `@TinyJit`), so plugins stay portable across CUDA, Metal, AMD, OpenCL and CPU.
+
+---
+
+## 3. Dependency management
+
+Never run `pip install` by hand. Python dependencies go through **`uv`**, Rust dependencies through **`cargo`**.
+
+| Task | Command |
+| :--- | :--- |
+| Add a runtime Python dependency | `uv add <package>` |
+| Add a dev-only Python dependency (pytest, linters, …) | `uv add --dev <package>` |
+| Add a Rust dependency to one crate | `cargo add <crate> --package <libvpipe-shm \| vpipe-cli \| vpipe-py>` |
+| Sync the environment after a pull | `uv sync --dev` |
+
+When several crates need the same Rust dependency, declare its version once in `[workspace.dependencies]` of the root `Cargo.toml` and reference it with `<crate>.workspace = true`.
+
+---
+
+## 4. Task runner (`tasks.py`)
+
+Every routine command is wrapped in an [invoke](https://www.pyinvoke.org/) task. **Use the tasks instead of typing the raw commands**, so everyone runs exactly the same checks.
+
+```bash
+uv sync --dev                  # once: virtual env + dev tools (invoke included)
+uv run invoke --list           # list the tasks
+uv run invoke                  # default task: fmt, lint, typecheck, build, test
+```
+
+| Task | What it runs | Modifies files? |
+| :--- | :--- | :---: |
+| `uv run invoke fmt` | `isort` + `black` on Python, `cargo fmt --all` on Rust | ✅ |
+| `uv run invoke fmt --check` | The same, in check mode (prints a diff, fails if anything would change) | — |
+| `uv run invoke lint` | `cargo clippy --workspace --all-targets -- -D warnings` | — |
+| `uv run invoke typecheck` | `mypy python/ tasks.py` (strict) | — |
+| `uv run invoke build [--debug]` | `maturin develop --release` (→ `vpipe._core`) + `cargo build --workspace --release` | build outputs |
+| `uv run invoke test` | `cargo test --workspace` + `pytest` | — |
+| `uv run invoke check` | `fmt --check`, `lint`, `typecheck`, `build`, `test`. Use it in CI and before every commit | — |
+
+When you add a new routine command (a new linter, a benchmark, …), add it as a task in `tasks.py` rather than documenting a raw command.
+
+### Build notes
+
+**Rebuild `vpipe._core` (`uv run invoke build`) after any change in `crates/libvpipe-shm` or `crates/vpipe-py`.** Otherwise Python keeps running the old binary.
+
+---
+
+## 5. Formatting, linting & typing (required before every commit)
+
+Run `uv run invoke fmt`, then `uv run invoke check`.
+
+### Python
+
+- `black` and `isort` use an 88-character line length (`profile = "black"`).
+- `mypy` runs in **strict** mode: every function and method needs complete type annotations (`tasks.py` included).
+- If you change the PyO3 interface (`crates/vpipe-py/src/lib.rs`), you **must** update `python/vpipe/_core.pyi` in the same change.
+
+### Rust
+
+- Code is formatted with `rustfmt` defaults.
+- Clippy warnings are errors. Silence a lint with `#[allow(...)]` only for a confirmed false positive, with a comment explaining why (see `crates/vpipe-py/src/lib.rs`).
+
+---
+
+## 6. Tests
+
+Every new feature, in Rust or Python, needs a unit test.
+
+Run them all with `uv run invoke test`.
+
+| Scope | Runner | Where |
+| :--- | :--- | :--- |
+| Rust (ring buffer, atomics, CLI) | `cargo test --workspace` | `#[cfg(test)]` modules, or `tests/` inside each crate |
+| Python (SDK, zero copy, plugins) | `pytest` | root `tests/` directory |
+
+- Name test arenas `/vpipe_test_*` and **always remove them** from `/dev/shm`, even when a test fails: use a `pytest` fixture with a `finally` block in Python and a `Drop` guard in Rust.
+- Use small frames (e.g. 64×64×3) and few slots to keep tests fast.
+- For CLI binaries, prefer end-to-end tests that pipe JSONL into the binary and check `stdout` and the resulting `ref_count`.
+
+---
+
+## 7. Recipes for common changes
+
+### Adding a CLI binary
+
+1. Create `crates/vpipe-cli/src/bin/vpipe-<name>.rs`. Cargo detects it automatically.
+2. Read JSONL from `stdin`, write JSONL to `stdout`, log with `eprintln!`.
+3. Cache arenas in a `HashMap<String, ShmArena>` keyed by `shm_name`, like `vpipe-sink` does.
+4. Document it in `crates/vpipe-cli/README.md` and in the status table of the root `README.md`.
+
+### Changing `SlotHeader` or the JSONL schema
+
+1. The header must stay exactly **64 bytes**. Adjust `_padding` to compensate.
+2. Update the layout table and the diagrams in `crates/libvpipe-shm/README.md`, and the schema in the root `README.md`.
+3. Bump `vpipe_version` in the protocol, then rebuild both Python and the CLI (`uv run invoke build`). Mixing old and new builds corrupts memory.
+
+### Changing the Python binding
+
+1. Edit `crates/vpipe-py/src/lib.rs`.
+2. Update `python/vpipe/_core.pyi`.
+3. Run `uv run invoke build typecheck`.
+
+### Adding a Python plugin
+
+1. Subclass `vpipe.VPipePlugin` and override `process_frame(frame, meta) -> meta`.
+2. Never write to `frame`. Add results to `meta` (`detections`, `attributes`).
+3. Load the ONNX model once, in `__init__`, not on every frame.
+4. Expose it as a console script in `[project.scripts]` of `pyproject.toml`.
+
+---
+
+## 8. Conventions
+
+- **Language**: code, comments, docs, commit messages and error messages are written in **English**.
+- **Docs**: every important directory has a `README.md` with a description and Mermaid diagrams. Update them whenever behavior changes.
+- **Logs**: `stderr` only, everywhere (`eprintln!` in Rust, `print(..., file=sys.stderr)` or `logging` in Python).
+- **Files not to commit**: build outputs (`target/`, `*.so`, wheels), `.venv/`, models (`*.onnx`, `*.pt`, `*.safetensors`), test media and arena dumps. They are already listed in `.gitignore`.
+
+---
+
+## 9. Definition of done
+
+- [ ] `uv run invoke fmt` has been run
+- [ ] `uv run invoke check` passes (formatting, clippy, mypy, build, tests)
+- [ ] No `/dev/shm/vpipe_test_*` file is left behind
+- [ ] `_core.pyi` matches `crates/vpipe-py/src/lib.rs`
+- [ ] The relevant `README.md` files are updated
