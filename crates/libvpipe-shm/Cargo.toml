@@ -1,0 +1,8 @@
+[package]
+name = "libvpipe-shm"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+memmap2.workspace = true
+anyhow.workspace = true
