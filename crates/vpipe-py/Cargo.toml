@@ -1,0 +1,12 @@
+[package]
+name = "vpipe-py"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "_core"
+crate-type = ["cdylib"]
+
+[dependencies]
+libvpipe-shm = { path = "../libvpipe-shm" }
+pyo3 = { version = "0.22", features = ["extension-module"] }
