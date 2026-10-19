@@ -1,11 +1,10 @@
-import os
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
 
 import pytest
 
-from vpipe import PyShmArena
+from vpipe import PyShmArena, shm_path
 
 SHAPE = (64, 64, 3)
 FRAME_BYTES = SHAPE[0] * SHAPE[1] * SHAPE[2]
@@ -30,14 +29,12 @@ class Arena:
 
 @pytest.fixture
 def shm_name() -> Iterator[str]:
-    """A unique `/vpipe_test_*` arena name, removed from /dev/shm after the test."""
+    """A unique `/vpipe_test_*` arena name, whose file is removed after the test."""
     name = f"/vpipe_test_{uuid.uuid4().hex}"
     try:
         yield name
     finally:
-        path = f"/dev/shm/{name.lstrip('/')}"
-        if os.path.exists(path):
-            os.unlink(path)
+        shm_path(name).unlink(missing_ok=True)
 
 
 @pytest.fixture

@@ -1,4 +1,8 @@
+from pathlib import Path
 from typing import Optional
+
+def shm_dir() -> Path: ...
+def shm_path(name: str) -> Path: ...
 
 class PyShmArena:
     @staticmethod

@@ -3,6 +3,7 @@ use pyo3::exceptions::{PyIndexError, PyRuntimeError};
 use pyo3::ffi;
 use pyo3::prelude::*;
 use std::os::raw::{c_int, c_void};
+use std::path::PathBuf;
 
 /// Maps core errors to Python: an unknown slot is an IndexError, anything else a RuntimeError
 fn to_py_err(e: anyhow::Error) -> PyErr {
@@ -78,7 +79,7 @@ impl PyShmArena {
             .map_err(to_py_err)
     }
 
-    /// Removes /dev/shm/<name>; existing mappings stay valid
+    /// Removes the arena file; existing mappings stay valid
     pub fn unlink(&self) -> PyResult<()> {
         self.inner.unlink().map_err(to_py_err)
     }
@@ -177,8 +178,22 @@ impl PySlotBuffer {
     }
 }
 
+/// Directory holding the arena files (`$VPIPE_SHM_DIR`, else /dev/shm or $TMPDIR)
+#[pyfunction]
+fn shm_dir() -> PathBuf {
+    libvpipe_shm::shm_dir()
+}
+
+/// Path of the arena file `name` (a leading `/` is stripped)
+#[pyfunction]
+fn shm_path(name: &str) -> PathBuf {
+    libvpipe_shm::shm_path(name)
+}
+
 #[pymodule]
 fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(shm_dir, m)?)?;
+    m.add_function(wrap_pyfunction!(shm_path, m)?)?;
     m.add_class::<PyShmArena>()?;
     m.add_class::<PySlotBuffer>()?;
     m.add_class::<PyFrameMeta>()?;
