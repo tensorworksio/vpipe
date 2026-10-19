@@ -120,49 +120,9 @@ uv run python -c "import vpipe; print(vpipe.PyShmArena, vpipe.VPipePlugin)"
 
 ## Quick start (works today)
 
-`vpipe-source` doesn't exist yet, so this example uses a tiny Python source built on the same ring buffer. It runs a full **source → plugin → sink** pipeline.
+This runs a full **source → plugin → sink** pipeline on synthetic frames, so no video file is needed.
 
-**1. A test source.** It creates an 8-slot arena, fills each frame with a constant value and prints one JSON line per frame. At the end, it waits for the sink to release every slot, then removes the arena. Save it as `demo_source.py`:
-
-```python
-import ctypes, sys, time
-
-import numpy as np
-import orjson
-
-from vpipe import PyShmArena
-
-H, W, C, SLOTS = 480, 640, 3, 8
-arena = PyShmArena.create("/vpipe_demo", SLOTS, H * W * C)
-
-hint = 0
-for frame_id in range(int(sys.argv[1])):
-    while (slot := arena.acquire_free_slot(hint)) is None:  # every slot busy: wait (backpressure)
-        time.sleep(0.001)
-    hint = slot + 1
-
-    buf = (ctypes.c_uint8 * (H * W * C)).from_address(arena.slot_ptr_addr(slot))
-    np.ndarray((H, W, C), np.uint8, buffer=buf)[:] = frame_id % 256  # "decode" a frame
-    timestamp_ns = time.time_ns()
-    arena.write_frame_meta(slot, W, H, C, frame_id, timestamp_ns)
-
-    meta = {
-        "vpipe_version": "1.1",
-        "frame_id": frame_id,
-        "timestamp_ns": timestamp_ns,
-        "memory": {"shm_name": "/vpipe_demo", "num_slots": SLOTS, "slot_id": slot,
-                   "shape": [H, W, C], "dtype": "uint8", "layout": "HWC", "color": "RGB"},
-    }
-    sys.stdout.buffer.write(orjson.dumps(meta) + b"\n")
-    sys.stdout.flush()
-
-sys.stdout.close()  # EOF for the plugin
-while any(arena.ref_count(i) for i in range(SLOTS)):  # drain: wait for the sink
-    time.sleep(0.001)
-arena.unlink()
-```
-
-**2. A plugin.** It reads the frame without copying it and adds one field. Save it as `mean_plugin.py`:
+**1. A plugin.** It reads each frame without copying it and adds one field. Save it as `mean_plugin.py`:
 
 ```python
 from vpipe import VPipePlugin
@@ -179,10 +139,11 @@ if __name__ == "__main__":
     MeanPlugin().run()
 ```
 
-**3. Run it.**
+**2. Run it.** `vpipe-source` generates 20 frames with ffmpeg, where every pixel of frame N has the value N:
 
 ```bash
-uv run python demo_source.py 20 \
+./target/release/vpipe-source --lavfi "nullsrc=size=640x480:rate=30,format=gbrp,geq=r=N:g=N:b=N" \
+    --frames 20 --pool-size 8 \
   | uv run python mean_plugin.py \
   | ./target/release/vpipe-sink \
   | jq -c '{frame_id, slot: .memory.slot_id, mean_pixel}'
@@ -196,8 +157,10 @@ You'll see 20 frames go through only 8 slots, because `vpipe-sink` returns each 
 {"frame_id":19,"slot":3,"mean_pixel":19.0}
 ```
 
+**3. Use a real video.** Replace the `--lavfi ...` input with `--video your_video.mp4` (add `--realtime` to play it at its native frame rate), `--rtsp rtsp://...` or `--device /dev/video0`. See [`vpipe-source`](./crates/vpipe-cli/README.md#vpipe-source) for every option.
+
 > [!TIP]
-> If the pipeline is interrupted (Ctrl+C), the source doesn't get to remove the arena. Remove it with `rm /dev/shm/vpipe_demo`.
+> When the input ends, or on Ctrl+C, `vpipe-source` waits for the pipeline to release its slots, then removes its arena. `ls /dev/shm` is empty again afterwards.
 
 ---
 
@@ -290,7 +253,7 @@ The kernel guarantees that a `write()` of at most `PIPE_BUF` (4096 bytes on Linu
 
 Linux pipes buffer 64 KiB by default. If a stage is slower than the camera, its `stdin` fills up, the upstream `write()` blocks, and the pressure travels back to the source. Every slot then stays busy, and `acquire_free_slot()` returns `None`. The source decides what to do:
 
-- **Blocking** (video files): wait for a free slot, never lose a frame. The quick-start source does this.
+- **Blocking** (video files): wait for a free slot, never lose a frame.
 - **Drop frame** (live cameras): skip the frame and don't emit a line until a slot frees up. `frame_id` then has gaps.
 
 `vpipe-source` picks **drop** for `--rtsp` and `--device`, **blocking** otherwise. Override it with `--on-full block|drop`.
