@@ -1,6 +1,7 @@
 use anyhow::{bail, Context, Result};
 use memmap2::{MmapMut, MmapOptions};
-use std::fs::OpenOptions;
+use std::fs::{File, OpenOptions};
+use std::os::fd::AsRawFd;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
@@ -100,8 +101,24 @@ impl ShmArena {
             .checked_add(SLOTS_OFFSET)
     }
 
-    /// Creates and pre-allocates the ring buffer in /dev/shm (called by vpipe-source)
+    /// Creates and pre-allocates the ring buffer in /dev/shm. An existing file with the
+    /// same name is truncated and replaced.
     pub fn create(name: &str, num_slots: usize, frame_bytes: usize) -> Result<Self> {
+        Self::create_impl(name, num_slots, frame_bytes, false)
+    }
+
+    /// Like `create`, but fails if `/dev/shm/<name>` already exists, so a running
+    /// pipeline's arena is never overwritten (called by vpipe-source)
+    pub fn create_new(name: &str, num_slots: usize, frame_bytes: usize) -> Result<Self> {
+        Self::create_impl(name, num_slots, frame_bytes, true)
+    }
+
+    fn create_impl(
+        name: &str,
+        num_slots: usize,
+        frame_bytes: usize,
+        exclusive: bool,
+    ) -> Result<Self> {
         if num_slots == 0 {
             bail!("An arena needs at least one slot");
         }
@@ -110,15 +127,24 @@ impl ShmArena {
             .with_context(|| format!("Arena {} is too large", name))?;
         let path = Self::shm_path(name);
 
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(true)
+        let mut options = OpenOptions::new();
+        options.read(true).write(true);
+        if exclusive {
+            options.create_new(true);
+        } else {
+            options.create(true).truncate(true);
+        }
+        let file = options
             .open(&path)
             .with_context(|| format!("Failed to create {:?}", path))?;
 
-        file.set_len(total_size as u64)?;
+        if let Err(e) = Self::allocate(&file, total_size) {
+            let _ = std::fs::remove_file(&path);
+            return Err(e.context(format!(
+                "Failed to allocate {} bytes for {:?}",
+                total_size, path
+            )));
+        }
         let mut mmap = unsafe { MmapOptions::new().map_mut(&file)? };
 
         let header = ArenaHeader {
@@ -140,6 +166,18 @@ impl ShmArena {
             slot_stride,
             mmap,
         })
+    }
+
+    /// Reserves the whole arena in tmpfs now. A sparse file (`set_len` alone) would
+    /// get its pages on first write instead, and a full /dev/shm would then kill the
+    /// writer with SIGBUS rather than return an error here.
+    fn allocate(file: &File, size: usize) -> Result<()> {
+        file.set_len(size as u64)?;
+        let len = libc::off_t::try_from(size)?;
+        match unsafe { libc::posix_fallocate(file.as_raw_fd(), 0, len) } {
+            0 => Ok(()),
+            errno => Err(std::io::Error::from_raw_os_error(errno).into()),
+        }
     }
 
     /// Opens an existing ring buffer (called once by each plugin). The layout is read
@@ -236,6 +274,19 @@ impl ShmArena {
     pub fn header(&self, slot_id: usize) -> Result<&SlotHeader> {
         self.check_slot(slot_id)?;
         Ok(self.header_unchecked(slot_id))
+    }
+
+    /// Mutable view of a slot's pixels, for the source to write a frame into.
+    ///
+    /// # Safety
+    /// The caller must own the slot exclusively: it acquired it (`ref_count` == 1) and
+    /// hasn't published it on the pipe yet, and holds no other view of these pixels.
+    // False positive for shared memory: the mapping is mutated by other processes
+    // through &self anyway, and exclusivity is this unsafe fn's contract (see above)
+    #[allow(clippy::mut_from_ref)]
+    pub unsafe fn payload_mut(&self, slot_id: usize) -> Result<&mut [u8]> {
+        let ptr = self.payload_ptr(slot_id)?;
+        Ok(unsafe { std::slice::from_raw_parts_mut(ptr, self.frame_bytes) })
     }
 
     #[inline]
@@ -434,6 +485,50 @@ mod tests {
     fn open_missing_arena_fails() {
         let guard = ShmGuard::new("open_missing");
         assert!(ShmArena::open(&guard.0).is_err());
+    }
+
+    #[test]
+    fn create_new_refuses_an_existing_arena() {
+        let guard = ShmGuard::new("create_new");
+        let first = ShmArena::create_new(&guard.0, NUM_SLOTS, FRAME_BYTES).unwrap();
+        let slot_id = first.acquire_free_slot(0).unwrap();
+
+        let err = ShmArena::create_new(&guard.0, NUM_SLOTS, FRAME_BYTES)
+            .err()
+            .unwrap();
+        assert!(format!("{err:#}").contains("File exists"), "{err:#}");
+        // The running arena is untouched
+        assert_eq!(first.ref_count(slot_id).unwrap(), 1);
+        assert_eq!(ShmArena::open(&guard.0).unwrap().num_slots(), NUM_SLOTS);
+    }
+
+    #[test]
+    fn create_reserves_the_whole_arena() {
+        use std::os::unix::fs::MetadataExt;
+        let guard = ShmGuard::new("allocated");
+        ShmArena::create(&guard.0, NUM_SLOTS, FRAME_BYTES).unwrap();
+
+        let meta = std::fs::metadata(ShmArena::shm_path(&guard.0)).unwrap();
+        // st_blocks counts 512-byte blocks actually allocated: not a sparse file
+        assert!(meta.blocks() * 512 >= meta.len());
+    }
+
+    #[test]
+    fn payload_mut_writes_are_visible_to_readers() {
+        let guard = ShmGuard::new("payload_mut");
+        let source = ShmArena::create(&guard.0, NUM_SLOTS, FRAME_BYTES).unwrap();
+        let reader = ShmArena::open(&guard.0).unwrap();
+
+        let slot_id = source.acquire_free_slot(0).unwrap();
+        let pixels = unsafe { source.payload_mut(slot_id).unwrap() };
+        assert_eq!(pixels.len(), FRAME_BYTES);
+        pixels.fill(0x7f);
+
+        let read = unsafe {
+            std::slice::from_raw_parts(reader.payload_ptr(slot_id).unwrap(), FRAME_BYTES)
+        };
+        assert!(read.iter().all(|&p| p == 0x7f));
+        assert!(unsafe { source.payload_mut(NUM_SLOTS) }.is_err());
     }
 
     #[test]
