@@ -13,7 +13,7 @@ vpipe-source --rtsp rtsp://cam1 --pool-size 32 \
 The trick: only a small **JSON line** (~300 bytes per frame) travels through the pipe. The pixels stay in a pre-allocated **ring buffer in `/dev/shm`** that each stage reads directly through `mmap`. Because the pipe carries plain text, any Unix tool (`jq`, `grep`, `tee`, `pv`, `awk`) can sit in the middle of a 4K video pipeline.
 
 > [!NOTE]
-> VPipe is at an early prototype stage. The shared-memory core, the Python SDK and `vpipe-sink` work today. `vpipe-source`, `vpipe-tee`, `vpipe-join` and the ONNX plugins (`vpipe-detect`, `vpipe-reid`, `vpipe-ocr`) are **planned**. See [Project status](#project-status). Commands that use planned tools show the target syntax, and their flags may still change.
+> VPipe is at an early prototype stage. The shared-memory core, the Python SDK, `vpipe-source` and `vpipe-sink` work today. `vpipe-tee`, `vpipe-join` and the ONNX plugins (`vpipe-detect`, `vpipe-reid`, `vpipe-ocr`) are **planned**. See [Project status](#project-status). Commands that use planned tools show the target syntax, and their flags may still change.
 
 ---
 
@@ -79,7 +79,7 @@ Since slots are never freed and re-allocated, the kernel does no per-frame work 
 | [`vpipe-py`](./crates/vpipe-py/README.md) (`vpipe._core`) | Rust / PyO3 | ✅ Available | Exposes the ring buffer to Python |
 | [`VPipePlugin`](./python/vpipe/README.md) | Python | ✅ Available | Base class for plugins: stdio loop, stdout protection, zero-copy frame view |
 | [`vpipe-sink`](./crates/vpipe-cli/README.md) | Rust | ✅ Available | Releases slots, passes JSONL through |
-| `vpipe-source` | Rust | 🚧 Planned | Decodes video/RTSP/webcam into `/dev/shm` |
+| [`vpipe-source`](./crates/vpipe-cli/README.md#vpipe-source) | Rust | ✅ Available | Decodes video/RTSP/webcam (through ffmpeg) into `/dev/shm` |
 | `vpipe-tee` / `vpipe-join` | Rust | 🚧 Planned | Fan-out and merge for parallel branches (MIMO) |
 | `vpipe-detect` / `vpipe-reid` / `vpipe-ocr` | Python / Tinygrad | 🚧 Planned | Official ONNX plugins |
 | Tinygrad tensor bridge | Python | 🚧 Planned | `/dev/shm` → `tinygrad.Tensor` via `Tensor.from_blob` |
@@ -92,6 +92,7 @@ Since slots are never freed and re-allocated, the kernel does no per-frame work 
 
 - Linux with `/dev/shm` (any modern distribution)
 - Rust toolchain ([`rustup`](https://rustup.rs/), `cargo`)
+- [`ffmpeg`](https://ffmpeg.org/) (with `ffprobe`), used by `vpipe-source` to decode videos
 - [`uv`](https://docs.astral.sh/uv/), the Python package manager. It installs Python 3.14 (pinned in `.python-version`) automatically.
 
 ### Build

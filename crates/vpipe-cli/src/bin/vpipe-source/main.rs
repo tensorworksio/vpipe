@@ -1,0 +1,437 @@
+//! vpipe-source: decodes a video (file, RTSP, webcam, lavfi) with ffmpeg into the
+//! ring buffer in /dev/shm, and prints one JSON line per frame.
+
+mod ffmpeg;
+
+use anyhow::{Context, Result};
+use clap::Parser;
+use ffmpeg::{DecodeOptions, Input};
+use libvpipe_shm::{FrameMeta, ShmArena, VPIPE_VERSION};
+use serde::Serialize;
+use std::fs::File;
+use std::io::{self, ErrorKind, LineWriter, Read, Write};
+use std::os::fd::FromRawFd;
+use std::path::PathBuf;
+use std::process::{Child, Command, ExitCode, Stdio};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+const CHANNELS: u32 = 3;
+
+#[derive(Parser, Debug)]
+#[command(
+    name = "vpipe-source",
+    version,
+    about = "Decode a video into /dev/shm and print one JSON line per frame"
+)]
+struct Args {
+    #[command(flatten)]
+    input: InputArgs,
+
+    /// Scale frames to this width (needs --height). Default: the input's size
+    #[arg(long, requires = "height")]
+    width: Option<u32>,
+
+    /// Scale frames to this height (needs --width)
+    #[arg(long, requires = "width")]
+    height: Option<u32>,
+
+    /// Resample to this frame rate
+    #[arg(long)]
+    fps: Option<f64>,
+
+    /// Stop after this many frames
+    #[arg(long)]
+    frames: Option<u64>,
+
+    /// Restart the video file when it ends
+    // `requires = "video"` is ignored for an arg of a required group: list the others
+    #[arg(long = "loop", conflicts_with_all = ["rtsp", "device", "lavfi"])]
+    loop_input: bool,
+
+    /// Read the input at its native frame rate, like a camera
+    #[arg(long, conflicts_with_all = ["rtsp", "device"])]
+    realtime: bool,
+
+    /// Arena name in /dev/shm. Default: /vpipe_src_<pid>
+    #[arg(long)]
+    shm: Option<String>,
+
+    /// Number of frame slots in the arena
+    #[arg(long, default_value_t = 16, value_parser = clap::value_parser!(u32).range(1..))]
+    pool_size: u32,
+
+    /// On exit, give up waiting for the pipeline to release its slots after this many
+    /// seconds without progress, then remove the arena anyway
+    #[arg(long, default_value_t = 2.0)]
+    drain_timeout: f64,
+}
+
+#[derive(clap::Args, Debug)]
+#[group(required = true, multiple = false)]
+struct InputArgs {
+    /// Video file
+    #[arg(long)]
+    video: Option<PathBuf>,
+
+    /// RTSP stream URL
+    #[arg(long)]
+    rtsp: Option<String>,
+
+    /// V4L2 capture device, e.g. /dev/video0
+    #[arg(long)]
+    device: Option<PathBuf>,
+
+    /// ffmpeg lavfi graph (synthetic frames), e.g. testsrc2=size=640x480:rate=30
+    #[arg(long)]
+    lavfi: Option<String>,
+}
+
+impl InputArgs {
+    fn into_input(self) -> Input {
+        match self {
+            InputArgs { video: Some(p), .. } => Input::Video(p),
+            InputArgs { rtsp: Some(u), .. } => Input::Rtsp(u),
+            InputArgs {
+                device: Some(p), ..
+            } => Input::Device(p),
+            InputArgs { lavfi: Some(g), .. } => Input::Lavfi(g),
+            _ => unreachable!("clap requires exactly one input"),
+        }
+    }
+}
+
+/// One JSON line (see the message format in the root README)
+#[derive(Serialize)]
+struct Line<'a> {
+    vpipe_version: &'static str,
+    frame_id: u64,
+    timestamp_ns: u64,
+    memory: Memory<'a>,
+}
+
+#[derive(Serialize)]
+struct Memory<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    shm_name: &'a str,
+    num_slots: usize,
+    slot_id: usize,
+    shape: [u32; 3],
+    dtype: &'static str,
+    layout: &'static str,
+    color: &'static str,
+}
+
+/// Removes the arena when dropped, so it's unlinked on every exit path (panics too)
+struct Unlink<'a>(&'a ShmArena);
+
+impl Drop for Unlink<'_> {
+    fn drop(&mut self) {
+        if let Err(e) = self.0.unlink() {
+            eprintln!("vpipe-source: {:#}", e);
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+struct Stats {
+    frames: u64,
+    /// ffmpeg ended by itself (end of input or error), rather than being stopped by us
+    input_ended: bool,
+}
+
+enum ReadResult {
+    Frame,
+    Eof,
+    Truncated(usize),
+}
+
+/// Fills `buf` with one frame from ffmpeg
+fn read_frame(pipe: &mut impl Read, buf: &mut [u8]) -> io::Result<ReadResult> {
+    let mut filled = 0;
+    while filled < buf.len() {
+        match pipe.read(&mut buf[filled..]) {
+            Ok(0) if filled == 0 => return Ok(ReadResult::Eof),
+            Ok(0) => return Ok(ReadResult::Truncated(filled)),
+            Ok(n) => filled += n,
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(ReadResult::Frame)
+}
+
+fn human_bytes(bytes: usize) -> String {
+    match bytes {
+        b if b >= 1 << 30 => format!("{:.1} GiB", b as f64 / (1u64 << 30) as f64),
+        b if b >= 1 << 20 => format!("{:.1} MiB", b as f64 / (1u64 << 20) as f64),
+        b => format!("{:.1} KiB", b as f64 / 1024.0),
+    }
+}
+
+fn now_ns() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos() as u64)
+}
+
+/// True once the process reading our stdout has exited. Only detectable when stdout
+/// is a pipe: its write end reports POLLERR when the read end is closed.
+fn downstream_closed() -> bool {
+    let mut fds = libc::pollfd {
+        fd: libc::STDOUT_FILENO,
+        events: 0,
+        revents: 0,
+    };
+    let ready = unsafe { libc::poll(&mut fds, 1, 0) };
+    ready > 0 && fds.revents & (libc::POLLERR | libc::POLLHUP) != 0
+}
+
+/// Waits for a free slot (backpressure). `None` if downstream exited meanwhile.
+fn wait_for_slot(arena: &ShmArena, hint: &mut usize) -> Option<usize> {
+    let mut backoff = Duration::from_micros(50);
+    loop {
+        if let Some(slot) = arena.acquire_free_slot(*hint) {
+            *hint = slot + 1;
+            return Some(slot);
+        }
+        if downstream_closed() {
+            return None;
+        }
+        std::thread::sleep(backoff);
+        backoff = (backoff * 2).min(Duration::from_millis(2));
+    }
+}
+
+/// Decodes frames into the arena and prints their JSON lines until the input ends
+fn stream(
+    arena: &ShmArena,
+    ffmpeg: &mut Child,
+    out: &mut impl Write,
+    shape: [u32; 3],
+) -> Result<Stats> {
+    let mut pipe = ffmpeg.stdout.take().context("ffmpeg has no stdout")?;
+    let mut stats = Stats::default();
+    let mut hint = 0;
+    let mut frame_id = 0u64;
+
+    loop {
+        let Some(slot) = wait_for_slot(arena, &mut hint) else {
+            eprintln!("vpipe-source: downstream exited, stopping");
+            break;
+        };
+        // We own the slot: it was just acquired and isn't published yet
+        let pixels = unsafe { arena.payload_mut(slot)? };
+        match read_frame(&mut pipe, pixels).context("failed to read from ffmpeg")? {
+            ReadResult::Frame => {}
+            ReadResult::Eof => {
+                arena.release_slot(slot)?;
+                stats.input_ended = true;
+                break;
+            }
+            ReadResult::Truncated(n) => {
+                eprintln!(
+                    "vpipe-source: ffmpeg stopped in the middle of a frame ({} bytes)",
+                    n
+                );
+                arena.release_slot(slot)?;
+                stats.input_ended = true;
+                break;
+            }
+        }
+
+        let timestamp_ns = now_ns();
+        let meta = FrameMeta {
+            width: shape[1],
+            height: shape[0],
+            channels: shape[2],
+            frame_id,
+            timestamp_ns,
+        };
+        arena.write_frame_meta(slot, &meta)?;
+
+        let line = Line {
+            vpipe_version: VPIPE_VERSION,
+            frame_id,
+            timestamp_ns,
+            memory: Memory {
+                kind: "posix_shm",
+                shm_name: arena.shm_name(),
+                num_slots: arena.num_slots(),
+                slot_id: slot,
+                shape,
+                dtype: "uint8",
+                layout: "HWC",
+                color: "RGB",
+            },
+        };
+        let mut json = serde_json::to_vec(&line)?;
+        json.push(b'\n');
+        if let Err(e) = out.write_all(&json) {
+            // The line never reached downstream: the slot is still ours to release
+            arena.release_slot(slot)?;
+            if e.kind() == ErrorKind::BrokenPipe {
+                eprintln!("vpipe-source: downstream exited, stopping");
+                break;
+            }
+            return Err(e).context("failed to write to stdout");
+        }
+        stats.frames += 1;
+        frame_id += 1;
+    }
+    Ok(stats)
+}
+
+/// Waits until every slot is free again. Gives up after `timeout` without progress.
+fn drain(arena: &ShmArena, timeout: Duration) {
+    let held = || {
+        (0..arena.num_slots())
+            .filter(|&slot| arena.ref_count(slot).unwrap_or(0) > 0)
+            .count()
+    };
+    let mut last = held();
+    let mut last_progress = Instant::now();
+    while last > 0 {
+        if last_progress.elapsed() >= timeout {
+            eprintln!(
+                "vpipe-source: {} slot(s) still held after {:.1}s without progress, removing the arena anyway",
+                last,
+                timeout.as_secs_f64()
+            );
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+        let now = held();
+        if now < last {
+            last_progress = Instant::now();
+        }
+        last = now;
+    }
+}
+
+fn run(args: Args) -> Result<()> {
+    let opts = DecodeOptions {
+        size: args.width.zip(args.height),
+        fps: args.fps,
+        frames: args.frames,
+        loop_input: args.loop_input,
+        realtime: args.realtime,
+    };
+    let drain_timeout = Duration::try_from_secs_f64(args.drain_timeout)
+        .context("--drain-timeout must be a positive number of seconds")?;
+    let input = args.input.into_input();
+
+    let (width, height) = match opts.size {
+        Some(size) => size,
+        None => ffmpeg::probe_size(&input)?,
+    };
+    let shape = [height, width, CHANNELS];
+    let frame_bytes = (width as usize) * (height as usize) * (CHANNELS as usize);
+
+    let name = args
+        .shm
+        .unwrap_or_else(|| format!("/vpipe_src_{}", std::process::id()));
+    let arena = ShmArena::create_new(&name, args.pool_size as usize, frame_bytes)?;
+    let _unlink = Unlink(&arena);
+    eprintln!(
+        "vpipe-source: {}x{} frames into {} ({} slots, {})",
+        width,
+        height,
+        name,
+        arena.num_slots(),
+        human_bytes(arena.num_slots() * arena.slot_stride())
+    );
+
+    let mut ffmpeg = Command::new("ffmpeg")
+        .args(ffmpeg::ffmpeg_args(&input, &opts))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()
+        .context("failed to start ffmpeg (is it installed?)")?;
+
+    // Owns fd 1 so it can be closed before draining: stages that wait for EOF (batching
+    // plugins, the sink) can then finish and release their last slots
+    let mut out = LineWriter::new(unsafe { File::from_raw_fd(libc::STDOUT_FILENO) });
+    let streamed = stream(&arena, &mut ffmpeg, &mut out, shape);
+    drop(out);
+
+    let input_ended = streamed.as_ref().is_ok_and(|s| s.input_ended);
+    if !input_ended {
+        // We stopped first (downstream exited, error): stop ffmpeg too
+        let _ = ffmpeg.kill();
+    }
+    let status = ffmpeg.wait().context("failed to wait for ffmpeg")?;
+
+    drain(&arena, drain_timeout);
+    let stats = streamed?;
+    eprintln!("vpipe-source: {} frame(s)", stats.frames);
+    if input_ended && !status.success() {
+        anyhow::bail!("ffmpeg failed ({})", status);
+    }
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    match run(Args::parse()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("vpipe-source: {:#}", e);
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_frame_reports_eof_and_truncation() {
+        let mut buf = [0u8; 4];
+        let mut full: &[u8] = &[1, 2, 3, 4, 5, 6];
+        assert!(matches!(
+            read_frame(&mut full, &mut buf).unwrap(),
+            ReadResult::Frame
+        ));
+        assert_eq!(buf, [1, 2, 3, 4]);
+        assert!(matches!(
+            read_frame(&mut full, &mut buf).unwrap(),
+            ReadResult::Truncated(2)
+        ));
+        assert!(matches!(
+            read_frame(&mut full, &mut buf).unwrap(),
+            ReadResult::Eof
+        ));
+    }
+
+    #[test]
+    fn human_bytes_picks_a_unit() {
+        assert_eq!(human_bytes(12_544), "12.2 KiB");
+        assert_eq!(human_bytes(16 * 6_220_864), "94.9 MiB");
+        assert_eq!(human_bytes(3 << 30), "3.0 GiB");
+    }
+
+    #[test]
+    fn exactly_one_input_is_required() {
+        assert!(Args::try_parse_from(["vpipe-source"]).is_err());
+        assert!(
+            Args::try_parse_from(["vpipe-source", "--video", "a.mp4", "--lavfi", "x"]).is_err()
+        );
+        let args = Args::try_parse_from(["vpipe-source", "--lavfi", "testsrc2"]).unwrap();
+        assert_eq!(args.input.into_input(), Input::Lavfi("testsrc2".into()));
+    }
+
+    #[test]
+    fn flag_combinations_are_checked() {
+        let parse = |extra: &[&str]| {
+            let mut argv = vec!["vpipe-source", "--rtsp", "rtsp://cam1"];
+            argv.extend(extra);
+            Args::try_parse_from(argv)
+        };
+        assert!(parse(&["--width", "640"]).is_err());
+        assert!(parse(&["--loop"]).is_err());
+        assert!(parse(&["--realtime"]).is_err());
+        assert!(parse(&["--pool-size", "0"]).is_err());
+        assert!(parse(&["--width", "640", "--height", "480"]).is_ok());
+    }
+}

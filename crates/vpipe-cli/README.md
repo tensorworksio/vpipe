@@ -5,7 +5,7 @@ This crate holds the native binaries that do the **plumbing** of a pipeline: the
 | Binary | Status | Role | `ref_count` effect |
 | :--- | :--- | :--- | :--- |
 | [`vpipe-sink`](#vpipe-sink) | ✅ Available | End of the pipeline: releases the slot, passes the line through | −1 |
-| [`vpipe-source`](#vpipe-source-planned) | 🚧 Planned | Decodes a video, an RTSP stream or a webcam into the ring buffer | 0 → 1 |
+| [`vpipe-source`](#vpipe-source) | ✅ Available | Decodes a video, an RTSP stream or a webcam into the ring buffer | 0 → 1 |
 | [`vpipe-tee`](#vpipe-tee-planned) | 🚧 Planned | Copies each line to N outputs | +(N − 1) |
 | [`vpipe-join`](#vpipe-join-planned) | 🚧 Planned | Merges the N copies of a frame back into one line | −(N − 1) |
 
@@ -74,16 +74,53 @@ It only reads `memory.shm_name` and `memory.slot_id`: the arena layout comes fro
 
 ---
 
-## `vpipe-source` *(planned)*
+## `vpipe-source`
 
-Opens a video source, creates the arena (`ShmArena::create`), then for each decoded frame: acquires a free slot, writes the RGB pixels, fills the header (`write_frame_meta`) and prints the [initial JSON line](../../README.md#the-message-format-jsonl). On exit, it waits until every slot is free again (`ref_count` 0), then removes the arena (`unlink`).
+The first stage of every pipeline. It runs **ffmpeg** as a child process to decode the input into raw `rgb24` frames, writes each frame straight into a slot of its arena, and prints the [initial JSON line](../../README.md#the-message-format-jsonl). It needs `ffmpeg` and `ffprobe` on the `PATH`.
 
 ```bash
-vpipe-source --video test.mp4
-vpipe-source --rtsp rtsp://cam1 --pool-size 32 --shm /vpipe_cam1
+vpipe-source --video test.mp4                                    # a file, at decoding speed
+vpipe-source --video test.mp4 --realtime --loop                  # a file played like a camera, forever
+vpipe-source --rtsp rtsp://cam1/stream --pool-size 32 --shm /vpipe_cam1
+vpipe-source --device /dev/video0 --width 1280 --height 720 --fps 15
+vpipe-source --lavfi testsrc2=size=640x480:rate=30 --frames 300  # synthetic frames, no file needed
 ```
 
-When every slot is busy (downstream is too slow), two modes are planned: **blocking** (wait, no frame lost, for files) and **drop frame** (skip it, for live cameras).
+```mermaid
+flowchart TD
+    START["vpipe-source"] --> PROBE["ffprobe: frame size<br/>(skipped with --width/--height)"]
+    PROBE --> CREATE["ShmArena::create_new<br/>(fails if the name exists)"]
+    CREATE --> SPAWN["spawn ffmpeg ... -f rawvideo -pix_fmt rgb24 pipe:1"]
+    SPAWN --> ACQ["acquire a free slot<br/>(wait while the pool is full)"]
+    ACQ --> READ["read W × H × 3 bytes from ffmpeg<br/>straight into the slot"]
+    READ --> META["write_frame_meta(slot)"]
+    META --> EMIT["print the JSON line"]
+    EMIT --> ACQ
+    READ -->|"ffmpeg EOF"| CLOSE["close stdout (EOF downstream)"]
+    ACQ -->|"downstream exited"| CLOSE
+    CLOSE --> DRAIN["drain: wait for every ref_count to reach 0"]
+    DRAIN --> UNLINK["unlink the arena"]
+```
+
+| Option | Default | Description |
+| :--- | :--- | :--- |
+| `--video PATH` / `--rtsp URL` / `--device PATH` / `--lavfi GRAPH` | — | The input, exactly one. RTSP is pulled over TCP. `--lavfi` takes any ffmpeg filter graph, e.g. `testsrc2=size=640x480:rate=30` |
+| `--width W --height H` | input size | Scale frames to W × H. Without them, the size is probed with `ffprobe` |
+| `--fps F` | input rate | Resample to F frames per second |
+| `--frames N` | all | Stop after N frames |
+| `--loop` | off | Restart the video file when it ends (`--video` only) |
+| `--realtime` | off | Read at the native frame rate (`ffmpeg -re`), like a camera (`--video` and `--lavfi`) |
+| `--shm NAME` | `/vpipe_src_<pid>` | Arena name. The source refuses to start if `/dev/shm/NAME` already exists |
+| `--pool-size N` | 16 | Number of slots. RAM used: about N × W × H × 3 bytes |
+| `--drain-timeout S` | 2 | See *Shutdown* below |
+
+**Frames.** `frame_id` counts decoded frames from 0. `timestamp_ns` is the wall-clock time at which the frame was read from ffmpeg. Both are also written to the slot header. Frames are read in the coded orientation (`-noautorotate`), the one `ffprobe` reports.
+
+**Backpressure.** When every slot is busy, the source waits for one to be released. ffmpeg then blocks on its pipe, so no frame is lost.
+
+**Shutdown.** When the input ends, the source closes its `stdout` so the next stages see EOF and finish. It then waits for the pipeline to **drain** (every `ref_count` back to 0) and removes the arena. If downstream exits early, the source notices (a write fails, or the pipe reports that its reader is gone), stops ffmpeg and does the same. Slots held by a stage that crashed are never released: the source gives up after `--drain-timeout` seconds without any slot being released, and removes the arena anyway.
+
+**Errors.** The source exits with status 1 if the probe fails, the arena can't be created, or ffmpeg fails before the end of the input. The arena is removed on every exit path.
 
 ## `vpipe-tee` *(planned)*
 
@@ -114,6 +151,6 @@ cargo test   --package vpipe-cli
 cargo clippy --package vpipe-cli -- -D warnings
 ```
 
-End-to-end tests live in `tests/`, one file per binary (e.g. `tests/vpipe_sink.rs`). They create an arena, pipe JSONL into the binary (`env!("CARGO_BIN_EXE_vpipe-<name>")`), then check `stdout` and the resulting `ref_count`.
+End-to-end tests live in `tests/`, one file per binary (e.g. `tests/vpipe_sink.rs`), with shared helpers in `tests/common/` (`ShmGuard`). They run the binary (`env!("CARGO_BIN_EXE_vpipe-<name>")`), pipe JSONL in or out, then check `stdout` and the resulting `ref_count`. The `vpipe-source` tests play the next stage themselves. They compare the streamed pixels with a direct ffmpeg decode of a lossless test video, and they are skipped when `ffmpeg` isn't installed.
 
 Rules for new tools: write only JSONL to `stdout`, send logs to `stderr`, keep unknown JSON fields, and keep `retain` and `release` calls balanced. See [`AGENTS.md`](../../AGENTS.md).

@@ -10,7 +10,7 @@ This file defines the architecture rules, tooling, formatting, typing and testin
 | :--- | :--- | :--- | :--- |
 | `crates/libvpipe-shm/` | Rust | Ring buffer in `/dev/shm`, `SlotHeader`, atomic `ref_count` | [README](./crates/libvpipe-shm/README.md) |
 | `crates/vpipe-py/` | Rust (PyO3) | Native Python module `vpipe._core` | [README](./crates/vpipe-py/README.md) |
-| `crates/vpipe-cli/` | Rust | CLI binaries (`src/bin/*.rs`): `vpipe-sink`, later `vpipe-source`, `vpipe-tee`, `vpipe-join` | [README](./crates/vpipe-cli/README.md) |
+| `crates/vpipe-cli/` | Rust | CLI binaries (`src/bin/`): `vpipe-source`, `vpipe-sink`, later `vpipe-tee`, `vpipe-join` | [README](./crates/vpipe-cli/README.md) |
 | `python/vpipe/` | Python | Plugin SDK (`VPipePlugin`), type stub `_core.pyi`, later the official plugins | [README](./python/vpipe/README.md) |
 | `tests/` | Python | `pytest` tests; `conftest.py` provides the `shm_name` / `arena` fixtures | — |
 | `tasks.py` | Python | invoke tasks: format, lint, type-check, build, test | [§4](#4-task-runner-taskspy) |
@@ -135,7 +135,7 @@ Run them all with `uv run invoke test`.
 
 ### Adding a CLI binary
 
-1. Create `crates/vpipe-cli/src/bin/vpipe-<name>.rs`. Cargo detects it automatically.
+1. Create `crates/vpipe-cli/src/bin/vpipe-<name>.rs`, or `src/bin/vpipe-<name>/main.rs` when it needs several modules (like `vpipe-source`). Cargo detects it automatically.
 2. Read JSONL from `stdin`, write JSONL to `stdout`, log with `eprintln!`.
 3. Cache arenas in a `HashMap<String, ShmArena>` keyed by `shm_name`, like `vpipe-sink` does.
 4. Document it in `crates/vpipe-cli/README.md` and in the status table of the root `README.md`.
