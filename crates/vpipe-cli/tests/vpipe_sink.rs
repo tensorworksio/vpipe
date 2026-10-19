@@ -40,7 +40,6 @@ fn frame_line(shm_name: &str, slot_id: usize) -> Value {
         "memory": {
             "shm_name": shm_name,
             "slot_id": slot_id,
-            "num_slots": NUM_SLOTS,
             "shape": SHAPE,
         },
         "detections": [{"label": "person", "confidence": 0.9}],

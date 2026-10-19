@@ -60,7 +60,7 @@ flowchart TD
 ... | vpipe-sink | jq -c '.detections[]' | mosquitto_pub -t vpipe/events -l
 ```
 
-It reads `memory.shm_name`, `memory.num_slots`, `memory.shape` (`[H, W, C]`) and `memory.slot_id`. A malformed line or a double free stops the process with an error.
+It only reads `memory.shm_name` and `memory.slot_id`: the arena layout comes from the arena header. A malformed line or a double free stops the process with an error.
 
 > [!NOTE]
 > Since `vpipe-sink` echoes its input, anything placed after it sees the full metadata. It must not read pixels, though, because the slot may already be refilled by the source.

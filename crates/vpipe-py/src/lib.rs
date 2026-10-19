@@ -24,10 +24,26 @@ impl PyShmArena {
         Ok(Self { inner })
     }
 
+    /// Reads the layout (num_slots, frame_bytes) from the arena header
     #[staticmethod]
-    pub fn open(name: &str, num_slots: usize, frame_bytes: usize) -> PyResult<Self> {
-        let inner = ShmArena::open(name, num_slots, frame_bytes).map_err(to_py_err)?;
+    pub fn open(name: &str) -> PyResult<Self> {
+        let inner = ShmArena::open(name).map_err(to_py_err)?;
         Ok(Self { inner })
+    }
+
+    #[getter]
+    pub fn shm_name(&self) -> &str {
+        self.inner.shm_name()
+    }
+
+    #[getter]
+    pub fn num_slots(&self) -> usize {
+        self.inner.num_slots()
+    }
+
+    #[getter]
+    pub fn frame_bytes(&self) -> usize {
+        self.inner.frame_bytes()
     }
 
     pub fn acquire_free_slot(&self, start_hint: usize) -> Option<usize> {

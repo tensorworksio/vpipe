@@ -40,7 +40,7 @@ From then on, any output from any library ends up in the terminal logs, and only
 
 ### How the frame view is built
 
-On the first frame from a given `shm_name`, the plugin opens the arena with `PyShmArena.open(...)` and caches it. For every frame after that:
+On the first frame from a given `shm_name`, the plugin opens the arena with `PyShmArena.open(shm_name)` and caches it. It checks that `memory.shape` matches the slot size stored in the arena header (`ValueError` otherwise). For every frame after that:
 
 ```python
 addr = arena.slot_ptr_addr(meta["memory"]["slot_id"])

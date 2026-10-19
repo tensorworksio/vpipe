@@ -141,9 +141,9 @@ Run them all with `uv run invoke test`.
 3. Cache arenas in a `HashMap<String, ShmArena>` keyed by `shm_name`, like `vpipe-sink` does.
 4. Document it in `crates/vpipe-cli/README.md` and in the status table of the root `README.md`.
 
-### Changing `SlotHeader` or the JSONL schema
+### Changing `SlotHeader`, `ArenaHeader` or the JSONL schema
 
-1. The header must stay exactly **64 bytes**. Adjust `_padding` to compensate.
+1. Both headers must stay exactly **64 bytes**. Adjust `_padding` to compensate, and bump `LAYOUT_VERSION` in `crates/libvpipe-shm` on any binary layout change.
 2. Update the layout table and the diagrams in `crates/libvpipe-shm/README.md`, and the schema in the root `README.md`.
 3. Bump `vpipe_version` in the protocol, then rebuild both Python and the CLI (`uv run invoke build`). Mixing old and new builds corrupts memory.
 
