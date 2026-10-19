@@ -38,9 +38,10 @@ sequenceDiagram
     participant NP as NumPy / Tinygrad
 
     Note over Plugin,Kernel: First frame only (lazy initialization)
-    Plugin->>Core: PyShmArena.open("/vpipe_cam1", num_slots, frame_bytes)
+    Plugin->>Core: PyShmArena.open("/vpipe_cam1")
     Core->>Kernel: open /dev/shm/vpipe_cam1 + mmap()
     Kernel-->>Core: base pointer (MmapMut)
+    Core->>Core: validate ArenaHeader (magic, version, size)
 
     Note over Plugin,NP: Every frame (no system call, no copy)
     Plugin->>Core: arena.slot_ptr_addr(slot_id)
@@ -56,15 +57,17 @@ sequenceDiagram
 ```python
 from vpipe import PyShmArena
 
-arena = PyShmArena.open("/vpipe_cam1", num_slots=32, frame_bytes=1920 * 1080 * 3)
-addr = arena.slot_ptr_addr(14)      # int: raw address of slot 14's pixels
+arena = PyShmArena.open("/vpipe_cam1")  # layout read from the arena header
+arena.num_slots, arena.frame_bytes      # 32, 6220800
+addr = arena.slot_ptr_addr(14)          # int: raw address of slot 14's pixels
 remaining = arena.release_slot(14)  # 0 → the slot is free again
 ```
 
 | Method | Returns | Maps to |
 | :--- | :--- | :--- |
 | `PyShmArena.create(name, num_slots, frame_bytes)` *(static)* | `PyShmArena` | `ShmArena::create` |
-| `PyShmArena.open(name, num_slots, frame_bytes)` *(static)* | `PyShmArena` | `ShmArena::open` |
+| `PyShmArena.open(name)` *(static)* | `PyShmArena` | `ShmArena::open` |
+| `shm_name`, `num_slots`, `frame_bytes` *(read-only properties)* | `str`, `int`, `int` | `ShmArena::shm_name` / `num_slots` / `frame_bytes` |
 | `acquire_free_slot(start_hint)` | `int \| None` | `ShmArena::acquire_free_slot` |
 | `slot_ptr_addr(slot_id)` | `int` | `ShmArena::payload_ptr` as an address |
 | `retain_slot(slot_id, extra_refs)` | `None` | `ShmArena::retain_slot` |

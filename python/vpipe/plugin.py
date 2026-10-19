@@ -24,11 +24,14 @@ class VPipePlugin:
 
         # Opens and mmaps the /dev/shm arena only once, on the first frame
         if shm_name not in self._arenas:
-            self._arenas[shm_name] = PyShmArena.open(
-                shm_name, mem_info["num_slots"], frame_bytes
-            )
+            self._arenas[shm_name] = PyShmArena.open(shm_name)
 
         arena = self._arenas[shm_name]
+        if frame_bytes != arena.frame_bytes:
+            raise ValueError(
+                f"shape {[h, w, c]} needs {frame_bytes} bytes, "
+                f"but the slots of {shm_name} hold {arena.frame_bytes}"
+            )
         ptr_addr = arena.slot_ptr_addr(mem_info["slot_id"])
 
         # Creates a direct view over the memory pointer (zero copy)

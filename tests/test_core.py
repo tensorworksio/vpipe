@@ -9,12 +9,26 @@ from vpipe import PyShmArena
 
 def test_create_allocates_every_slot(arena: Arena) -> None:
     size = os.path.getsize(f"/dev/shm/{arena.name.lstrip('/')}")
-    assert size == NUM_SLOTS * (64 + FRAME_BYTES)
+    assert size == 64 + NUM_SLOTS * (64 + FRAME_BYTES)
+
+
+def test_open_reads_the_layout_from_the_arena(arena: Arena) -> None:
+    reader = PyShmArena.open(arena.name)
+    assert reader.shm_name == arena.name
+    assert reader.num_slots == NUM_SLOTS
+    assert reader.frame_bytes == FRAME_BYTES
 
 
 def test_open_missing_arena_raises(shm_name: str) -> None:
     with pytest.raises(RuntimeError, match="Failed to open"):
-        PyShmArena.open(shm_name, NUM_SLOTS, FRAME_BYTES)
+        PyShmArena.open(shm_name)
+
+
+def test_open_rejects_a_file_that_is_not_an_arena(shm_name: str) -> None:
+    with open(f"/dev/shm/{shm_name.lstrip('/')}", "wb") as f:
+        f.write(bytes(4096))
+    with pytest.raises(RuntimeError, match="not a vpipe arena"):
+        PyShmArena.open(shm_name)
 
 
 def test_payloads_are_spaced_by_the_slot_stride(arena: Arena) -> None:
@@ -24,7 +38,7 @@ def test_payloads_are_spaced_by_the_slot_stride(arena: Arena) -> None:
 
 
 def test_writes_are_visible_through_another_mapping(arena: Arena) -> None:
-    reader = PyShmArena.open(arena.name, NUM_SLOTS, FRAME_BYTES)
+    reader = PyShmArena.open(arena.name)
     slot_id = arena.arena.acquire_free_slot(0)
     assert slot_id is not None
 

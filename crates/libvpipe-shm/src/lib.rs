@@ -45,11 +45,34 @@ impl std::fmt::Display for SlotOutOfRange {
 
 impl std::error::Error for SlotOutOfRange {}
 
+/// Identifies a vpipe arena file: the first 8 bytes of `/dev/shm/<name>`
+pub const ARENA_MAGIC: [u8; 8] = *b"VPIPESHM";
+
+/// Version of the binary layout (`ArenaHeader` + `SlotHeader` + slot stride).
+/// Bump it on any layout change: `open()` refuses arenas with another version.
+pub const LAYOUT_VERSION: u32 = 1;
+
+/// 64-byte superblock at offset 0 of the arena. Written once by `create()`, read-only
+/// afterwards. It lets readers find the layout without trusting the JSON lines.
+#[repr(C, align(64))]
+pub struct ArenaHeader {
+    pub magic: [u8; 8],
+    pub layout_version: u32,
+    _reserved: u32,
+    pub num_slots: u64,
+    pub frame_bytes: u64,
+    pub slot_stride: u64,
+    _padding: [u8; 24], // Pads up to 64 bytes
+}
+
+/// Offset of slot 0: the slots start right after the `ArenaHeader`
+const SLOTS_OFFSET: usize = std::mem::size_of::<ArenaHeader>();
+
 pub struct ShmArena {
-    pub shm_name: String,
-    pub num_slots: usize,
-    pub frame_bytes: usize,
-    pub slot_stride: usize,
+    shm_name: String,
+    num_slots: usize,
+    frame_bytes: usize,
+    slot_stride: usize,
     mmap: MmapMut,
 }
 
@@ -59,10 +82,21 @@ impl ShmArena {
         PathBuf::from(format!("/dev/shm/{}", clean))
     }
 
+    /// Total file size of an arena, or `None` on overflow
+    fn arena_size(num_slots: usize, slot_stride: usize) -> Option<usize> {
+        num_slots
+            .checked_mul(slot_stride)?
+            .checked_add(SLOTS_OFFSET)
+    }
+
     /// Creates and pre-allocates the ring buffer in /dev/shm (called by vpipe-source)
     pub fn create(name: &str, num_slots: usize, frame_bytes: usize) -> Result<Self> {
+        if num_slots == 0 {
+            bail!("An arena needs at least one slot");
+        }
         let slot_stride = slot_stride(frame_bytes);
-        let total_size = num_slots * slot_stride;
+        let total_size = Self::arena_size(num_slots, slot_stride)
+            .with_context(|| format!("Arena {} is too large", name))?;
         let path = Self::shm_path(name);
 
         let file = OpenOptions::new()
@@ -74,7 +108,19 @@ impl ShmArena {
             .with_context(|| format!("Failed to create {:?}", path))?;
 
         file.set_len(total_size as u64)?;
-        let mmap = unsafe { MmapOptions::new().map_mut(&file)? };
+        let mut mmap = unsafe { MmapOptions::new().map_mut(&file)? };
+
+        let header = ArenaHeader {
+            magic: ARENA_MAGIC,
+            layout_version: LAYOUT_VERSION,
+            _reserved: 0,
+            num_slots: num_slots as u64,
+            frame_bytes: frame_bytes as u64,
+            slot_stride: slot_stride as u64,
+            _padding: [0; 24],
+        };
+        // The mapping is page-aligned, so offset 0 satisfies align(64)
+        unsafe { std::ptr::write(mmap.as_mut_ptr() as *mut ArenaHeader, header) };
 
         Ok(Self {
             shm_name: name.to_string(),
@@ -85,9 +131,9 @@ impl ShmArena {
         })
     }
 
-    /// Opens an existing ring buffer (called once by each plugin)
-    pub fn open(name: &str, num_slots: usize, frame_bytes: usize) -> Result<Self> {
-        let slot_stride = slot_stride(frame_bytes);
+    /// Opens an existing ring buffer (called once by each plugin). The layout is read
+    /// from the arena's own `ArenaHeader` and checked against the file size.
+    pub fn open(name: &str) -> Result<Self> {
         let path = Self::shm_path(name);
 
         let file = OpenOptions::new()
@@ -96,7 +142,39 @@ impl ShmArena {
             .open(&path)
             .with_context(|| format!("Failed to open {:?}", path))?;
 
+        let file_size = file.metadata()?.len() as usize;
+        if file_size < SLOTS_OFFSET {
+            bail!("{:?} is too small to be a vpipe arena", path);
+        }
         let mmap = unsafe { MmapOptions::new().map_mut(&file)? };
+        let header = unsafe { &*(mmap.as_ptr() as *const ArenaHeader) };
+
+        if header.magic != ARENA_MAGIC {
+            bail!("{:?} is not a vpipe arena (bad magic)", path);
+        }
+        if header.layout_version != LAYOUT_VERSION {
+            bail!(
+                "{:?} uses layout version {}, this build expects {}: rebuild every stage",
+                path,
+                header.layout_version,
+                LAYOUT_VERSION
+            );
+        }
+        let num_slots = usize::try_from(header.num_slots)?;
+        let frame_bytes = usize::try_from(header.frame_bytes)?;
+        let slot_stride = slot_stride(frame_bytes);
+        if num_slots == 0 || header.slot_stride != slot_stride as u64 {
+            bail!("{:?} has a corrupted arena header", path);
+        }
+        if Self::arena_size(num_slots, slot_stride) != Some(file_size) {
+            bail!(
+                "{:?} is {} bytes, but its header describes {} slots of {} bytes",
+                path,
+                file_size,
+                num_slots,
+                slot_stride
+            );
+        }
 
         Ok(Self {
             shm_name: name.to_string(),
@@ -105,6 +183,22 @@ impl ShmArena {
             slot_stride,
             mmap,
         })
+    }
+
+    pub fn shm_name(&self) -> &str {
+        &self.shm_name
+    }
+
+    pub fn num_slots(&self) -> usize {
+        self.num_slots
+    }
+
+    pub fn frame_bytes(&self) -> usize {
+        self.frame_bytes
+    }
+
+    pub fn slot_stride(&self) -> usize {
+        self.slot_stride
     }
 
     /// Fails when `slot_id` is outside the arena (it usually comes from untrusted JSON)
@@ -123,7 +217,7 @@ impl ShmArena {
     /// Caller guarantees `slot_id < num_slots`
     #[inline]
     fn header_unchecked(&self, slot_id: usize) -> &SlotHeader {
-        let offset = slot_id * self.slot_stride;
+        let offset = SLOTS_OFFSET + slot_id * self.slot_stride;
         unsafe { &*(self.mmap.as_ptr().add(offset) as *const SlotHeader) }
     }
 
@@ -136,7 +230,7 @@ impl ShmArena {
     #[inline]
     pub fn payload_ptr(&self, slot_id: usize) -> Result<*mut u8> {
         self.check_slot(slot_id)?;
-        let offset = slot_id * self.slot_stride + std::mem::size_of::<SlotHeader>();
+        let offset = SLOTS_OFFSET + slot_id * self.slot_stride + SLOT_ALIGN;
         Ok(unsafe { self.mmap.as_ptr().add(offset) as *mut u8 })
     }
 
@@ -211,10 +305,26 @@ mod tests {
             .load(Ordering::Acquire)
     }
 
+    /// Overwrites `bytes` at `offset` in the arena file, to simulate corruption
+    fn poke(guard: &ShmGuard, offset: u64, bytes: &[u8]) {
+        use std::os::unix::fs::FileExt;
+        let file = OpenOptions::new()
+            .write(true)
+            .open(ShmArena::shm_path(&guard.0))
+            .unwrap();
+        file.write_all_at(bytes, offset).unwrap();
+    }
+
     #[test]
     fn slot_header_is_one_cache_line() {
         assert_eq!(std::mem::size_of::<SlotHeader>(), 64);
         assert_eq!(std::mem::align_of::<SlotHeader>(), 64);
+    }
+
+    #[test]
+    fn arena_header_is_one_cache_line() {
+        assert_eq!(std::mem::size_of::<ArenaHeader>(), 64);
+        assert_eq!(std::mem::align_of::<ArenaHeader>(), 64);
     }
 
     #[test]
@@ -228,11 +338,11 @@ mod tests {
         let guard = ShmGuard::new("create_sizes");
         let arena = ShmArena::create(&guard.0, NUM_SLOTS, FRAME_BYTES).unwrap();
 
-        assert_eq!(arena.slot_stride, 64 + FRAME_BYTES);
+        assert_eq!(arena.slot_stride(), 64 + FRAME_BYTES);
         let len = std::fs::metadata(ShmArena::shm_path(&guard.0))
             .unwrap()
             .len();
-        assert_eq!(len as usize, NUM_SLOTS * arena.slot_stride);
+        assert_eq!(len as usize, 64 + NUM_SLOTS * arena.slot_stride());
         for slot_id in 0..NUM_SLOTS {
             assert_eq!(ref_count(&arena, slot_id), 0);
         }
@@ -253,7 +363,7 @@ mod tests {
         let frame_bytes = 7 * 5 * 3; // 105 bytes, not a multiple of 64
         let arena = ShmArena::create(&guard.0, NUM_SLOTS, frame_bytes).unwrap();
 
-        assert_eq!(arena.slot_stride, 192);
+        assert_eq!(arena.slot_stride(), 192);
         for slot_id in 0..NUM_SLOTS {
             let header_addr = arena.header(slot_id).unwrap() as *const SlotHeader as usize;
             assert_eq!(header_addr % 64, 0);
@@ -265,7 +375,73 @@ mod tests {
     #[test]
     fn open_missing_arena_fails() {
         let guard = ShmGuard::new("open_missing");
-        assert!(ShmArena::open(&guard.0, NUM_SLOTS, FRAME_BYTES).is_err());
+        assert!(ShmArena::open(&guard.0).is_err());
+    }
+
+    #[test]
+    fn create_rejects_zero_slots() {
+        let guard = ShmGuard::new("zero_slots");
+        assert!(ShmArena::create(&guard.0, 0, FRAME_BYTES).is_err());
+    }
+
+    #[test]
+    fn open_reads_the_layout_from_the_arena_header() {
+        let guard = ShmGuard::new("open_layout");
+        let frame_bytes = 7 * 5 * 3;
+        ShmArena::create(&guard.0, NUM_SLOTS, frame_bytes).unwrap();
+
+        let arena = ShmArena::open(&guard.0).unwrap();
+        assert_eq!(arena.shm_name(), guard.0);
+        assert_eq!(arena.num_slots(), NUM_SLOTS);
+        assert_eq!(arena.frame_bytes(), frame_bytes);
+        assert_eq!(arena.slot_stride(), slot_stride(frame_bytes));
+    }
+
+    #[test]
+    fn open_rejects_a_file_that_is_not_an_arena() {
+        let guard = ShmGuard::new("not_an_arena");
+        std::fs::write(ShmArena::shm_path(&guard.0), [0u8; 4096]).unwrap();
+        let err = ShmArena::open(&guard.0).err().unwrap();
+        assert!(err.to_string().contains("bad magic"), "{err}");
+    }
+
+    #[test]
+    fn open_rejects_a_file_smaller_than_the_header() {
+        let guard = ShmGuard::new("too_small");
+        std::fs::write(ShmArena::shm_path(&guard.0), b"VPIPESHM").unwrap();
+        let err = ShmArena::open(&guard.0).err().unwrap();
+        assert!(err.to_string().contains("too small"), "{err}");
+    }
+
+    #[test]
+    fn open_rejects_another_layout_version() {
+        let guard = ShmGuard::new("bad_version");
+        ShmArena::create(&guard.0, NUM_SLOTS, FRAME_BYTES).unwrap();
+        poke(&guard, 8, &(LAYOUT_VERSION + 1).to_ne_bytes());
+        let err = ShmArena::open(&guard.0).err().unwrap();
+        assert!(err.to_string().contains("layout version"), "{err}");
+    }
+
+    #[test]
+    fn open_rejects_a_header_that_does_not_match_the_file_size() {
+        let guard = ShmGuard::new("bad_num_slots");
+        ShmArena::create(&guard.0, NUM_SLOTS, FRAME_BYTES).unwrap();
+        // num_slots is at offset 16: claim more slots than the file holds
+        poke(&guard, 16, &(NUM_SLOTS as u64 * 2).to_ne_bytes());
+        let err = ShmArena::open(&guard.0).err().unwrap();
+        assert!(err.to_string().contains("header describes"), "{err}");
+    }
+
+    #[test]
+    fn open_rejects_a_truncated_arena() {
+        let guard = ShmGuard::new("truncated");
+        ShmArena::create(&guard.0, NUM_SLOTS, FRAME_BYTES).unwrap();
+        let file = OpenOptions::new()
+            .write(true)
+            .open(ShmArena::shm_path(&guard.0))
+            .unwrap();
+        file.set_len(1000).unwrap();
+        assert!(ShmArena::open(&guard.0).is_err());
     }
 
     #[test]
@@ -285,7 +461,7 @@ mod tests {
     fn writes_are_shared_between_mappings() {
         let guard = ShmGuard::new("shared_mappings");
         let source = ShmArena::create(&guard.0, NUM_SLOTS, FRAME_BYTES).unwrap();
-        let reader = ShmArena::open(&guard.0, NUM_SLOTS, FRAME_BYTES).unwrap();
+        let reader = ShmArena::open(&guard.0).unwrap();
 
         let slot_id = source.acquire_free_slot(0).unwrap();
         unsafe { std::ptr::write_bytes(source.payload_ptr(slot_id).unwrap(), 0xAB, FRAME_BYTES) };

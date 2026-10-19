@@ -24,7 +24,6 @@ class Arena:
         return {
             "shm_name": self.name,
             "slot_id": slot_id,
-            "num_slots": self.num_slots,
             "shape": list(SHAPE),
         }
 

@@ -26,24 +26,26 @@ flowchart TB
 
 ## Memory layout of an arena
 
-An arena is one file, `/dev/shm/<name>`, of size `num_slots × slot_stride`. Each slot is a 64-byte header followed by the raw pixels, then padding up to the next multiple of 64 bytes, so every header starts on a cache line.
+An arena is one file, `/dev/shm/<name>`, of size `64 + num_slots × slot_stride`. It starts with a 64-byte `ArenaHeader` that describes the layout, followed by the slots. Each slot is a 64-byte header followed by the raw pixels, then padding up to the next multiple of 64 bytes, so every header starts on a cache line.
 
 ```text
 slot_stride = round_up(64 + frame_bytes, 64)      frame_bytes = H × W × C
 
-offset 0                     slot_stride                 2 × slot_stride
-│                            │                           │
-▼                            ▼                           ▼
-┌────────┬──────────────────┬────────┬──────────────────┬────────┬────── ─ ─
-│ header │ pixels (slot 0)  │ header │ pixels (slot 1)  │ header │  ...
-│  64 B  │  frame_bytes     │  64 B  │  frame_bytes     │  64 B  │
-└────────┴──────────────────┴────────┴──────────────────┴────────┴────── ─ ─
+offset 0     64                           64 + slot_stride            64 + 2 × slot_stride
+│            │                            │                           │
+▼            ▼                            ▼                           ▼
+┌───────────┬────────┬──────────────────┬────────┬──────────────────┬────────┬────── ─ ─
+│  arena    │ header │ pixels (slot 0)  │ header │ pixels (slot 1)  │ header │  ...
+│  header   │  64 B  │  frame_bytes     │  64 B  │  frame_bytes     │  64 B  │
+│   64 B    │        │                  │        │                  │        │
+└───────────┴────────┴──────────────────┴────────┴──────────────────┴────────┴────── ─ ─
 ```
 
 ```mermaid
 flowchart LR
-    subgraph ARENA ["/dev/shm/vpipe_cam1 (num_slots × slot_stride bytes)"]
+    subgraph ARENA ["/dev/shm/vpipe_cam1 (64 + num_slots × slot_stride bytes)"]
         direction LR
+        AH["ArenaHeader<br/>64 B<br/>magic, layout_version,<br/>num_slots, frame_bytes"]
         subgraph S0 ["Slot 0"]
             direction TB
             H0["SlotHeader<br/>64 B"] --- P0["Pixels<br/>H × W × C bytes"]
@@ -56,9 +58,28 @@ flowchart LR
             direction TB
             HN["SlotHeader<br/>64 B"] --- PN["Pixels<br/>H × W × C bytes"]
         end
-        S0 ~~~ S1 ~~~ SN
+        AH ~~~ S0 ~~~ S1 ~~~ SN
     end
 ```
+
+### `ArenaHeader` (64 bytes, `#[repr(C, align(64))]`)
+
+Written once by `create()` and never modified afterwards. `open(name)` reads the layout from it, so no stage has to trust `num_slots` or `shape` from a JSON line to compute offsets.
+
+| Offset | Size | Field | Type | Meaning |
+| ---: | ---: | :--- | :--- | :--- |
+| 0 | 8 | `magic` | `[u8; 8]` | `b"VPIPESHM"`: identifies a vpipe arena |
+| 8 | 4 | `layout_version` | `u32` | `LAYOUT_VERSION` of the build that created the arena (currently 1) |
+| 12 | 4 | `_reserved` | `u32` | Always 0 |
+| 16 | 8 | `num_slots` | `u64` | Number of slots |
+| 24 | 8 | `frame_bytes` | `u64` | Pixel bytes per slot (H × W × C) |
+| 32 | 8 | `slot_stride` | `u64` | Bytes from one slot to the next |
+| 40 | 24 | `_padding` | `[u8; 24]` | Pads the header to 64 bytes |
+
+`open()` refuses the file, with an error that says why, when:
+- it is smaller than 64 bytes or the magic doesn't match (not a vpipe arena),
+- `layout_version` differs from the build's `LAYOUT_VERSION` (stages built from different versions: rebuild them all),
+- `slot_stride` doesn't match `frame_bytes`, or the file size isn't `64 + num_slots × slot_stride` (corrupted or truncated arena).
 
 ### `SlotHeader` (64 bytes, `#[repr(C, align(64))]`)
 
@@ -106,15 +127,16 @@ let arena = ShmArena::create("/vpipe_cam1", 32, 1920 * 1080 * 3)?;
 let slot = arena.acquire_free_slot(0).expect("every slot is busy");
 let pixels: *mut u8 = arena.payload_ptr(slot)?;  // write the frame here
 
-// Consumer side (plugins, sink): open the existing arena once
-let arena = ShmArena::open("/vpipe_cam1", 32, 1920 * 1080 * 3)?;
+// Consumer side (plugins, sink): open the existing arena once, the layout comes from its header
+let arena = ShmArena::open("/vpipe_cam1")?;
 let remaining = arena.release_slot(slot)?;      // Ok(0) means the slot is free again
 ```
 
 | Method | Used by | Description |
 | :--- | :--- | :--- |
-| `ShmArena::create(name, num_slots, frame_bytes)` | source | Creates (or truncates) `/dev/shm/<name>`, sizes it and maps it read/write |
-| `ShmArena::open(name, num_slots, frame_bytes)` | plugins, sink | Maps an existing arena. Called **once** per process, on the first frame |
+| `ShmArena::create(name, num_slots, frame_bytes)` | source | Creates (or truncates) `/dev/shm/<name>`, sizes it, maps it read/write and writes the `ArenaHeader`. Fails for 0 slots |
+| `ShmArena::open(name)` | plugins, sink | Maps an existing arena and validates its `ArenaHeader`. Called **once** per process, on the first frame |
+| `shm_name()`, `num_slots()`, `frame_bytes()`, `slot_stride()` | all | Layout of the arena (read-only) |
 | `header(slot_id) -> Result<&SlotHeader>` | all | Reference to the slot header |
 | `payload_ptr(slot_id) -> Result<*mut u8>` | all | Raw pointer to the slot pixels |
 | `acquire_free_slot(start_hint) -> Option<usize>` | source | Scans from `start_hint` for a slot with `ref_count == 0` and claims it with a compare-and-swap (0 → 1). Returns `None` when every slot is busy (backpressure) |

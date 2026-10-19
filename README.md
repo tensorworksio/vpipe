@@ -144,7 +144,7 @@ for frame_id in range(int(sys.argv[1])):
     np.ndarray((H, W, C), np.uint8, buffer=buf)[:] = frame_id % 256  # "decode" a frame
 
     meta = {
-        "vpipe_version": "1.0",
+        "vpipe_version": "1.1",
         "frame_id": frame_id,
         "timestamp_ns": time.time_ns(),
         "memory": {"shm_name": "/vpipe_demo", "num_slots": SLOTS, "slot_id": slot,
@@ -293,7 +293,7 @@ One line = one frame = one JSON object, ending with `\n`.
 
 ```json
 {
-  "vpipe_version": "1.0",
+  "vpipe_version": "1.1",
   "frame_id": 1042,
   "timestamp_ns": 1729248000123456,
   "memory": {
@@ -321,12 +321,12 @@ One line = one frame = one JSON object, ending with `\n`.
 | Field | Required | Description |
 | :--- | :---: | :--- |
 | `memory.shm_name` | ✅ | Arena name, mapped to `/dev/shm/<name>` |
-| `memory.num_slots` | ✅ | Number of slots in the arena (needed to open it) |
-| `memory.slot_id` | ✅ | Slot that holds this frame |
-| `memory.shape` | ✅ | `[height, width, channels]`. Frame size in bytes = H × W × C |
+| `memory.slot_id` | ✅ | Slot that holds this frame. Stages reject an id outside the arena |
+| `memory.shape` | ✅ | `[height, width, channels]`. H × W × C must equal the slot size stored in the arena header |
+| `memory.num_slots` | — | Informational. Stages read the layout from the arena header, not from this field |
 | `frame_id` | Recommended | Monotonic frame counter per source. `vpipe-join` uses it as the merge key |
 | `timestamp_ns` | Recommended | Capture time in nanoseconds |
-| `vpipe_version` | Recommended | Protocol version |
+| `vpipe_version` | Recommended | Protocol version. `1.1` added the arena header (`LAYOUT_VERSION` 1): 1.0 and 1.1 stages can't share an arena |
 | `memory.type`, `dtype`, `layout`, `color` | Recommended | Describe the pixel buffer. Only `posix_shm` / `uint8` / `HWC` / `RGB` exist today |
 | `detections[]` | Optional | Results added by plugins. Each one has `class`, `score` and `bbox` as `[x1, y1, x2, y2]`, plus free-form `attributes` |
 
