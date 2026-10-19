@@ -171,8 +171,21 @@ Run them all with `uv run invoke test`.
 
 ---
 
-## 9. Definition of done
+## 9. Git workflow
 
+- **Never commit to `master` directly.** Each piece of work gets its own branch, created from an up-to-date `master`:
+  - `features/<name>` for new features (e.g. `features/vpipe-source`),
+  - `bugfix/<name>` for fixes and hardening (e.g. `bugfix/core-hardening`).
+  - `<name>` is short kebab-case.
+- **Split the work into sub-phases and make one commit per sub-phase.** Each commit is self-contained: code, tests, `_core.pyi` and README updates for that sub-phase only, and `uv run invoke check` passes on it. Don't mix unrelated changes in a commit.
+- **Commit messages**: a subject of at most 72 characters, `<scope>: <imperative summary>`, where the scope is the crate, package or area touched (`libvpipe-shm`, `vpipe-py`, `vpipe-sink`, `sdk`, `docs`, `agents`, …). When the work follows a numbered plan, start the subject with the sub-phase number (`0.1 libvpipe-shm: bounds-check slot_id`). The body explains *why*, and any protocol or API break.
+- The branch is merged into `master` after review. Don't push or open a pull request unless asked.
+
+---
+
+## 10. Definition of done
+
+- [ ] The work is on a `features/<name>` or `bugfix/<name>` branch, one commit per sub-phase
 - [ ] `uv run invoke fmt` has been run
 - [ ] `uv run invoke check` passes (formatting, clippy, mypy, build, tests)
 - [ ] No `/dev/shm/vpipe_test_*` file is left behind
