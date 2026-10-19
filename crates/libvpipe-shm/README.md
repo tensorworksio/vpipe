@@ -105,7 +105,7 @@ use libvpipe_shm::ShmArena;
 // Producer side (vpipe-source): create and pre-allocate the arena
 let arena = ShmArena::create("/vpipe_cam1", 32, 1920 * 1080 * 3)?;
 let slot = arena.acquire_free_slot(0).expect("every slot is busy");
-let pixels: *mut u8 = arena.payload_ptr(slot);   // write the frame here
+let pixels: *mut u8 = arena.payload_ptr(slot)?;  // write the frame here
 
 // Consumer side (plugins, sink): open the existing arena once
 let arena = ShmArena::open("/vpipe_cam1", 32, 1920 * 1080 * 3)?;
@@ -116,11 +116,13 @@ let remaining = arena.release_slot(slot)?;      // Ok(0) means the slot is free 
 | :--- | :--- | :--- |
 | `ShmArena::create(name, num_slots, frame_bytes)` | source | Creates (or truncates) `/dev/shm/<name>`, sizes it and maps it read/write |
 | `ShmArena::open(name, num_slots, frame_bytes)` | plugins, sink | Maps an existing arena. Called **once** per process, on the first frame |
-| `header(slot_id) -> &SlotHeader` | all | Reference to the slot header |
-| `payload_ptr(slot_id) -> *mut u8` | all | Raw pointer to the slot pixels |
+| `header(slot_id) -> Result<&SlotHeader>` | all | Reference to the slot header |
+| `payload_ptr(slot_id) -> Result<*mut u8>` | all | Raw pointer to the slot pixels |
 | `acquire_free_slot(start_hint) -> Option<usize>` | source | Scans from `start_hint` for a slot with `ref_count == 0` and claims it with a compare-and-swap (0 → 1). Returns `None` when every slot is busy (backpressure) |
-| `retain_slot(slot_id, extra_refs)` | `vpipe-tee` | Adds `extra_refs` readers before fanning out |
+| `retain_slot(slot_id, extra_refs) -> Result<()>` | `vpipe-tee` | Adds `extra_refs` readers before fanning out |
 | `release_slot(slot_id) -> Result<u32>` | sink, `vpipe-join` | Decrements `ref_count` and returns the new value. Errors on a double free |
+
+Every method that takes a `slot_id` checks it against `num_slots` first, because slot ids come from JSON lines written by other processes. An unknown slot returns a `SlotOutOfRange` error (test for it with `err.is::<SlotOutOfRange>()`) instead of a pointer outside the arena.
 
 All atomic operations use `AcqRel` ordering, so the pixel writes made before an acquire are visible to every process that later sees the counter.
 

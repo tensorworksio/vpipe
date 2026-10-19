@@ -25,6 +25,14 @@ impl Drop for ShmGuard {
     }
 }
 
+fn ref_count(arena: &ShmArena, slot_id: usize) -> u32 {
+    arena
+        .header(slot_id)
+        .unwrap()
+        .ref_count
+        .load(Ordering::Acquire)
+}
+
 fn frame_line(shm_name: &str, slot_id: usize) -> Value {
     json!({
         "vpipe_version": "1.0",
@@ -80,7 +88,7 @@ fn releases_every_slot_and_echoes_lines() {
     assert_eq!(echoed, lines);
 
     for slot_id in 0..NUM_SLOTS {
-        assert_eq!(arena.header(slot_id).ref_count.load(Ordering::Acquire), 0);
+        assert_eq!(ref_count(&arena, slot_id), 0);
     }
 }
 
@@ -91,11 +99,11 @@ fn releases_only_one_reference_per_line() {
 
     // Simulates a vpipe-tee fan-out to two branches: the sink sees one of them
     let slot_id = arena.acquire_free_slot(0).unwrap();
-    arena.retain_slot(slot_id, 1);
+    arena.retain_slot(slot_id, 1).unwrap();
 
     let output = run_sink(&format!("{}\n", frame_line(&guard.0, slot_id)));
     assert!(output.status.success(), "{:?}", output);
-    assert_eq!(arena.header(slot_id).ref_count.load(Ordering::Acquire), 1);
+    assert_eq!(ref_count(&arena, slot_id), 1);
 }
 
 #[test]
@@ -111,6 +119,16 @@ fn skips_blank_lines_and_passes_lines_without_memory() {
 }
 
 #[test]
+fn out_of_range_slot_fails() {
+    let guard = ShmGuard::new("sink_out_of_range");
+    let _arena = ShmArena::create(&guard.0, NUM_SLOTS, FRAME_BYTES).unwrap();
+
+    let output = run_sink(&format!("{}\n", frame_line(&guard.0, NUM_SLOTS)));
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("out of range"));
+}
+
+#[test]
 fn double_free_fails() {
     let guard = ShmGuard::new("sink_double_free");
     let arena = ShmArena::create(&guard.0, NUM_SLOTS, FRAME_BYTES).unwrap();
@@ -121,5 +139,5 @@ fn double_free_fails() {
 
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("Double free"));
-    assert_eq!(arena.header(slot_id).ref_count.load(Ordering::Acquire), 0);
+    assert_eq!(ref_count(&arena, slot_id), 0);
 }

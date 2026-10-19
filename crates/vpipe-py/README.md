@@ -70,7 +70,7 @@ remaining = arena.release_slot(14)  # 0 → the slot is free again
 | `retain_slot(slot_id, extra_refs)` | `None` | `ShmArena::retain_slot` |
 | `release_slot(slot_id)` | `int` | `ShmArena::release_slot` |
 
-Rust errors (missing arena, double free, …) are raised as `RuntimeError`.
+A `slot_id` outside the arena raises `IndexError`, and a negative one raises `OverflowError`. Other Rust errors (missing arena, double free, …) are raised as `RuntimeError`.
 
 > [!CAUTION]
 > `slot_ptr_addr` hands out a raw pointer. The memory stays valid only while the `PyShmArena` object is alive. Keep a reference to the arena for as long as any view on it exists. `VPipePlugin` does this by caching arenas for the lifetime of the process.

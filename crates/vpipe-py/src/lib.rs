@@ -1,6 +1,15 @@
-use libvpipe_shm::ShmArena;
-use pyo3::exceptions::PyRuntimeError;
+use libvpipe_shm::{ShmArena, SlotOutOfRange};
+use pyo3::exceptions::{PyIndexError, PyRuntimeError};
 use pyo3::prelude::*;
+
+/// Maps core errors to Python: an unknown slot is an IndexError, anything else a RuntimeError
+fn to_py_err(e: anyhow::Error) -> PyErr {
+    if e.is::<SlotOutOfRange>() {
+        PyIndexError::new_err(e.to_string())
+    } else {
+        PyRuntimeError::new_err(e.to_string())
+    }
+}
 
 #[pyclass]
 pub struct PyShmArena {
@@ -11,15 +20,13 @@ pub struct PyShmArena {
 impl PyShmArena {
     #[staticmethod]
     pub fn create(name: &str, num_slots: usize, frame_bytes: usize) -> PyResult<Self> {
-        let inner = ShmArena::create(name, num_slots, frame_bytes)
-            .map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
+        let inner = ShmArena::create(name, num_slots, frame_bytes).map_err(to_py_err)?;
         Ok(Self { inner })
     }
 
     #[staticmethod]
     pub fn open(name: &str, num_slots: usize, frame_bytes: usize) -> PyResult<Self> {
-        let inner = ShmArena::open(name, num_slots, frame_bytes)
-            .map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
+        let inner = ShmArena::open(name, num_slots, frame_bytes).map_err(to_py_err)?;
         Ok(Self { inner })
     }
 
@@ -28,18 +35,21 @@ impl PyShmArena {
     }
 
     /// Returns the raw memory address (for ctypes / Tinygrad Tensor.from_blob)
-    pub fn slot_ptr_addr(&self, slot_id: usize) -> usize {
-        self.inner.payload_ptr(slot_id) as usize
+    pub fn slot_ptr_addr(&self, slot_id: usize) -> PyResult<usize> {
+        self.inner
+            .payload_ptr(slot_id)
+            .map(|ptr| ptr as usize)
+            .map_err(to_py_err)
     }
 
-    pub fn retain_slot(&self, slot_id: usize, extra_refs: u32) {
-        self.inner.retain_slot(slot_id, extra_refs);
+    pub fn retain_slot(&self, slot_id: usize, extra_refs: u32) -> PyResult<()> {
+        self.inner
+            .retain_slot(slot_id, extra_refs)
+            .map_err(to_py_err)
     }
 
     pub fn release_slot(&self, slot_id: usize) -> PyResult<u32> {
-        self.inner
-            .release_slot(slot_id)
-            .map_err(|e| PyRuntimeError::new_err(e.to_string()))
+        self.inner.release_slot(slot_id).map_err(to_py_err)
     }
 }
 
