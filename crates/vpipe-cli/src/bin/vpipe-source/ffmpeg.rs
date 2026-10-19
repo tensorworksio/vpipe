@@ -5,6 +5,13 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
+/// ffmpeg input format of capture devices
+const DEVICE_FORMAT: &str = if cfg!(target_os = "macos") {
+    "avfoundation"
+} else {
+    "v4l2"
+};
+
 /// Where the frames come from
 #[derive(Debug, Clone, PartialEq)]
 pub enum Input {
@@ -12,7 +19,8 @@ pub enum Input {
     Video(PathBuf),
     /// An RTSP stream (pulled over TCP)
     Rtsp(String),
-    /// A V4L2 capture device, e.g. /dev/video0
+    /// A capture device: /dev/video0 (V4L2) on Linux, a camera index or name such as
+    /// `0` (AVFoundation) on macOS
     Device(PathBuf),
     /// An ffmpeg lavfi filter graph, e.g. `testsrc2=size=640x480:rate=30` (synthetic frames)
     Lavfi(String),
@@ -37,7 +45,7 @@ impl Input {
                 args.push(url.into());
             }
             Input::Device(path) => {
-                args.extend(["-f", "v4l2", "-i"].map(OsString::from));
+                args.extend(["-f", DEVICE_FORMAT, "-i"].map(OsString::from));
                 args.push(path.into());
             }
             Input::Lavfi(graph) => {
@@ -192,8 +200,14 @@ mod tests {
         );
         assert_eq!(
             input_args(Input::Device("/dev/video0".into())),
-            ["-f", "v4l2", "-i", "/dev/video0"]
+            ["-f", DEVICE_FORMAT, "-i", "/dev/video0"]
         );
+        let expected = if cfg!(target_os = "macos") {
+            "avfoundation"
+        } else {
+            "v4l2"
+        };
+        assert_eq!(DEVICE_FORMAT, expected);
         assert_eq!(
             input_args(Input::Lavfi("testsrc2".into())),
             ["-f", "lavfi", "-i", "testsrc2"]
