@@ -92,7 +92,7 @@ Since slots are never freed and re-allocated, the kernel does no per-frame work 
 ### Prerequisites
 
 - Linux with `/dev/shm` (any modern distribution), or macOS. See [Linux and macOS](#linux-and-macos)
-- Rust toolchain ([`rustup`](https://rustup.rs/), `cargo`)
+- A recent stable Rust toolchain ([`rustup`](https://rustup.rs/), `cargo`). Update it with `rustup update stable`
 - [`ffmpeg`](https://ffmpeg.org/) (with `ffprobe`), used by `vpipe-source` to decode videos
 - [`uv`](https://docs.astral.sh/uv/), the Python package manager. It installs Python 3.14 (pinned in `.python-version`) automatically.
 
@@ -182,7 +182,16 @@ You'll see 20 frames go through only 8 slots, because `vpipe-sink` returns each 
 {"frame_id":19,"slot":3,"mean_pixel":19.0}
 ```
 
-**3. Use a real video.** Replace the `--lavfi ...` input with `--video your_video.mp4` (add `--realtime` to play it at its native frame rate), `--rtsp rtsp://...` or `--device /dev/video0` (`--device 0` on macOS). See [`vpipe-source`](./crates/vpipe-cli/README.md#vpipe-source) for every option.
+**3. Try a webcam.** This is a good first test on a real camera: `vpipe-source` captures 1280×720 frames at 15 fps, and `vpipe-sink` prints one line per frame and frees its slot. Put the binaries on your `PATH` first:
+
+```bash
+export PATH="$PWD/target/release:$PATH"
+vpipe-source --device /dev/video0 --width 1280 --height 720 --fps 15 | vpipe-sink
+```
+
+On macOS, use `--device 0` (the first AVFoundation camera). The terminal may ask for camera access the first time. Press Ctrl+C to stop: `vpipe-source` releases the camera and removes its arena.
+
+**4. Use a real video.** Replace the `--lavfi ...` input with `--video your_video.mp4` (add `--realtime` to play it at its native frame rate) or `--rtsp rtsp://...`. See [`vpipe-source`](./crates/vpipe-cli/README.md#vpipe-source) for every option.
 
 > [!TIP]
 > When the input ends, or on Ctrl+C, `vpipe-source` waits for the pipeline to release its slots, then removes its arena. `ls /dev/shm` (`ls $TMPDIR` on macOS) shows no `vpipe_*` file afterwards. See [Monitoring](#monitoring) to watch a running pipeline.
