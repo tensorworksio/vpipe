@@ -99,6 +99,8 @@ Every field is atomic because several processes share the header. `width` to `ti
 
 The payload is raw `uint8` pixels in `HWC` order (RGB), read-only for every downstream stage.
 
+The whole file is allocated when the arena is created (`posix_fallocate`), so the arena uses its full size in RAM from the start (`df /dev/shm` shows it). If `/dev/shm` is too small, `create` fails with an error. Without the allocation, the first write to a missing page would kill the writer with `SIGBUS` instead.
+
 Common resolutions (640×480×3, 1280×720×3, 1920×1080×3) are already multiples of 64, so they need no padding. Other sizes get up to 63 padding bytes after the pixels. This keeps the atomics of every slot aligned, which they must be. `slot_stride(frame_bytes)` is the only place that computes the stride.
 
 ---
@@ -138,11 +140,13 @@ let remaining = arena.release_slot(slot)?;      // Ok(0) means the slot is free 
 
 | Method | Used by | Description |
 | :--- | :--- | :--- |
-| `ShmArena::create(name, num_slots, frame_bytes)` | source | Creates (or truncates) `/dev/shm/<name>`, sizes it, maps it read/write and writes the `ArenaHeader`. Fails for 0 slots |
+| `ShmArena::create(name, num_slots, frame_bytes)` | tests, scripts | Creates (or truncates) `/dev/shm/<name>`, allocates it, maps it read/write and writes the `ArenaHeader`. Fails for 0 slots |
+| `ShmArena::create_new(name, num_slots, frame_bytes)` | source | Same, but fails if `/dev/shm/<name>` already exists, so a running pipeline's arena is never overwritten |
 | `ShmArena::open(name)` | plugins, sink | Maps an existing arena and validates its `ArenaHeader`. Called **once** per process, on the first frame |
 | `shm_name()`, `num_slots()`, `frame_bytes()`, `slot_stride()` | all | Layout of the arena (read-only) |
 | `header(slot_id) -> Result<&SlotHeader>` | all | Reference to the slot header |
 | `payload_ptr(slot_id) -> Result<*mut u8>` | all | Raw pointer to the slot pixels |
+| `unsafe payload_mut(slot_id) -> Result<&mut [u8]>` | source | The slot pixels as a mutable slice, to decode a frame straight into it. The caller must own the slot exclusively (acquired, not yet published) |
 | `acquire_free_slot(start_hint) -> Option<usize>` | source | Scans from `start_hint` for a slot with `ref_count == 0` and claims it with a compare-and-swap (0 → 1). Returns `None` when every slot is busy (backpressure) |
 | `write_frame_meta(slot_id, &FrameMeta) -> Result<()>` | source | Fills `width`, `height`, `channels`, `frame_id`, `timestamp_ns` of an acquired slot. Fails if the slot is free or if W × H × C ≠ `frame_bytes` |
 | `frame_meta(slot_id) -> Result<FrameMeta>` | all | Reads those fields back |
