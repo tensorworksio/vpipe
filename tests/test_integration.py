@@ -20,7 +20,7 @@ from typing import IO, Any
 import orjson
 import pytest
 
-from vpipe import PyShmArena
+from vpipe import PyShmArena, shm_path
 
 ROOT = Path(__file__).resolve().parents[1]
 BIN_DIR = Path(os.environ.get("VPIPE_BIN_DIR", ROOT / "target" / "release"))
@@ -72,10 +72,6 @@ def plugin(tmp_path: Path) -> list[str]:
     script = tmp_path / "test_plugin.py"
     script.write_text(PLUGIN)
     return [sys.executable, str(script)]
-
-
-def shm_path(name: str) -> Path:
-    return Path("/dev/shm") / name.lstrip("/")
 
 
 @dataclass
@@ -322,4 +318,4 @@ def test_ctrl_c_on_a_live_pipeline_leaves_nothing_behind(
     assert codes[0] == 0, pipeline.stderr(0)
     assert "vpipe-source: stopping" in pipeline.stderr(0)
     assert "Immediate exit" not in pipeline.stderr(0), "ffmpeg must get a single signal"
-    assert not path.exists(), "Ctrl+C must not leave the arena in /dev/shm"
+    assert not path.exists(), "Ctrl+C must not leave the arena file behind"

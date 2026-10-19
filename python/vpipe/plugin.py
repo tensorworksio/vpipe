@@ -21,7 +21,7 @@ class VPipePlugin:
         h, w, c = mem_info["shape"]
         frame_bytes = h * w * c
 
-        # Opens and mmaps the /dev/shm arena only once, on the first frame
+        # Opens and mmaps the arena only once, on the first frame
         if shm_name not in self._arenas:
             self._arenas[shm_name] = PyShmArena.open(shm_name)
 

@@ -5,7 +5,57 @@ use std::os::fd::AsRawFd;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
-/// 64-byte header placed at the start of EVERY slot in /dev/shm.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+compile_error!("vpipe supports Linux and macOS only");
+
+/// Environment variable that overrides the directory holding the arenas. Every stage
+/// of a pipeline must see the same value.
+pub const SHM_DIR_ENV: &str = "VPIPE_SHM_DIR";
+
+/// Directory holding the arena files: `$VPIPE_SHM_DIR` if set, else `/dev/shm` (tmpfs)
+/// on Linux and the per-user `$TMPDIR` on macOS, which has no `/dev/shm`. Both are
+/// regular files that every stage maps with `MAP_SHARED`.
+pub fn shm_dir() -> PathBuf {
+    match std::env::var_os(SHM_DIR_ENV) {
+        Some(dir) if !dir.is_empty() => PathBuf::from(dir),
+        _ if cfg!(target_os = "linux") => PathBuf::from("/dev/shm"),
+        _ => std::env::temp_dir(),
+    }
+}
+
+/// Path of the arena file `name`. A leading `/` (POSIX style) is stripped, so
+/// `"/vpipe_cam1"` and `"vpipe_cam1"` name the same arena.
+pub fn shm_path(name: &str) -> PathBuf {
+    shm_dir().join(name.trim_start_matches('/'))
+}
+
+/// Reserves `len` bytes of storage for an empty `file`, so a full disk or tmpfs fails
+/// here instead of with `SIGBUS` on the first write to a page.
+#[cfg(target_os = "linux")]
+fn preallocate(file: &File, len: libc::off_t) -> std::io::Result<()> {
+    match unsafe { libc::posix_fallocate(file.as_raw_fd(), 0, len) } {
+        0 => Ok(()),
+        errno => Err(std::io::Error::from_raw_os_error(errno)),
+    }
+}
+
+/// macOS has no `posix_fallocate`: `F_PREALLOCATE` reserves the blocks instead
+#[cfg(target_os = "macos")]
+fn preallocate(file: &File, len: libc::off_t) -> std::io::Result<()> {
+    let mut store = libc::fstore_t {
+        fst_flags: libc::F_ALLOCATEALL,
+        fst_posmode: libc::F_PEOFPOSMODE,
+        fst_offset: 0,
+        fst_length: len,
+        fst_bytesalloc: 0,
+    };
+    if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_PREALLOCATE, &mut store) } == -1 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// 64-byte header placed at the start of EVERY slot of an arena.
 /// Every field is atomic because several processes share it through `&SlotHeader`.
 #[repr(C, align(64))]
 pub struct SlotHeader {
@@ -57,7 +107,7 @@ impl std::fmt::Display for SlotOutOfRange {
 
 impl std::error::Error for SlotOutOfRange {}
 
-/// Identifies a vpipe arena file: the first 8 bytes of `/dev/shm/<name>`
+/// Identifies a vpipe arena file: the first 8 bytes of `shm_path(name)`
 pub const ARENA_MAGIC: [u8; 8] = *b"VPIPESHM";
 
 /// Version of the binary layout (`ArenaHeader` + `SlotHeader` + slot stride).
@@ -92,11 +142,6 @@ pub struct ShmArena {
 }
 
 impl ShmArena {
-    fn shm_path(name: &str) -> PathBuf {
-        let clean = name.trim_start_matches('/');
-        PathBuf::from(format!("/dev/shm/{}", clean))
-    }
-
     /// Total file size of an arena, or `None` on overflow
     fn arena_size(num_slots: usize, slot_stride: usize) -> Option<usize> {
         num_slots
@@ -104,13 +149,13 @@ impl ShmArena {
             .checked_add(SLOTS_OFFSET)
     }
 
-    /// Creates and pre-allocates the ring buffer in /dev/shm. An existing file with the
-    /// same name is truncated and replaced.
+    /// Creates and pre-allocates the ring buffer in `shm_dir()`. An existing file with
+    /// the same name is truncated and replaced.
     pub fn create(name: &str, num_slots: usize, frame_bytes: usize) -> Result<Self> {
         Self::create_impl(name, num_slots, frame_bytes, false)
     }
 
-    /// Like `create`, but fails if `/dev/shm/<name>` already exists, so a running
+    /// Like `create`, but fails if the arena file already exists, so a running
     /// pipeline's arena is never overwritten (called by vpipe-source)
     pub fn create_new(name: &str, num_slots: usize, frame_bytes: usize) -> Result<Self> {
         Self::create_impl(name, num_slots, frame_bytes, true)
@@ -128,7 +173,7 @@ impl ShmArena {
         let slot_stride = slot_stride(frame_bytes);
         let total_size = Self::arena_size(num_slots, slot_stride)
             .with_context(|| format!("Arena {} is too large", name))?;
-        let path = Self::shm_path(name);
+        let path = shm_path(name);
 
         let mut options = OpenOptions::new();
         options.read(true).write(true);
@@ -171,22 +216,19 @@ impl ShmArena {
         })
     }
 
-    /// Reserves the whole arena in tmpfs now. A sparse file (`set_len` alone) would
-    /// get its pages on first write instead, and a full /dev/shm would then kill the
-    /// writer with SIGBUS rather than return an error here.
+    /// Reserves the whole arena now. A sparse file (`set_len` alone) would get its
+    /// pages on first write instead, and a full /dev/shm would then kill the writer
+    /// with SIGBUS rather than return an error here.
     fn allocate(file: &File, size: usize) -> Result<()> {
+        preallocate(file, libc::off_t::try_from(size)?)?;
         file.set_len(size as u64)?;
-        let len = libc::off_t::try_from(size)?;
-        match unsafe { libc::posix_fallocate(file.as_raw_fd(), 0, len) } {
-            0 => Ok(()),
-            errno => Err(std::io::Error::from_raw_os_error(errno).into()),
-        }
+        Ok(())
     }
 
     /// Opens an existing ring buffer (called once by each plugin). The layout is read
     /// from the arena's own `ArenaHeader` and checked against the file size.
     pub fn open(name: &str) -> Result<Self> {
-        let path = Self::shm_path(name);
+        let path = shm_path(name);
 
         let file = OpenOptions::new()
             .read(true)
@@ -299,10 +341,10 @@ impl ShmArena {
         Ok(unsafe { self.mmap.as_ptr().add(offset) as *mut u8 })
     }
 
-    /// Removes `/dev/shm/<name>` (called by the source on exit). Existing mappings,
+    /// Removes the arena file (called by the source on exit). Existing mappings,
     /// in this process and others, stay valid. Later `open()` calls fail.
     pub fn unlink(&self) -> Result<()> {
-        let path = Self::shm_path(&self.shm_name);
+        let path = shm_path(&self.shm_name);
         std::fs::remove_file(&path).with_context(|| format!("Failed to remove {:?}", path))
     }
 
@@ -381,11 +423,11 @@ impl ShmArena {
     /// Used by vpipe-sink or vpipe-join when a branch is done
     pub fn release_slot(&self, slot_id: usize) -> Result<u32> {
         // Never decrements below 0: a double free must not wrap ref_count to u32::MAX
-        match self.header(slot_id)?.ref_count.try_update(
-            Ordering::AcqRel,
-            Ordering::Acquire,
-            |n| n.checked_sub(1),
-        ) {
+        match self
+            .header(slot_id)?
+            .ref_count
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| n.checked_sub(1))
+        {
             Ok(prev) => Ok(prev - 1),
             Err(_) => bail!("Double free detected on slot {}", slot_id),
         }
@@ -402,7 +444,7 @@ mod tests {
     const FRAME_BYTES: usize = W * H * C;
     const NUM_SLOTS: usize = 4;
 
-    /// Removes the test arena from /dev/shm when dropped, even if the test panics
+    /// Removes the test arena file when dropped, even if the test panics
     struct ShmGuard(String);
 
     impl ShmGuard {
@@ -413,7 +455,7 @@ mod tests {
 
     impl Drop for ShmGuard {
         fn drop(&mut self) {
-            let _ = std::fs::remove_file(ShmArena::shm_path(&self.0));
+            let _ = std::fs::remove_file(shm_path(&self.0));
         }
     }
 
@@ -422,7 +464,7 @@ mod tests {
         use std::os::unix::fs::FileExt;
         let file = OpenOptions::new()
             .write(true)
-            .open(ShmArena::shm_path(&guard.0))
+            .open(shm_path(&guard.0))
             .unwrap();
         file.write_all_at(bytes, offset).unwrap();
     }
@@ -441,8 +483,21 @@ mod tests {
 
     #[test]
     fn shm_path_strips_leading_slash() {
-        assert_eq!(ShmArena::shm_path("/cam1"), PathBuf::from("/dev/shm/cam1"));
-        assert_eq!(ShmArena::shm_path("cam1"), PathBuf::from("/dev/shm/cam1"));
+        assert_eq!(shm_path("/cam1"), shm_dir().join("cam1"));
+        assert_eq!(shm_path("cam1"), shm_dir().join("cam1"));
+    }
+
+    #[test]
+    fn shm_dir_defaults_to_the_platform_directory() {
+        if std::env::var_os(SHM_DIR_ENV).is_none() {
+            let expected = if cfg!(target_os = "linux") {
+                PathBuf::from("/dev/shm")
+            } else {
+                std::env::temp_dir()
+            };
+            assert_eq!(shm_dir(), expected);
+        }
+        assert!(shm_dir().is_dir());
     }
 
     #[test]
@@ -451,9 +506,7 @@ mod tests {
         let arena = ShmArena::create(&guard.0, NUM_SLOTS, FRAME_BYTES).unwrap();
 
         assert_eq!(arena.slot_stride(), 64 + FRAME_BYTES);
-        let len = std::fs::metadata(ShmArena::shm_path(&guard.0))
-            .unwrap()
-            .len();
+        let len = std::fs::metadata(shm_path(&guard.0)).unwrap().len();
         assert_eq!(len as usize, 64 + NUM_SLOTS * arena.slot_stride());
         for slot_id in 0..NUM_SLOTS {
             assert_eq!(arena.ref_count(slot_id).unwrap(), 0);
@@ -511,7 +564,7 @@ mod tests {
         let guard = ShmGuard::new("allocated");
         ShmArena::create(&guard.0, NUM_SLOTS, FRAME_BYTES).unwrap();
 
-        let meta = std::fs::metadata(ShmArena::shm_path(&guard.0)).unwrap();
+        let meta = std::fs::metadata(shm_path(&guard.0)).unwrap();
         // st_blocks counts 512-byte blocks actually allocated: not a sparse file
         assert!(meta.blocks() * 512 >= meta.len());
     }
@@ -556,7 +609,7 @@ mod tests {
     #[test]
     fn open_rejects_a_file_that_is_not_an_arena() {
         let guard = ShmGuard::new("not_an_arena");
-        std::fs::write(ShmArena::shm_path(&guard.0), [0u8; 4096]).unwrap();
+        std::fs::write(shm_path(&guard.0), [0u8; 4096]).unwrap();
         let err = ShmArena::open(&guard.0).err().unwrap();
         assert!(err.to_string().contains("bad magic"), "{err}");
     }
@@ -564,7 +617,7 @@ mod tests {
     #[test]
     fn open_rejects_a_file_smaller_than_the_header() {
         let guard = ShmGuard::new("too_small");
-        std::fs::write(ShmArena::shm_path(&guard.0), b"VPIPESHM").unwrap();
+        std::fs::write(shm_path(&guard.0), b"VPIPESHM").unwrap();
         let err = ShmArena::open(&guard.0).err().unwrap();
         assert!(err.to_string().contains("too small"), "{err}");
     }
@@ -594,7 +647,7 @@ mod tests {
         ShmArena::create(&guard.0, NUM_SLOTS, FRAME_BYTES).unwrap();
         let file = OpenOptions::new()
             .write(true)
-            .open(ShmArena::shm_path(&guard.0))
+            .open(shm_path(&guard.0))
             .unwrap();
         file.set_len(1000).unwrap();
         assert!(ShmArena::open(&guard.0).is_err());
@@ -752,7 +805,7 @@ mod tests {
         let slot_id = arena.acquire_free_slot(0).unwrap();
 
         arena.unlink().unwrap();
-        assert!(!ShmArena::shm_path(&guard.0).exists());
+        assert!(!shm_path(&guard.0).exists());
         assert!(ShmArena::open(&guard.0).is_err());
         assert!(arena.unlink().is_err());
 

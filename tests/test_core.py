@@ -5,11 +5,11 @@ import os
 import pytest
 from conftest import FRAME_BYTES, NUM_SLOTS, SHAPE, Arena
 
-from vpipe import PyShmArena
+from vpipe import PyShmArena, shm_dir, shm_path
 
 
 def test_create_allocates_every_slot(arena: Arena) -> None:
-    size = os.path.getsize(f"/dev/shm/{arena.name.lstrip('/')}")
+    size = os.path.getsize(shm_path(arena.name))
     assert size == 64 + NUM_SLOTS * (64 + FRAME_BYTES)
 
 
@@ -26,7 +26,7 @@ def test_open_missing_arena_raises(shm_name: str) -> None:
 
 
 def test_open_rejects_a_file_that_is_not_an_arena(shm_name: str) -> None:
-    with open(f"/dev/shm/{shm_name.lstrip('/')}", "wb") as f:
+    with open(shm_path(shm_name), "wb") as f:
         f.write(bytes(4096))
     with pytest.raises(RuntimeError, match="not a vpipe arena"):
         PyShmArena.open(shm_name)
@@ -168,10 +168,17 @@ def test_unlink_removes_the_arena_but_keeps_mappings(arena: Arena) -> None:
 
     arena.arena.unlink()
 
-    assert not os.path.exists(f"/dev/shm/{arena.name.lstrip('/')}")
+    assert not shm_path(arena.name).exists()
     with pytest.raises(RuntimeError, match="Failed to open"):
         PyShmArena.open(arena.name)
     with pytest.raises(RuntimeError, match="Failed to remove"):
         arena.arena.unlink()
     assert reader.release_slot(slot_id) == 0
     assert arena.arena.ref_count(slot_id) == 0
+
+
+def test_shm_path_is_in_shm_dir(arena: Arena) -> None:
+    assert shm_dir().is_dir()
+    assert shm_path(arena.name) == shm_dir() / arena.name.lstrip("/")
+    assert shm_path(arena.name) == shm_path(arena.name.lstrip("/"))
+    assert shm_path(arena.name).is_file()
