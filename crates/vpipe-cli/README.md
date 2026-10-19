@@ -35,7 +35,7 @@ Orange nodes are the binaries of this crate. The others are plugins (Python/Tiny
 
 The last stage of every pipeline. For each line on `stdin`, it:
 
-1. parses the JSON,
+1. parses the JSON object,
 2. if a `memory` object is present, opens the arena on first use (one `mmap` per `shm_name`, cached) and calls `release_slot(memory.slot_id)`,
 3. writes the line **unchanged** to `stdout`.
 
@@ -43,13 +43,18 @@ The last stage of every pipeline. For each line on `stdin`, it:
 flowchart TD
     IN["read a line from stdin"] --> EMPTY{"blank?"}
     EMPTY -->|"yes"| IN
-    EMPTY -->|"no"| PARSE["serde_json::from_str"]
+    EMPTY -->|"no"| PARSE["parse a JSON object"]
     PARSE --> MEM{"has memory?"}
     MEM -->|"no"| OUT
     MEM -->|"yes"| OPEN["open arena once per shm_name<br/>(cached in a HashMap)"]
     OPEN --> REL["release_slot(slot_id)<br/>ref_count - 1"]
     REL --> OUT["write the line to stdout"]
     OUT --> IN
+    PARSE -->|"error"| ERR["stderr: vpipe-sink: line N: reason<br/>drop the line, count it"]
+    OPEN -->|"error"| ERR
+    REL -->|"error"| ERR
+    ERR --> IN
+    IN -->|"EOF"| EXIT["exit 0, or 1 if any line failed"]
 ```
 
 ```bash
@@ -60,7 +65,9 @@ flowchart TD
 ... | vpipe-sink | jq -c '.detections[]' | mosquitto_pub -t vpipe/events -l
 ```
 
-It only reads `memory.shm_name` and `memory.slot_id`: the arena layout comes from the arena header. A malformed line or a double free stops the process with an error.
+It only reads `memory.shm_name` and `memory.slot_id`: the arena layout comes from the arena header.
+
+**Errors.** A bad line never stops the sink, because the lines after it still hold slots that must be released. A line is dropped from `stdout`, and reported on `stderr` with its line number, when it isn't a JSON object, when `memory.shm_name` or `memory.slot_id` is missing, when the arena can't be opened, when the slot is out of range, or on a double free. So only lines whose slot was actually released go downstream. At the end of input, the sink exits with status 1 if any line failed. Only I/O errors on `stdin` or `stdout` stop it early.
 
 > [!NOTE]
 > Since `vpipe-sink` echoes its input, anything placed after it sees the full metadata. It must not read pixels, though, because the slot may already be refilled by the source.
