@@ -16,6 +16,15 @@ pub struct SlotHeader {
     _padding: [u8; 32], // Pads up to 64 bytes (cache-line alignment)
 }
 
+/// Header size and slot alignment: one cache line
+const SLOT_ALIGN: usize = std::mem::size_of::<SlotHeader>();
+
+/// Bytes from one slot to the next: header + pixels, rounded up to a whole cache line
+/// so that every `SlotHeader` (and its atomics) stays 64-byte aligned
+pub fn slot_stride(frame_bytes: usize) -> usize {
+    (SLOT_ALIGN + frame_bytes).next_multiple_of(SLOT_ALIGN)
+}
+
 /// Returned (inside `anyhow::Error`) when a slot id doesn't exist in the arena
 #[derive(Debug)]
 pub struct SlotOutOfRange {
@@ -52,7 +61,7 @@ impl ShmArena {
 
     /// Creates and pre-allocates the ring buffer in /dev/shm (called by vpipe-source)
     pub fn create(name: &str, num_slots: usize, frame_bytes: usize) -> Result<Self> {
-        let slot_stride = std::mem::size_of::<SlotHeader>() + frame_bytes;
+        let slot_stride = slot_stride(frame_bytes);
         let total_size = num_slots * slot_stride;
         let path = Self::shm_path(name);
 
@@ -78,7 +87,7 @@ impl ShmArena {
 
     /// Opens an existing ring buffer (called once by each plugin)
     pub fn open(name: &str, num_slots: usize, frame_bytes: usize) -> Result<Self> {
-        let slot_stride = std::mem::size_of::<SlotHeader>() + frame_bytes;
+        let slot_stride = slot_stride(frame_bytes);
         let path = Self::shm_path(name);
 
         let file = OpenOptions::new()
@@ -226,6 +235,30 @@ mod tests {
         assert_eq!(len as usize, NUM_SLOTS * arena.slot_stride);
         for slot_id in 0..NUM_SLOTS {
             assert_eq!(ref_count(&arena, slot_id), 0);
+        }
+    }
+
+    #[test]
+    fn slot_stride_is_rounded_up_to_a_cache_line() {
+        assert_eq!(slot_stride(0), 64);
+        assert_eq!(slot_stride(1), 128);
+        assert_eq!(slot_stride(64), 128);
+        assert_eq!(slot_stride(65), 192);
+        assert_eq!(slot_stride(1920 * 1080 * 3), 64 + 1920 * 1080 * 3);
+    }
+
+    #[test]
+    fn headers_stay_aligned_for_odd_frame_sizes() {
+        let guard = ShmGuard::new("odd_frame_size");
+        let frame_bytes = 7 * 5 * 3; // 105 bytes, not a multiple of 64
+        let arena = ShmArena::create(&guard.0, NUM_SLOTS, frame_bytes).unwrap();
+
+        assert_eq!(arena.slot_stride, 192);
+        for slot_id in 0..NUM_SLOTS {
+            let header_addr = arena.header(slot_id).unwrap() as *const SlotHeader as usize;
+            assert_eq!(header_addr % 64, 0);
+            arena.acquire_free_slot(slot_id).unwrap();
+            assert_eq!(arena.release_slot(slot_id).unwrap(), 0);
         }
     }
 
