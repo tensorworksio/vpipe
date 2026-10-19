@@ -12,7 +12,7 @@ This file defines the architecture rules, tooling, formatting, typing and testin
 | `crates/vpipe-py/` | Rust (PyO3) | Native Python module `vpipe._core` | [README](./crates/vpipe-py/README.md) |
 | `crates/vpipe-cli/` | Rust | CLI binaries (`src/bin/`): `vpipe-source`, `vpipe-sink`, later `vpipe-tee`, `vpipe-join` | [README](./crates/vpipe-cli/README.md) |
 | `python/vpipe/` | Python | Plugin SDK (`VPipePlugin`), type stub `_core.pyi`, later the official plugins | [README](./python/vpipe/README.md) |
-| `tests/` | Python | `pytest` unit tests; `conftest.py` provides the `shm_name` / `arena` fixtures. `test_integration.py` runs whole pipelines | — |
+| `tests/` | Python | `pytest` tests: `unit/` (fast, no binary needed) and `integration/` (whole pipelines). `conftest.py` provides the `shm_name` / `arena` fixtures to both | — |
 | `tasks.py` | Python | invoke tasks: format, lint, type-check, build, test | [§4](#4-task-runner-taskspy) |
 | `Cargo.toml` | — | Rust workspace and shared dependency versions | — |
 | `pyproject.toml` | — | Python package (maturin backend) and the black / isort / mypy / pytest configs | — |
@@ -86,8 +86,8 @@ uv run invoke                  # default task: fmt, lint, typecheck, build, test
 | `uv run invoke lint` | `cargo clippy --workspace --all-targets -- -D warnings` | — |
 | `uv run invoke typecheck` | `mypy python tests tasks.py` (strict) | — |
 | `uv run invoke build [--debug]` | `maturin develop --release` (→ `vpipe._core`) + `cargo build --workspace --release` | build outputs |
-| `uv run invoke test` | `cargo test --workspace` + `pytest -m "not integration"` | — |
-| `uv run invoke integration` | `build`, then `pytest -m integration`: whole pipelines with the release binaries (needs `ffmpeg`) | build outputs |
+| `uv run invoke test` | `cargo test --workspace` + `pytest tests/unit` | — |
+| `uv run invoke integration` | `build`, then `pytest tests/integration`: whole pipelines with the release binaries (needs `ffmpeg`) | build outputs |
 | `uv run invoke check` | `fmt --check`, `lint`, `typecheck`, `build`, `test`, integration tests. Use it in CI and before every commit | — |
 | `uv run invoke shm-status [--watch]` | Lists the vpipe arenas in `shm_dir()`: size, busy slots, processes mapping them | — |
 
@@ -130,15 +130,15 @@ Run the unit tests with `uv run invoke test` and the integration tests with `uv 
 | Scope | Runner | Where |
 | :--- | :--- | :--- |
 | Rust (ring buffer, atomics, CLI) | `cargo test --workspace` | `#[cfg(test)]` modules, or `tests/` inside each crate |
-| Python (SDK, zero copy, plugins) | `pytest` | root `tests/` directory |
-| Whole pipelines (binaries + plugins) | `pytest -m integration` | `tests/test_integration.py` |
+| Python (SDK, zero copy, plugins) | `pytest tests/unit` | `tests/unit/` |
+| Whole pipelines (binaries + plugins) | `pytest tests/integration` | `tests/integration/` |
 
 - Name test arenas `/vpipe_test_*` and **always remove their files**, even when a test fails: use the `shm_name` / `arena` fixtures of `tests/conftest.py` in Python and a `Drop` guard (`ShmGuard`) in Rust.
 - Test `VPipePlugin.run()` in a subprocess: it redirects file descriptor 1, which would break `pytest`'s own output capture.
 - Use small frames (e.g. 64×64×3) and few slots to keep tests fast.
 - For CLI binaries, prefer end-to-end tests that pipe JSONL into the binary and check `stdout` and the resulting `ref_count`.
 - Tests that need `ffmpeg` skip themselves when it isn't installed.
-- When a feature spans several stages (a new binary, a new plugin), add a scenario to `tests/test_integration.py`, marked `integration`. It runs the release binaries from `target/release` (override with `VPIPE_BIN_DIR`), which `uv run invoke integration` rebuilds first.
+- When a feature spans several stages (a new binary, a new plugin), add a scenario to `tests/integration/`, marked `integration`. It generates its input on the fly with ffmpeg (`--lavfi`, or a small file encoded in `tmp_path`): never commit test media. It runs the release binaries from `target/release` (override with `VPIPE_BIN_DIR`), which `uv run invoke integration` rebuilds first.
 
 ---
 

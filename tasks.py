@@ -50,11 +50,11 @@ def build(c: Context, debug: bool = False) -> None:
 def test(c: Context) -> None:
     """Run the Rust tests and the Python unit tests."""
     c.run("cargo test --workspace", echo=True)
-    c.run('pytest -m "not integration"', echo=True)
+    c.run("pytest tests/unit", echo=True)
 
 
 def _integration(c: Context) -> None:
-    c.run("pytest -m integration -v", echo=True)
+    c.run("pytest tests/integration -v", echo=True)
 
 
 @task(pre=[build])

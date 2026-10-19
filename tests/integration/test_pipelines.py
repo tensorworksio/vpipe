@@ -22,7 +22,7 @@ import pytest
 
 from vpipe import PyShmArena, shm_path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 BIN_DIR = Path(os.environ.get("VPIPE_BIN_DIR", ROOT / "target" / "release"))
 SOURCE = str(BIN_DIR / "vpipe-source")
 SINK = str(BIN_DIR / "vpipe-sink")
