@@ -458,7 +458,9 @@ vpipe/
 │   ├── vpipe-py/         # PyO3 binding, compiled into vpipe._core
 │   └── vpipe-cli/        # Unix CLI binaries (vpipe-source, vpipe-sink, ...)
 ├── python/vpipe/         # Python SDK (VPipePlugin) and, later, the official plugins
-└── tests/                # Python unit tests and whole-pipeline integration tests
+└── tests/
+    ├── unit/             # Python unit tests (SDK, binding, tasks)
+    └── integration/      # Whole pipelines: release binaries + a real plugin
 ```
 
 | Directory | Documentation |
@@ -484,7 +486,7 @@ uv run invoke integration     # build, then run whole pipelines (needs ffmpeg)
 uv run invoke check           # what CI runs: formatting check, clippy, mypy, build, all tests
 ```
 
-The **integration tests** (`tests/test_integration.py`) run real pipelines made of the release binaries and a real `VPipePlugin` script: frames from synthetic inputs and from a video file go through `vpipe-source | plugin | vpipe-sink`, with checks on the pixels the plugin reads. They also cover a slow plugin (blocking and drop modes), two sources feeding one plugin, a plugin that crashes, and Ctrl+C on a live pipeline. Every test also checks that no arena file is left behind.
+The **unit tests** (`tests/unit/`) need no binary and run in under a second. The **integration tests** (`tests/integration/`) run real pipelines made of the release binaries and a real `VPipePlugin` script: ffmpeg generates every input on the fly (synthetic `lavfi` streams and a small video file), so no test media is needed. The frames go through `vpipe-source | plugin | vpipe-sink`, with checks on the pixels the plugin reads. They also cover a slow plugin (blocking and drop modes), two sources feeding one plugin, a plugin that crashes, and Ctrl+C on a live pipeline. Every test also checks that no arena file is left behind.
 
 ## License
 
