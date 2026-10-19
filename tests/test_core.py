@@ -57,3 +57,18 @@ def test_double_free_raises_and_keeps_the_slot_usable(arena: Arena) -> None:
     with pytest.raises(RuntimeError, match="Double free"):
         arena.arena.release_slot(slot_id)
     assert arena.arena.acquire_free_slot(slot_id) == slot_id
+
+
+@pytest.mark.parametrize("slot_id", [NUM_SLOTS, NUM_SLOTS + 7])
+def test_out_of_range_slots_raise_index_error(arena: Arena, slot_id: int) -> None:
+    with pytest.raises(IndexError, match="out of range"):
+        arena.arena.slot_ptr_addr(slot_id)
+    with pytest.raises(IndexError, match="out of range"):
+        arena.arena.retain_slot(slot_id, 1)
+    with pytest.raises(IndexError, match="out of range"):
+        arena.arena.release_slot(slot_id)
+
+
+def test_negative_slot_ids_are_rejected(arena: Arena) -> None:
+    with pytest.raises(OverflowError):
+        arena.arena.slot_ptr_addr(-1)

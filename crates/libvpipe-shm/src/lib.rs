@@ -16,6 +16,26 @@ pub struct SlotHeader {
     _padding: [u8; 32], // Pads up to 64 bytes (cache-line alignment)
 }
 
+/// Returned (inside `anyhow::Error`) when a slot id doesn't exist in the arena
+#[derive(Debug)]
+pub struct SlotOutOfRange {
+    pub shm_name: String,
+    pub slot_id: usize,
+    pub num_slots: usize,
+}
+
+impl std::fmt::Display for SlotOutOfRange {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Slot {} is out of range (arena {} has {} slots)",
+            self.slot_id, self.shm_name, self.num_slots
+        )
+    }
+}
+
+impl std::error::Error for SlotOutOfRange {}
+
 pub struct ShmArena {
     pub shm_name: String,
     pub num_slots: usize,
@@ -78,23 +98,44 @@ impl ShmArena {
         })
     }
 
+    /// Fails when `slot_id` is outside the arena (it usually comes from untrusted JSON)
     #[inline]
-    pub fn header(&self, slot_id: usize) -> &SlotHeader {
+    fn check_slot(&self, slot_id: usize) -> Result<()> {
+        if slot_id >= self.num_slots {
+            bail!(SlotOutOfRange {
+                shm_name: self.shm_name.clone(),
+                slot_id,
+                num_slots: self.num_slots,
+            });
+        }
+        Ok(())
+    }
+
+    /// Caller guarantees `slot_id < num_slots`
+    #[inline]
+    fn header_unchecked(&self, slot_id: usize) -> &SlotHeader {
         let offset = slot_id * self.slot_stride;
         unsafe { &*(self.mmap.as_ptr().add(offset) as *const SlotHeader) }
     }
 
     #[inline]
-    pub fn payload_ptr(&self, slot_id: usize) -> *mut u8 {
+    pub fn header(&self, slot_id: usize) -> Result<&SlotHeader> {
+        self.check_slot(slot_id)?;
+        Ok(self.header_unchecked(slot_id))
+    }
+
+    #[inline]
+    pub fn payload_ptr(&self, slot_id: usize) -> Result<*mut u8> {
+        self.check_slot(slot_id)?;
         let offset = slot_id * self.slot_stride + std::mem::size_of::<SlotHeader>();
-        unsafe { self.mmap.as_ptr().add(offset) as *mut u8 }
+        Ok(unsafe { self.mmap.as_ptr().add(offset) as *mut u8 })
     }
 
     /// Finds a slot with ref_count == 0 and claims it by setting ref_count = 1
     pub fn acquire_free_slot(&self, start_hint: usize) -> Option<usize> {
         for i in 0..self.num_slots {
             let slot_id = (start_hint + i) % self.num_slots;
-            let hdr = self.header(slot_id);
+            let hdr = self.header_unchecked(slot_id);
             if hdr
                 .ref_count
                 .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Relaxed)
@@ -107,16 +148,17 @@ impl ShmArena {
     }
 
     /// Used by vpipe-tee (MIMO) to add parallel readers
-    pub fn retain_slot(&self, slot_id: usize, extra_refs: u32) {
-        self.header(slot_id)
+    pub fn retain_slot(&self, slot_id: usize, extra_refs: u32) -> Result<()> {
+        self.header(slot_id)?
             .ref_count
             .fetch_add(extra_refs, Ordering::AcqRel);
+        Ok(())
     }
 
     /// Used by vpipe-sink or vpipe-join when a branch is done
     pub fn release_slot(&self, slot_id: usize) -> Result<u32> {
         // Never decrements below 0: a double free must not wrap ref_count to u32::MAX
-        match self.header(slot_id).ref_count.fetch_update(
+        match self.header(slot_id)?.ref_count.fetch_update(
             Ordering::AcqRel,
             Ordering::Acquire,
             |n| n.checked_sub(1),
@@ -152,6 +194,14 @@ mod tests {
         }
     }
 
+    fn ref_count(arena: &ShmArena, slot_id: usize) -> u32 {
+        arena
+            .header(slot_id)
+            .unwrap()
+            .ref_count
+            .load(Ordering::Acquire)
+    }
+
     #[test]
     fn slot_header_is_one_cache_line() {
         assert_eq!(std::mem::size_of::<SlotHeader>(), 64);
@@ -175,7 +225,7 @@ mod tests {
             .len();
         assert_eq!(len as usize, NUM_SLOTS * arena.slot_stride);
         for slot_id in 0..NUM_SLOTS {
-            assert_eq!(arena.header(slot_id).ref_count.load(Ordering::Acquire), 0);
+            assert_eq!(ref_count(&arena, slot_id), 0);
         }
     }
 
@@ -191,8 +241,8 @@ mod tests {
         let arena = ShmArena::create(&guard.0, NUM_SLOTS, FRAME_BYTES).unwrap();
 
         for slot_id in 0..NUM_SLOTS {
-            let header_addr = arena.header(slot_id) as *const SlotHeader as usize;
-            let payload_addr = arena.payload_ptr(slot_id) as usize;
+            let header_addr = arena.header(slot_id).unwrap() as *const SlotHeader as usize;
+            let payload_addr = arena.payload_ptr(slot_id).unwrap() as usize;
             assert_eq!(header_addr % 64, 0);
             assert_eq!(payload_addr - header_addr, 64);
         }
@@ -205,12 +255,13 @@ mod tests {
         let reader = ShmArena::open(&guard.0, NUM_SLOTS, FRAME_BYTES).unwrap();
 
         let slot_id = source.acquire_free_slot(0).unwrap();
-        unsafe { std::ptr::write_bytes(source.payload_ptr(slot_id), 0xAB, FRAME_BYTES) };
+        unsafe { std::ptr::write_bytes(source.payload_ptr(slot_id).unwrap(), 0xAB, FRAME_BYTES) };
 
-        let pixels =
-            unsafe { std::slice::from_raw_parts(reader.payload_ptr(slot_id), FRAME_BYTES) };
+        let pixels = unsafe {
+            std::slice::from_raw_parts(reader.payload_ptr(slot_id).unwrap(), FRAME_BYTES)
+        };
         assert!(pixels.iter().all(|&p| p == 0xAB));
-        assert_eq!(reader.header(slot_id).ref_count.load(Ordering::Acquire), 1);
+        assert_eq!(ref_count(&reader, slot_id), 1);
     }
 
     #[test]
@@ -244,8 +295,8 @@ mod tests {
         let arena = ShmArena::create(&guard.0, NUM_SLOTS, FRAME_BYTES).unwrap();
 
         let slot_id = arena.acquire_free_slot(0).unwrap();
-        arena.retain_slot(slot_id, 2);
-        assert_eq!(arena.header(slot_id).ref_count.load(Ordering::Acquire), 3);
+        arena.retain_slot(slot_id, 2).unwrap();
+        assert_eq!(ref_count(&arena, slot_id), 3);
 
         assert_eq!(arena.release_slot(slot_id).unwrap(), 2);
         assert_eq!(arena.release_slot(slot_id).unwrap(), 1);
@@ -261,8 +312,24 @@ mod tests {
         arena.release_slot(slot_id).unwrap();
         let err = arena.release_slot(slot_id).unwrap_err();
         assert!(err.to_string().contains("Double free"));
-        assert_eq!(arena.header(slot_id).ref_count.load(Ordering::Acquire), 0);
+        assert_eq!(ref_count(&arena, slot_id), 0);
         assert_eq!(arena.acquire_free_slot(slot_id), Some(slot_id));
+    }
+
+    #[test]
+    fn out_of_range_slots_are_rejected() {
+        let guard = ShmGuard::new("out_of_range");
+        let arena = ShmArena::create(&guard.0, NUM_SLOTS, FRAME_BYTES).unwrap();
+
+        for slot_id in [NUM_SLOTS, NUM_SLOTS + 1, usize::MAX] {
+            let err = arena.header(slot_id).err().unwrap();
+            assert!(err.is::<SlotOutOfRange>());
+            assert!(err.to_string().contains("out of range"));
+            assert!(arena.payload_ptr(slot_id).is_err());
+            assert!(arena.retain_slot(slot_id, 1).is_err());
+            assert!(arena.release_slot(slot_id).is_err());
+        }
+        assert!(arena.header(NUM_SLOTS - 1).is_ok());
     }
 
     #[test]
