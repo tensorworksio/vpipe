@@ -46,3 +46,6 @@ mypy_path = "python"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = [
+    "integration: whole pipelines with the release binaries and ffmpeg (uv run invoke integration)",
+]

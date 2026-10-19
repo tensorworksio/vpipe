@@ -24,11 +24,12 @@ The trick: only a small **JSON line** (~300 bytes per frame) travels through the
 3. [Installation](#installation)
 4. [Quick start (works today)](#quick-start-works-today)
 5. [Building pipelines](#building-pipelines)
-6. [The message format (JSONL)](#the-message-format-jsonl)
-7. [Writing a plugin](#writing-a-plugin)
-8. [Rules every stage must follow](#rules-every-stage-must-follow)
-9. [Repository layout](#repository-layout)
-10. [Contributing](#contributing)
+6. [Monitoring](#monitoring)
+7. [The message format (JSONL)](#the-message-format-jsonl)
+8. [Writing a plugin](#writing-a-plugin)
+9. [Rules every stage must follow](#rules-every-stage-must-follow)
+10. [Repository layout](#repository-layout)
+11. [Contributing](#contributing)
 
 ---
 
@@ -160,7 +161,7 @@ You'll see 20 frames go through only 8 slots, because `vpipe-sink` returns each 
 **3. Use a real video.** Replace the `--lavfi ...` input with `--video your_video.mp4` (add `--realtime` to play it at its native frame rate), `--rtsp rtsp://...` or `--device /dev/video0`. See [`vpipe-source`](./crates/vpipe-cli/README.md#vpipe-source) for every option.
 
 > [!TIP]
-> When the input ends, or on Ctrl+C, `vpipe-source` waits for the pipeline to release its slots, then removes its arena. `ls /dev/shm` is empty again afterwards.
+> When the input ends, or on Ctrl+C, `vpipe-source` waits for the pipeline to release its slots, then removes its arena. `ls /dev/shm` is empty again afterwards. See [Monitoring](#monitoring) to watch a running pipeline.
 
 ---
 
@@ -257,6 +258,56 @@ Linux pipes buffer 64 KiB by default. If a stage is slower than the camera, its 
 - **Drop frame** (live cameras): skip the frame and don't emit a line until a slot frees up. `frame_id` then has gaps.
 
 `vpipe-source` picks **drop** for `--rtsp` and `--device`, **blocking** otherwise. Override it with `--on-full block|drop`.
+
+---
+
+## Monitoring
+
+Each arena takes `64 + pool_size × (64 + W × H × 3)` bytes (rounded up to 64 per slot) of RAM in `/dev/shm`, allocated in full when the source starts. For example, 16 slots of 1920×1080 RGB take 95 MiB, and 16 slots of 1280×720 take 42 MiB.
+
+**The vpipe arenas.** `shm-status` lists every arena with its size, the number of busy slots (`ref_count` > 0) and the processes that map it. An arena that no process maps is stale (a source was killed with `SIGKILL`): remove it with `rm`.
+
+```bash
+uv run invoke shm-status            # once
+uv run invoke shm-status --watch    # refresh every second, Ctrl+C to quit
+```
+
+```text
+/dev/shm: 150.8 MiB used of 7.7 GiB (2%)
+
+ARENA                              SIZE SLOTS BUSY       FRAME  PROCESSES
+/vpipe_cam1                    42.2 MiB    16    2     2.6 MiB  92251 vpipe-source, 92253 vpipe-sink, 92258 python3
+```
+
+**RAM used by `/dev/shm`.** It's a `tmpfs`: its files live in RAM and count as *shared* memory.
+
+```bash
+df -h /dev/shm                                   # used / total (the limit is 50% of RAM by default)
+ls -lh /dev/shm/vpipe_*                          # one file per arena
+grep -E '^(Shmem|MemAvailable):' /proc/meminfo   # all shared memory, and what's left
+free -h                                          # the "shared" column
+watch -n1 'df -h /dev/shm; ls -lh /dev/shm/vpipe_*'
+sudo mount -o remount,size=16G /dev/shm          # raise the limit until the next reboot
+```
+
+**Who uses an arena.** Every stage maps the arena once. Its pages are shared, so they are counted once in RAM even if they appear in the RSS of every process.
+
+```bash
+fuser -v /dev/shm/vpipe_cam1                     # processes that map it
+pmap -x <pid> | grep vpipe                       # size and RSS of the mapping in one process
+grep -A6 vpipe_cam1 /proc/<pid>/smaps | grep -E '^(Rss|Pss)'   # Pss = this process's share
+```
+
+**Throughput and latency.** `timestamp_ns` is the capture time, so the delay at the end of the pipeline is `now - timestamp_ns`. To count frames per second, put [`pv`](https://www.ivarch.com/programs/pv.shtml) (`apt install pv`) anywhere in the pipe: it counts lines.
+
+```bash
+vpipe-source --rtsp rtsp://cam1/stream | plugin | vpipe-sink \
+  | jq -c '{frame_id, latency_ms: ((now * 1e9 - .timestamp_ns) / 1e6 | floor)}'
+
+vpipe-source --video test.mp4 | pv -l -r -N fps | plugin | vpipe-sink > /dev/null
+```
+
+`vpipe-source` also prints a summary on `stderr` when it stops: frames streamed and frames dropped (in `--on-full drop` mode).
 
 ---
 
@@ -361,8 +412,9 @@ vpipe/
 ├── crates/
 │   ├── libvpipe-shm/     # Ring buffer in /dev/shm + atomic ref counting
 │   ├── vpipe-py/         # PyO3 binding, compiled into vpipe._core
-│   └── vpipe-cli/        # Unix CLI binaries (vpipe-sink, ...)
-└── python/vpipe/         # Python SDK (VPipePlugin) and, later, the official plugins
+│   └── vpipe-cli/        # Unix CLI binaries (vpipe-source, vpipe-sink, ...)
+├── python/vpipe/         # Python SDK (VPipePlugin) and, later, the official plugins
+└── tests/                # Python unit tests and whole-pipeline integration tests
 ```
 
 | Directory | Documentation |
@@ -381,10 +433,14 @@ Read [`AGENTS.md`](./AGENTS.md) before changing code. It covers dependency manag
 Every routine command is an [invoke](https://www.pyinvoke.org/) task defined in [`tasks.py`](./tasks.py):
 
 ```bash
-uv run invoke --list    # fmt, lint, typecheck, build, test, check, all
-uv run invoke fmt       # format Python and Rust code
-uv run invoke check     # what CI runs: formatting check, clippy, mypy, build, tests
+uv run invoke --list          # fmt, lint, typecheck, build, test, integration, check, shm-status, all
+uv run invoke fmt             # format Python and Rust code
+uv run invoke test            # Rust tests + Python unit tests
+uv run invoke integration     # build, then run whole pipelines (needs ffmpeg)
+uv run invoke check           # what CI runs: formatting check, clippy, mypy, build, all tests
 ```
+
+The **integration tests** (`tests/test_integration.py`) run real pipelines made of the release binaries and a real `VPipePlugin` script: frames from synthetic inputs and from a video file go through `vpipe-source | plugin | vpipe-sink`, with checks on the pixels the plugin reads. They also cover a slow plugin (blocking and drop modes), two sources feeding one plugin, a plugin that crashes, and Ctrl+C on a live pipeline. Every test also checks that nothing is left in `/dev/shm`.
 
 ## License
 
