@@ -72,3 +72,9 @@ def test_out_of_range_slots_raise_index_error(arena: Arena, slot_id: int) -> Non
 def test_negative_slot_ids_are_rejected(arena: Arena) -> None:
     with pytest.raises(OverflowError):
         arena.arena.slot_ptr_addr(-1)
+
+
+def test_payloads_stay_aligned_for_odd_frame_sizes(shm_name: str) -> None:
+    odd = PyShmArena.create(shm_name, NUM_SLOTS, 7 * 5 * 3)
+    addrs = [odd.slot_ptr_addr(i) for i in range(NUM_SLOTS)]
+    assert all(addr % 64 == 0 for addr in addrs)

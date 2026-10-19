@@ -26,10 +26,10 @@ flowchart TB
 
 ## Memory layout of an arena
 
-An arena is one file, `/dev/shm/<name>`, of size `num_slots × slot_stride`. Each slot is a 64-byte header followed by the raw pixels.
+An arena is one file, `/dev/shm/<name>`, of size `num_slots × slot_stride`. Each slot is a 64-byte header followed by the raw pixels, then padding up to the next multiple of 64 bytes, so every header starts on a cache line.
 
 ```text
-slot_stride = 64 + frame_bytes            frame_bytes = H × W × C
+slot_stride = round_up(64 + frame_bytes, 64)      frame_bytes = H × W × C
 
 offset 0                     slot_stride                 2 × slot_stride
 │                            │                           │
@@ -76,8 +76,7 @@ The header is exactly one CPU cache line, so the atomic counter of one slot neve
 
 The payload is raw `uint8` pixels in `HWC` order (RGB), read-only for every downstream stage.
 
-> [!IMPORTANT]
-> Slot headers are only 64-byte aligned when `frame_bytes` is a multiple of 64 (true for common resolutions: 640×480×3, 1280×720×3, 1920×1080×3). This isn't enforced yet. With other sizes, the atomics in later slots end up misaligned.
+Common resolutions (640×480×3, 1280×720×3, 1920×1080×3) are already multiples of 64, so they need no padding. Other sizes get up to 63 padding bytes after the pixels. This keeps the atomics of every slot aligned, which they must be. `slot_stride(frame_bytes)` is the only place that computes the stride.
 
 ---
 
