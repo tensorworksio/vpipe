@@ -43,12 +43,14 @@ From then on, any output from any library ends up in the terminal logs, and only
 On the first frame from a given `shm_name`, the plugin opens the arena with `PyShmArena.open(shm_name)` and caches it. It checks that `memory.shape` matches the slot size stored in the arena header (`ValueError` otherwise). For every frame after that:
 
 ```python
-addr = arena.slot_ptr_addr(meta["memory"]["slot_id"])
-buf = (ctypes.c_uint8 * (h * w * c)).from_address(addr)
-frame = np.ndarray(shape=(h, w, c), dtype=np.uint8, buffer=buf)  # no copy
+buf = arena.slot_buffer(meta["memory"]["slot_id"])          # read-only buffer protocol object
+frame = np.frombuffer(buf, dtype=np.uint8).reshape(h, w, c)  # no copy
 ```
 
-Accessing a frame costs a pointer lookup: no system call and no memory copy.
+Accessing a frame costs a pointer lookup: no system call and no memory copy. Two guarantees come from `slot_buffer`:
+
+- **The frame is read-only.** `frame.flags.writeable` is `False`, writes raise `ValueError`, and NumPy won't let you set the flag back to `True`.
+- **The frame never dangles.** The buffer holds a reference to its arena, so the mapping stays valid as long as the array (or any slice of it) exists, even after the plugin is gone.
 
 ---
 
@@ -79,7 +81,7 @@ if __name__ == "__main__":
 
 | | |
 | :--- | :--- |
-| **`frame`** | `np.ndarray` of shape `(H, W, C)`, `uint8`, RGB, pointing **into shared memory**. Read it, never write to it: other stages see the same bytes. Copy it (`frame.copy()`) if you need to keep it after returning. |
+| **`frame`** | Read-only `np.ndarray` of shape `(H, W, C)`, `uint8`, RGB, pointing **into shared memory**. Writing to it raises `ValueError`. Copy it (`frame.copy()`) if you need its pixels after returning: once the sink releases the slot, the source refills it with a new frame. |
 | **`meta`** | The parsed JSON line. Add your results (usually in `meta["detections"]`, or in `det["attributes"]` for per-object data) and keep every field you don't know. |
 | **return** | The enriched `meta`. It becomes the next line on `stdout`. |
 | **logging** | `print()` and `logging` are safe. They go to `stderr`. |

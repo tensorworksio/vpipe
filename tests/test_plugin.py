@@ -1,4 +1,5 @@
 import ctypes
+import gc
 import subprocess
 import sys
 
@@ -21,7 +22,6 @@ def _acquire(arena: Arena, fill: int) -> int:
 
 def test_frame_is_a_zero_copy_view(arena: Arena) -> None:
     slot_id = _acquire(arena, 7)
-    # The plugin owns the mapping: the view dangles once the plugin is collected
     plugin = VPipePlugin()
     frame = plugin._get_zero_copy_array(arena.memory(slot_id))
 
@@ -34,6 +34,29 @@ def test_frame_is_a_zero_copy_view(arena: Arena) -> None:
     # A later write through another mapping shows up in the existing view
     ctypes.memset(arena.arena.slot_ptr_addr(slot_id), 42, FRAME_BYTES)
     assert (frame == 42).all()
+
+
+def test_frame_is_read_only(arena: Arena) -> None:
+    slot_id = _acquire(arena, 7)
+    frame = VPipePlugin()._get_zero_copy_array(arena.memory(slot_id))
+
+    assert not frame.flags.writeable
+    with pytest.raises(ValueError, match="read-only"):
+        frame[0, 0, 0] = 1
+    with pytest.raises(ValueError, match="WRITEABLE"):
+        frame.flags.writeable = True
+    assert (frame == 7).all()
+
+
+def test_frame_outlives_its_plugin(arena: Arena) -> None:
+    slot_id = _acquire(arena, 7)
+    frame = VPipePlugin()._get_zero_copy_array(arena.memory(slot_id))
+
+    # The plugin and its cached arena are gone, but the view keeps the mapping alive
+    gc.collect()
+    assert (frame == 7).all()
+    ctypes.memset(arena.arena.slot_ptr_addr(slot_id), 9, FRAME_BYTES)
+    assert (frame == 9).all()
 
 
 def test_arena_is_opened_once_per_process(

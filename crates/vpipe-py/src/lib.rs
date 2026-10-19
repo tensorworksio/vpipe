@@ -1,6 +1,8 @@
 use libvpipe_shm::{ShmArena, SlotOutOfRange};
 use pyo3::exceptions::{PyIndexError, PyRuntimeError};
+use pyo3::ffi;
 use pyo3::prelude::*;
+use std::os::raw::{c_int, c_void};
 
 /// Maps core errors to Python: an unknown slot is an IndexError, anything else a RuntimeError
 fn to_py_err(e: anyhow::Error) -> PyErr {
@@ -11,7 +13,7 @@ fn to_py_err(e: anyhow::Error) -> PyErr {
     }
 }
 
-#[pyclass]
+#[pyclass(frozen)]
 pub struct PyShmArena {
     inner: ShmArena,
 }
@@ -58,6 +60,18 @@ impl PyShmArena {
             .map_err(to_py_err)
     }
 
+    /// Read-only buffer over one slot's pixels (zero copy). It keeps this arena alive.
+    pub fn slot_buffer(slf: Bound<'_, Self>, slot_id: usize) -> PyResult<PySlotBuffer> {
+        let inner = &slf.get().inner;
+        let ptr = inner.payload_ptr(slot_id).map_err(to_py_err)? as usize;
+        let len = inner.frame_bytes();
+        Ok(PySlotBuffer {
+            _arena: slf.unbind(),
+            ptr,
+            len,
+        })
+    }
+
     pub fn retain_slot(&self, slot_id: usize, extra_refs: u32) -> PyResult<()> {
         self.inner
             .retain_slot(slot_id, extra_refs)
@@ -69,8 +83,52 @@ impl PyShmArena {
     }
 }
 
+/// Exports one slot through the buffer protocol, read-only. NumPy arrays and memoryviews
+/// built on it hold a reference to it, and it holds one to its arena, so the mapping
+/// can't be unmapped while any view on the pixels exists.
+#[pyclass(frozen)]
+pub struct PySlotBuffer {
+    _arena: Py<PyShmArena>,
+    ptr: usize,
+    len: usize,
+}
+
+#[pymethods]
+impl PySlotBuffer {
+    /// # Safety
+    /// Called by CPython with a valid `view`. `ptr..ptr + len` stays mapped while
+    /// `_arena` is alive, and the exported buffer holds a reference to `slf`.
+    unsafe fn __getbuffer__(
+        slf: Bound<'_, Self>,
+        view: *mut ffi::Py_buffer,
+        flags: c_int,
+    ) -> PyResult<()> {
+        let this = slf.get();
+        let readonly = 1;
+        let ret = unsafe {
+            ffi::PyBuffer_FillInfo(
+                view,
+                slf.as_ptr(),
+                this.ptr as *mut c_void,
+                this.len as ffi::Py_ssize_t,
+                readonly,
+                flags,
+            )
+        };
+        if ret == -1 {
+            return Err(PyErr::fetch(slf.py()));
+        }
+        Ok(())
+    }
+
+    fn __len__(&self) -> usize {
+        self.len
+    }
+}
+
 #[pymodule]
 fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyShmArena>()?;
+    m.add_class::<PySlotBuffer>()?;
     Ok(())
 }
