@@ -8,3 +8,5 @@ libvpipe-shm = { path = "../libvpipe-shm" }
 serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
+clap = { version = "4.6.7", features = ["derive"] }
+libc.workspace = true

@@ -64,6 +64,9 @@ pub const ARENA_MAGIC: [u8; 8] = *b"VPIPESHM";
 /// Bump it on any layout change: `open()` refuses arenas with another version.
 pub const LAYOUT_VERSION: u32 = 1;
 
+/// Version of the JSONL protocol (`vpipe_version` field) that matches this layout
+pub const VPIPE_VERSION: &str = "1.1";
+
 /// 64-byte superblock at offset 0 of the arena. Written once by `create()`, read-only
 /// afterwards. It lets readers find the layout without trusting the JSON lines.
 #[repr(C, align(64))]

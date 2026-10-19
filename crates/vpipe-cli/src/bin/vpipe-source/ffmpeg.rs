@@ -1,0 +1,251 @@
+//! Builds the ffmpeg / ffprobe command lines that decode an input into raw RGB frames.
+
+use anyhow::{bail, Context, Result};
+use std::ffi::OsString;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+
+/// Where the frames come from
+#[derive(Debug, Clone, PartialEq)]
+pub enum Input {
+    /// A video file
+    Video(PathBuf),
+    /// An RTSP stream (pulled over TCP)
+    Rtsp(String),
+    /// A V4L2 capture device, e.g. /dev/video0
+    Device(PathBuf),
+    /// An ffmpeg lavfi filter graph, e.g. `testsrc2=size=640x480:rate=30` (synthetic frames)
+    Lavfi(String),
+}
+
+impl Input {
+    /// Input options and `-i <input>`, shared by ffmpeg and ffprobe
+    fn args(&self) -> Vec<OsString> {
+        let mut args: Vec<OsString> = Vec::new();
+        match self {
+            Input::Video(path) => {
+                args.push("-i".into());
+                args.push(path.into());
+            }
+            Input::Rtsp(url) => {
+                args.extend(["-rtsp_transport", "tcp", "-i"].map(OsString::from));
+                args.push(url.into());
+            }
+            Input::Device(path) => {
+                args.extend(["-f", "v4l2", "-i"].map(OsString::from));
+                args.push(path.into());
+            }
+            Input::Lavfi(graph) => {
+                args.extend(["-f", "lavfi", "-i"].map(OsString::from));
+                args.push(graph.into());
+            }
+        }
+        args
+    }
+}
+
+/// How ffmpeg should decode the input
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct DecodeOptions {
+    /// Scale every frame to (width, height)
+    pub size: Option<(u32, u32)>,
+    /// Resample to this frame rate
+    pub fps: Option<f64>,
+    /// Stop after this many frames
+    pub frames: Option<u64>,
+    /// Restart the video file when it ends
+    pub loop_input: bool,
+    /// Read the input at its native frame rate (`-re`), like a camera
+    pub realtime: bool,
+}
+
+/// `ffmpeg` arguments that decode `input` into raw `rgb24` frames on stdout
+pub fn ffmpeg_args(input: &Input, opts: &DecodeOptions) -> Vec<OsString> {
+    let mut args: Vec<OsString> = ["-hide_banner", "-loglevel", "error", "-nostdin"]
+        .map(OsString::from)
+        .to_vec();
+    if opts.realtime {
+        args.push("-re".into());
+    }
+    if opts.loop_input {
+        args.extend(["-stream_loop", "-1"].map(OsString::from));
+    }
+    if let Input::Video(_) = input {
+        // Keep the coded orientation: ffprobe reports the coded width and height.
+        // ffmpeg-only option, so it isn't part of Input::args().
+        args.push("-noautorotate".into());
+    }
+    args.extend(input.args());
+    args.extend(["-map", "0:v:0"].map(OsString::from));
+
+    let mut filters = Vec::new();
+    if let Some(fps) = opts.fps {
+        filters.push(format!("fps={}", fps));
+    }
+    if let Some((width, height)) = opts.size {
+        filters.push(format!("scale={}:{}", width, height));
+    }
+    if !filters.is_empty() {
+        args.push("-vf".into());
+        args.push(filters.join(",").into());
+    }
+    if let Some(frames) = opts.frames {
+        args.push("-frames:v".into());
+        args.push(frames.to_string().into());
+    }
+    args.extend(["-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"].map(OsString::from));
+    args
+}
+
+/// `ffprobe` arguments that print the size of the first video stream as `WxH`
+pub fn ffprobe_args(input: &Input) -> Vec<OsString> {
+    let mut args: Vec<OsString> = [
+        "-v",
+        "error",
+        "-select_streams",
+        "v:0",
+        "-show_entries",
+        "stream=width,height",
+        "-of",
+        "csv=p=0:s=x",
+    ]
+    .map(OsString::from)
+    .to_vec();
+    args.extend(input.args());
+    args
+}
+
+/// Parses ffprobe's `WxH` output
+pub fn parse_probe_output(output: &str) -> Result<(u32, u32)> {
+    let line = output
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .context("ffprobe found no video stream")?;
+    let parsed = line
+        .split_once('x')
+        .and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)));
+    match parsed {
+        Some((w, h)) if w > 0 && h > 0 => Ok((w, h)),
+        _ => bail!("unexpected ffprobe output {:?}", line),
+    }
+}
+
+/// Asks ffprobe for the frame size of `input`
+pub fn probe_size(input: &Input) -> Result<(u32, u32)> {
+    let output = Command::new("ffprobe")
+        .args(ffprobe_args(input))
+        .stdin(Stdio::null())
+        .output()
+        .context("failed to run ffprobe (is ffmpeg installed?)")?;
+    if !output.status.success() {
+        bail!(
+            "ffprobe failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    parse_probe_output(&String::from_utf8_lossy(&output.stdout))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn strings(args: Vec<OsString>) -> Vec<String> {
+        args.into_iter().map(|a| a.into_string().unwrap()).collect()
+    }
+
+    const OUTPUT: [&str; 5] = ["-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"];
+
+    #[test]
+    fn decodes_a_video_file_to_rgb24_on_stdout() {
+        let args = strings(ffmpeg_args(
+            &Input::Video("in.mp4".into()),
+            &DecodeOptions::default(),
+        ));
+        let mut expected = vec![
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-nostdin",
+            "-noautorotate",
+            "-i",
+            "in.mp4",
+            "-map",
+            "0:v:0",
+        ];
+        expected.extend(OUTPUT);
+        assert_eq!(args, expected);
+    }
+
+    #[test]
+    fn each_input_kind_has_its_own_options() {
+        let input_args = |input: Input| strings(input.args());
+        assert_eq!(
+            input_args(Input::Rtsp("rtsp://cam1/stream".into())),
+            ["-rtsp_transport", "tcp", "-i", "rtsp://cam1/stream"]
+        );
+        assert_eq!(
+            input_args(Input::Device("/dev/video0".into())),
+            ["-f", "v4l2", "-i", "/dev/video0"]
+        );
+        assert_eq!(
+            input_args(Input::Lavfi("testsrc2".into())),
+            ["-f", "lavfi", "-i", "testsrc2"]
+        );
+    }
+
+    #[test]
+    fn decode_options_map_to_ffmpeg_flags() {
+        let opts = DecodeOptions {
+            size: Some((640, 480)),
+            fps: Some(12.5),
+            frames: Some(100),
+            loop_input: true,
+            realtime: true,
+        };
+        let args = strings(ffmpeg_args(&Input::Video("in.mp4".into()), &opts));
+        let mut expected = vec![
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-nostdin",
+            "-re",
+            "-stream_loop",
+            "-1",
+            "-noautorotate",
+            "-i",
+            "in.mp4",
+            "-map",
+            "0:v:0",
+            "-vf",
+            "fps=12.5,scale=640:480",
+            "-frames:v",
+            "100",
+        ];
+        expected.extend(OUTPUT);
+        assert_eq!(args, expected);
+    }
+
+    #[test]
+    fn ffprobe_reads_the_same_input() {
+        let args = strings(ffprobe_args(&Input::Lavfi("testsrc2".into())));
+        assert_eq!(&args[..2], ["-v", "error"]);
+        assert_eq!(&args[args.len() - 4..], ["-f", "lavfi", "-i", "testsrc2"]);
+
+        // ffprobe rejects ffmpeg-only options such as -noautorotate
+        let args = strings(ffprobe_args(&Input::Video("in.mp4".into())));
+        assert_eq!(&args[args.len() - 2..], ["-i", "in.mp4"]);
+        assert!(!args.contains(&"-noautorotate".to_string()));
+    }
+
+    #[test]
+    fn parses_the_probed_size() {
+        assert_eq!(parse_probe_output("1920x1080\n").unwrap(), (1920, 1080));
+        assert_eq!(parse_probe_output("\n 64x48 \n").unwrap(), (64, 48));
+        assert!(parse_probe_output("").is_err());
+        assert!(parse_probe_output("1920\n").is_err());
+        assert!(parse_probe_output("0x1080\n").is_err());
+        assert!(parse_probe_output("axb\n").is_err());
+    }
+}

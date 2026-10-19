@@ -1,5 +1,8 @@
 //! End-to-end tests: pipe JSONL into the `vpipe-sink` binary and check stdout and ref_count.
 
+mod common;
+
+use common::ShmGuard;
 use libvpipe_shm::ShmArena;
 use serde_json::{json, Value};
 use std::io::Write;
@@ -8,21 +11,6 @@ use std::process::{Command, Output, Stdio};
 const SHAPE: [usize; 3] = [64, 64, 3];
 const FRAME_BYTES: usize = SHAPE[0] * SHAPE[1] * SHAPE[2];
 const NUM_SLOTS: usize = 4;
-
-/// Removes the test arena from /dev/shm when dropped, even if the test panics
-struct ShmGuard(String);
-
-impl ShmGuard {
-    fn new(test: &str) -> Self {
-        Self(format!("/vpipe_test_{}_{}", test, std::process::id()))
-    }
-}
-
-impl Drop for ShmGuard {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(format!("/dev/shm/{}", self.0.trim_start_matches('/')));
-    }
-}
 
 fn stdout_lines(output: &Output) -> Vec<Value> {
     String::from_utf8(output.stdout.clone())
