@@ -107,4 +107,6 @@ cargo test   --package vpipe-cli
 cargo clippy --package vpipe-cli -- -D warnings
 ```
 
+End-to-end tests live in `tests/`, one file per binary (e.g. `tests/vpipe_sink.rs`). They create an arena, pipe JSONL into the binary (`env!("CARGO_BIN_EXE_vpipe-<name>")`), then check `stdout` and the resulting `ref_count`.
+
 Rules for new tools: write only JSONL to `stdout`, send logs to `stderr`, keep unknown JSON fields, and keep `retain` and `release` calls balanced. See [`AGENTS.md`](../../AGENTS.md).

@@ -12,10 +12,11 @@ This file defines the architecture rules, tooling, formatting, typing and testin
 | `crates/vpipe-py/` | Rust (PyO3) | Native Python module `vpipe._core` | [README](./crates/vpipe-py/README.md) |
 | `crates/vpipe-cli/` | Rust | CLI binaries (`src/bin/*.rs`): `vpipe-sink`, later `vpipe-source`, `vpipe-tee`, `vpipe-join` | [README](./crates/vpipe-cli/README.md) |
 | `python/vpipe/` | Python | Plugin SDK (`VPipePlugin`), type stub `_core.pyi`, later the official plugins | [README](./python/vpipe/README.md) |
-| `tests/` | Python | `pytest` tests (directory to create with the first test) | — |
+| `tests/` | Python | `pytest` tests; `conftest.py` provides the `shm_name` / `arena` fixtures | — |
 | `tasks.py` | Python | invoke tasks: format, lint, type-check, build, test | [§4](#4-task-runner-taskspy) |
 | `Cargo.toml` | — | Rust workspace and shared dependency versions | — |
 | `pyproject.toml` | — | Python package (maturin backend) and the black / isort / mypy / pytest configs | — |
+| `.python-version` | — | Python version used by `uv` for the dev environment (3.14) | — |
 
 ---
 
@@ -82,7 +83,7 @@ uv run invoke                  # default task: fmt, lint, typecheck, build, test
 | `uv run invoke fmt` | `isort` + `black` on Python, `cargo fmt --all` on Rust | ✅ |
 | `uv run invoke fmt --check` | The same, in check mode (prints a diff, fails if anything would change) | — |
 | `uv run invoke lint` | `cargo clippy --workspace --all-targets -- -D warnings` | — |
-| `uv run invoke typecheck` | `mypy python/ tasks.py` (strict) | — |
+| `uv run invoke typecheck` | `mypy python tests tasks.py` (strict) | — |
 | `uv run invoke build [--debug]` | `maturin develop --release` (→ `vpipe._core`) + `cargo build --workspace --release` | build outputs |
 | `uv run invoke test` | `cargo test --workspace` + `pytest` | — |
 | `uv run invoke check` | `fmt --check`, `lint`, `typecheck`, `build`, `test`. Use it in CI and before every commit | — |
@@ -102,13 +103,13 @@ Run `uv run invoke fmt`, then `uv run invoke check`.
 ### Python
 
 - `black` and `isort` use an 88-character line length (`profile = "black"`).
-- `mypy` runs in **strict** mode: every function and method needs complete type annotations (`tasks.py` included).
+- `mypy` runs in **strict** mode: every function and method needs complete type annotations (`tests/` and `tasks.py` included).
 - If you change the PyO3 interface (`crates/vpipe-py/src/lib.rs`), you **must** update `python/vpipe/_core.pyi` in the same change.
 
 ### Rust
 
 - Code is formatted with `rustfmt` defaults.
-- Clippy warnings are errors. Silence a lint with `#[allow(...)]` only for a confirmed false positive, with a comment explaining why (see `crates/vpipe-py/src/lib.rs`).
+- Clippy warnings are errors. Silence a lint with `#[allow(...)]` only for a confirmed false positive, with a comment explaining why.
 
 ---
 
@@ -123,7 +124,9 @@ Run them all with `uv run invoke test`.
 | Rust (ring buffer, atomics, CLI) | `cargo test --workspace` | `#[cfg(test)]` modules, or `tests/` inside each crate |
 | Python (SDK, zero copy, plugins) | `pytest` | root `tests/` directory |
 
-- Name test arenas `/vpipe_test_*` and **always remove them** from `/dev/shm`, even when a test fails: use a `pytest` fixture with a `finally` block in Python and a `Drop` guard in Rust.
+- Name test arenas `/vpipe_test_*` and **always remove them** from `/dev/shm`, even when a test fails: use the `shm_name` / `arena` fixtures of `tests/conftest.py` in Python and a `Drop` guard (`ShmGuard`) in Rust.
+- Test `VPipePlugin.run()` in a subprocess: it redirects file descriptor 1, which would break `pytest`'s own output capture.
+- A frame view is only valid while the `VPipePlugin` that mapped it is alive. Keep the plugin in a variable for the whole test.
 - Use small frames (e.g. 64×64×3) and few slots to keep tests fast.
 - For CLI binaries, prefer end-to-end tests that pipe JSONL into the binary and check `stdout` and the resulting `ref_count`.
 

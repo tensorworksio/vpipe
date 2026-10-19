@@ -92,7 +92,7 @@ Since slots are never freed and re-allocated, the kernel does no per-frame work 
 
 - Linux with `/dev/shm` (any modern distribution)
 - Rust toolchain ([`rustup`](https://rustup.rs/), `cargo`)
-- [`uv`](https://docs.astral.sh/uv/), the Python package manager
+- [`uv`](https://docs.astral.sh/uv/), the Python package manager. It installs Python 3.14 (pinned in `.python-version`) automatically.
 
 ### Build
 

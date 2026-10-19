@@ -1,24 +1,15 @@
 """Development tasks for vpipe (run with `uv run invoke <task>`, list with `uv run invoke --list`)."""
 
-import sys
-from pathlib import Path
-
 from invoke.context import Context
 from invoke.tasks import task
 
-PYTEST_NO_TESTS_COLLECTED = 5
-
-
-def _py_paths() -> str:
-    """Python paths to format, skipping the ones that don't exist yet (e.g. tests/)."""
-    candidates = ["python", "tests", "tasks.py"]
-    return " ".join(p for p in candidates if Path(p).exists())
+PY_PATHS = "python tests tasks.py"
 
 
 @task(help={"check": "Only check the formatting, don't modify any file."})
 def fmt(c: Context, check: bool = False) -> None:
     """Format Python (isort + black) and Rust (rustfmt) code."""
-    paths = _py_paths()
+    paths = PY_PATHS
     if check:
         c.run(f"isort --check-only --diff {paths}", echo=True)
         c.run(f"black --check --diff {paths}", echo=True)
@@ -38,7 +29,7 @@ def lint(c: Context) -> None:
 @task
 def typecheck(c: Context) -> None:
     """Type-check Python code with mypy (strict mode, see pyproject.toml)."""
-    c.run("mypy python/ tasks.py", echo=True)
+    c.run(f"mypy {PY_PATHS}", echo=True)
 
 
 @task(help={"debug": "Build in debug mode instead of release."})
@@ -53,13 +44,7 @@ def build(c: Context, debug: bool = False) -> None:
 def test(c: Context) -> None:
     """Run the Rust tests and the Python tests."""
     c.run("cargo test --workspace", echo=True)
-    result = c.run("pytest", echo=True, warn=True)
-    if result is None:
-        return
-    if result.exited == PYTEST_NO_TESTS_COLLECTED:
-        print("pytest: no tests collected yet, skipping.", file=sys.stderr)
-    elif result.exited != 0:
-        sys.exit(result.exited)
+    c.run("pytest", echo=True)
 
 
 @task
