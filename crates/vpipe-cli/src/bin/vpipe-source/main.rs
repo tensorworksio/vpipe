@@ -11,7 +11,7 @@ use serde::Serialize;
 use std::fs::File;
 use std::io::{self, ErrorKind, LineWriter, Read, Write};
 use std::os::fd::FromRawFd;
-use std::os::unix::process::ExitStatusExt;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitCode, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
@@ -456,6 +456,9 @@ fn run(args: Args) -> Result<()> {
         .args(ffmpeg::ffmpeg_args(&input, &opts))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
+        // Own process group: Ctrl+C in the terminal reaches only us, and ffmpeg gets a
+        // single SIGTERM from on_signal. A second signal makes ffmpeg abort noisily.
+        .process_group(0)
         .spawn()
         .context("failed to start ffmpeg (is it installed?)")?;
     FFMPEG_PID.store(ffmpeg.id() as i32, Ordering::SeqCst);
