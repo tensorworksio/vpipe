@@ -11,3 +11,6 @@ crate-type = ["cdylib"]
 anyhow.workspace = true
 libvpipe-shm = { path = "../libvpipe-shm" }
 pyo3 = { version = "0.30", features = ["extension-module"] }
+
+[build-dependencies]
+pyo3-build-config = "0.30"
