@@ -19,6 +19,11 @@ pub enum Input {
 }
 
 impl Input {
+    /// Live inputs produce frames at their own pace: they can't wait for a free slot
+    pub fn is_live(&self) -> bool {
+        matches!(self, Input::Rtsp(_) | Input::Device(_))
+    }
+
     /// Input options and `-i <input>`, shared by ffmpeg and ffprobe
     fn args(&self) -> Vec<OsString> {
         let mut args: Vec<OsString> = Vec::new();
@@ -193,6 +198,14 @@ mod tests {
             input_args(Input::Lavfi("testsrc2".into())),
             ["-f", "lavfi", "-i", "testsrc2"]
         );
+    }
+
+    #[test]
+    fn only_rtsp_and_devices_are_live() {
+        assert!(Input::Rtsp("rtsp://cam1".into()).is_live());
+        assert!(Input::Device("/dev/video0".into()).is_live());
+        assert!(!Input::Video("in.mp4".into()).is_live());
+        assert!(!Input::Lavfi("testsrc2".into()).is_live());
     }
 
     #[test]

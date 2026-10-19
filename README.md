@@ -291,7 +291,9 @@ The kernel guarantees that a `write()` of at most `PIPE_BUF` (4096 bytes on Linu
 Linux pipes buffer 64 KiB by default. If a stage is slower than the camera, its `stdin` fills up, the upstream `write()` blocks, and the pressure travels back to the source. Every slot then stays busy, and `acquire_free_slot()` returns `None`. The source decides what to do:
 
 - **Blocking** (video files): wait for a free slot, never lose a frame. The quick-start source does this.
-- **Drop frame** (live cameras): skip the frame and don't emit a line until a slot frees up. *(Planned for `vpipe-source`.)*
+- **Drop frame** (live cameras): skip the frame and don't emit a line until a slot frees up. `frame_id` then has gaps.
+
+`vpipe-source` picks **drop** for `--rtsp` and `--device`, **blocking** otherwise. Override it with `--on-full block|drop`.
 
 ---
 
