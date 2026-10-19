@@ -1,6 +1,6 @@
-# `libvpipe-shm` — Zero-Copy Ring Buffer in `/dev/shm`
+# `libvpipe-shm` — Zero-Copy Ring Buffer in Shared Memory
 
-This crate owns the **data plane** of VPipe. It allocates a fixed pool of frame slots in POSIX shared memory (`/dev/shm`) and coordinates the processes of a pipeline without locks, using an atomic reference counter (`AtomicU32`) in each slot header.
+This crate owns the **data plane** of VPipe. It allocates a fixed pool of frame slots in shared memory (a file in `/dev/shm` on Linux, `$TMPDIR` on macOS) and coordinates the processes of a pipeline without locks, using an atomic reference counter (`AtomicU32`) in each slot header.
 
 It is the **single source of truth** for the binary layout. The Rust CLI tools use it directly, and Python uses the same compiled code through [`vpipe-py`](../vpipe-py/README.md). No other component reimplements the header or the atomics.
 
@@ -14,7 +14,7 @@ flowchart TB
     CLI["vpipe-cli<br/>vpipe-source, vpipe-tee, vpipe-join, vpipe-sink"]
     PY["vpipe-py<br/>(vpipe._core.PyShmArena)"]
     SDK["python/vpipe<br/>(VPipePlugin)"]
-    DEV[("/dev/shm/&lt;name&gt;")]
+    DEV[("shm_dir()/&lt;name&gt;")]
 
     CLI -->|"Rust dependency"| SHM
     PY -->|"Rust dependency"| SHM
@@ -26,7 +26,7 @@ flowchart TB
 
 ## Memory layout of an arena
 
-An arena is one file, `/dev/shm/<name>`, of size `64 + num_slots × slot_stride`. It starts with a 64-byte `ArenaHeader` that describes the layout, followed by the slots. Each slot is a 64-byte header followed by the raw pixels, then padding up to the next multiple of 64 bytes, so every header starts on a cache line.
+An arena is one file, `shm_path(name)` (see [Where arenas live](#where-arenas-live)), of size `64 + num_slots × slot_stride`. It starts with a 64-byte `ArenaHeader` that describes the layout, followed by the slots. Each slot is a 64-byte header followed by the raw pixels, then padding up to the next multiple of 64 bytes, so every header starts on a cache line.
 
 ```text
 slot_stride = round_up(64 + frame_bytes, 64)      frame_bytes = H × W × C
@@ -43,7 +43,7 @@ offset 0     64                           64 + slot_stride            64 + 2 × 
 
 ```mermaid
 flowchart LR
-    subgraph ARENA ["/dev/shm/vpipe_cam1 (64 + num_slots × slot_stride bytes)"]
+    subgraph ARENA ["shm_dir()/vpipe_cam1 (64 + num_slots × slot_stride bytes)"]
         direction LR
         AH["ArenaHeader<br/>64 B<br/>magic, layout_version,<br/>num_slots, frame_bytes"]
         subgraph S0 ["Slot 0"]
@@ -99,7 +99,19 @@ Every field is atomic because several processes share the header. `width` to `ti
 
 The payload is raw `uint8` pixels in `HWC` order (RGB), read-only for every downstream stage.
 
-The whole file is allocated when the arena is created (`posix_fallocate`), so the arena uses its full size in RAM from the start (`df /dev/shm` shows it). If `/dev/shm` is too small, `create` fails with an error. Without the allocation, the first write to a missing page would kill the writer with `SIGBUS` instead.
+The whole file is allocated when the arena is created (`posix_fallocate` on Linux, `fcntl(F_PREALLOCATE)` on macOS), so the arena uses its full size from the start (`df /dev/shm` shows it on Linux). If there isn't enough room, `create` fails with an error. Without the allocation, the first write to a missing page would kill the writer with `SIGBUS` instead.
+
+### Where arenas live
+
+`shm_dir()` is the only place that decides where the arena files are:
+
+| Condition | `shm_dir()` |
+| :--- | :--- |
+| `$VPIPE_SHM_DIR` is set and not empty | `$VPIPE_SHM_DIR` |
+| Linux | `/dev/shm` (`tmpfs`, in RAM) |
+| macOS (no `/dev/shm`) | `$TMPDIR`, the per-user temporary directory |
+
+`shm_path(name)` is `shm_dir()` joined with `name`. Every stage of a pipeline must see the same directory. Both functions are exported to Python as `vpipe.shm_dir()` and `vpipe.shm_path()`, so tests and tools never hard-code a path. The OS-specific code is selected at compile time with `#[cfg(target_os = ...)]`, and other systems fail to compile with a clear error.
 
 Common resolutions (640×480×3, 1280×720×3, 1920×1080×3) are already multiples of 64, so they need no padding. Other sizes get up to 63 padding bytes after the pixels. This keeps the atomics of every slot aligned, which they must be. `slot_stride(frame_bytes)` is the only place that computes the stride.
 
@@ -140,8 +152,8 @@ let remaining = arena.release_slot(slot)?;      // Ok(0) means the slot is free 
 
 | Method | Used by | Description |
 | :--- | :--- | :--- |
-| `ShmArena::create(name, num_slots, frame_bytes)` | tests, scripts | Creates (or truncates) `/dev/shm/<name>`, allocates it, maps it read/write and writes the `ArenaHeader`. Fails for 0 slots |
-| `ShmArena::create_new(name, num_slots, frame_bytes)` | source | Same, but fails if `/dev/shm/<name>` already exists, so a running pipeline's arena is never overwritten |
+| `ShmArena::create(name, num_slots, frame_bytes)` | tests, scripts | Creates (or truncates) `shm_path(name)`, allocates it, maps it read/write and writes the `ArenaHeader`. Fails for 0 slots |
+| `ShmArena::create_new(name, num_slots, frame_bytes)` | source | Same, but fails if `shm_path(name)` already exists, so a running pipeline's arena is never overwritten |
 | `ShmArena::open(name)` | plugins, sink | Maps an existing arena and validates its `ArenaHeader`. Called **once** per process, on the first frame |
 | `shm_name()`, `num_slots()`, `frame_bytes()`, `slot_stride()` | all | Layout of the arena (read-only) |
 | `header(slot_id) -> Result<&SlotHeader>` | all | Reference to the slot header |
@@ -151,16 +163,17 @@ let remaining = arena.release_slot(slot)?;      // Ok(0) means the slot is free 
 | `write_frame_meta(slot_id, &FrameMeta) -> Result<()>` | source | Fills `width`, `height`, `channels`, `frame_id`, `timestamp_ns` of an acquired slot. Fails if the slot is free or if W × H × C ≠ `frame_bytes` |
 | `frame_meta(slot_id) -> Result<FrameMeta>` | all | Reads those fields back |
 | `ref_count(slot_id) -> Result<u32>` | all | Current number of references (0 = free) |
-| `unlink() -> Result<()>` | source | Removes `/dev/shm/<name>`. Existing mappings stay valid, later `open()` calls fail |
+| `unlink() -> Result<()>` | source | Removes `shm_path(name)`. Existing mappings stay valid, later `open()` calls fail |
 | `retain_slot(slot_id, extra_refs) -> Result<()>` | `vpipe-tee` | Adds `extra_refs` readers before fanning out |
 | `release_slot(slot_id) -> Result<u32>` | sink, `vpipe-join` | Decrements `ref_count` and returns the new value. Errors on a double free |
+| `shm_dir()`, `shm_path(name)` *(free functions)* | all | Directory of the arena files, and the file of one arena |
 
 Every method that takes a `slot_id` checks it against `num_slots` first, because slot ids come from JSON lines written by other processes. An unknown slot returns a `SlotOutOfRange` error (test for it with `err.is::<SlotOutOfRange>()`) instead of a pointer outside the arena.
 
 All atomic operations use `AcqRel` ordering, so the pixel writes made before an acquire are visible to every process that later sees the counter.
 
 > [!NOTE]
-> `name` may start with `/` (POSIX style). It is stripped, so `"/vpipe_cam1"` and `"vpipe_cam1"` both map to `/dev/shm/vpipe_cam1`. The file isn't removed when the arena is dropped: the source calls `unlink()` on exit.
+> `name` may start with `/` (POSIX style). It is stripped, so `"/vpipe_cam1"` and `"vpipe_cam1"` both map to `shm_dir()/vpipe_cam1`. The file isn't removed when the arena is dropped: the source calls `unlink()` on exit.
 
 > [!IMPORTANT]
 > Unlink only after the pipeline has **drained**, that is when `ref_count` is 0 for every slot. A stage that hasn't mapped the arena yet (the sink, for the first frames) can no longer `open()` it once the file is gone, so it would drop those lines.
@@ -174,6 +187,6 @@ cargo test   --package libvpipe-shm
 cargo clippy --package libvpipe-shm -- -D warnings
 ```
 
-The unit tests (`#[cfg(test)]` module in `src/lib.rs`) cover the 64-byte header layout, slot offsets, cross-mapping visibility, acquire wrap-around and backpressure, retain/release balance, double-free detection and concurrent acquires. Each test arena is removed from `/dev/shm` by a `Drop` guard.
+The unit tests (`#[cfg(test)]` module in `src/lib.rs`) cover the 64-byte header layout, slot offsets, cross-mapping visibility, acquire wrap-around and backpressure, retain/release balance, double-free detection and concurrent acquires. Each test arena file is removed by a `Drop` guard.
 
 After any change to the public API, rebuild the Python module (`uv run maturin develop --release`) and update [`vpipe-py`](../vpipe-py/README.md) and `python/vpipe/_core.pyi`. See [`AGENTS.md`](../../AGENTS.md).

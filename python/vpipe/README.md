@@ -9,7 +9,7 @@ This package is what plugin authors import. It provides **`VPipePlugin`**, a bas
 | `_core.pyi` | Type stub for the compiled Rust module |
 | `_core.*.so` | Compiled Rust module (build output, not committed) |
 | `plugins/` | 🚧 Planned: official Tinygrad ONNX plugins |
-| `tensor_bridge.py` | 🚧 Planned: `/dev/shm` → `tinygrad.Tensor` through `Tensor.from_blob` |
+| `tensor_bridge.py` | 🚧 Planned: shared memory → `tinygrad.Tensor` through `Tensor.from_blob` |
 
 ---
 
@@ -147,6 +147,6 @@ uv run invoke typecheck   # mypy, strict mode: every function needs full type an
 uv run invoke test        # pytest (and cargo test)
 ```
 
-The Python tests live in the root [`tests/`](../../tests) directory. `test_core.py` covers the `PyShmArena` binding and `test_plugin.py` covers `VPipePlugin` (zero-copy views, arena caching, the JSONL loop of `run()`). Use the `arena` fixture from `conftest.py` to get a temporary 64×64×3 arena that is always removed from `/dev/shm`.
+The Python tests live in the root [`tests/`](../../tests) directory. `test_core.py` covers the `PyShmArena` binding and `test_plugin.py` covers `VPipePlugin` (zero-copy views, arena caching, the JSONL loop of `run()`). Use the `arena` fixture from `conftest.py` to get a temporary 64×64×3 arena whose file is always removed afterwards.
 
 If you change the Rust binding, rebuild it (`uv run invoke build`) and update `_core.pyi`. See [`AGENTS.md`](../../AGENTS.md).

@@ -1,5 +1,5 @@
 //! vpipe-source: decodes a video (file, RTSP, webcam, lavfi) with ffmpeg into the
-//! ring buffer in /dev/shm, and prints one JSON line per frame.
+//! shared-memory ring buffer, and prints one JSON line per frame.
 
 mod ffmpeg;
 
@@ -56,7 +56,7 @@ fn interrupted(status: ExitStatus) -> bool {
 #[command(
     name = "vpipe-source",
     version,
-    about = "Decode a video into /dev/shm and print one JSON line per frame"
+    about = "Decode a video into shared memory and print one JSON line per frame"
 )]
 struct Args {
     #[command(flatten)]
@@ -87,7 +87,7 @@ struct Args {
     #[arg(long, conflicts_with_all = ["rtsp", "device"])]
     realtime: bool,
 
-    /// Arena name in /dev/shm. Default: /vpipe_src_<pid>
+    /// Arena name (a file in /dev/shm on Linux, $TMPDIR on macOS). Default: /vpipe_src_<pid>
     #[arg(long)]
     shm: Option<String>,
 
