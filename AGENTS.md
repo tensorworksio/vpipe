@@ -13,7 +13,7 @@ This file defines the architecture rules, tooling, formatting, typing and testin
 | `crates/vpipe-cli/` | Rust | CLI binaries (`src/bin/`): `vpipe-source`, `vpipe-sink`, later `vpipe-tee`, `vpipe-join` | [README](./crates/vpipe-cli/README.md) |
 | `python/vpipe/` | Python | Plugin SDK (`VPipePlugin`), type stub `_core.pyi`, later the official plugins | [README](./python/vpipe/README.md) |
 | `tests/` | Python | `pytest` tests: `unit/` (fast, no binary needed) and `integration/` (whole pipelines). `conftest.py` provides the `shm_name` / `arena` fixtures to both | — |
-| `tasks.py` | Python | invoke tasks: format, lint, type-check, build, test | [§4](#4-task-runner-taskspy) |
+| `tasks/` | Python | invoke tasks: `dev.py` (format, lint, type-check, build, test), `shm.py` (`shm-status`) | [§4](#4-task-runner-tasks) |
 | `Cargo.toml` | — | Rust workspace and shared dependency versions | — |
 | `pyproject.toml` | — | Python package (maturin backend) and the black / isort / mypy / pytest configs | — |
 | `.python-version` | — | Python version used by `uv` for the dev environment (3.14) | — |
@@ -69,7 +69,7 @@ When several crates need the same Rust dependency, declare its version once in `
 
 ---
 
-## 4. Task runner (`tasks.py`)
+## 4. Task runner (`tasks/`)
 
 Every routine command is wrapped in an [invoke](https://www.pyinvoke.org/) task. **Use the tasks instead of typing the raw commands**, so everyone runs exactly the same checks.
 
@@ -84,14 +84,14 @@ uv run invoke                  # default task: fmt, lint, typecheck, build, test
 | `uv run invoke fmt` | `isort` + `black` on Python, `cargo fmt --all` on Rust | ✅ |
 | `uv run invoke fmt --check` | The same, in check mode (prints a diff, fails if anything would change) | — |
 | `uv run invoke lint` | `cargo clippy --workspace --all-targets -- -D warnings` | — |
-| `uv run invoke typecheck` | `mypy python tests tasks.py` (strict) | — |
+| `uv run invoke typecheck` | `mypy python tests tasks` (strict) | — |
 | `uv run invoke build [--debug]` | `maturin develop --release` (→ `vpipe._core`) + `cargo build --workspace --release` | build outputs |
 | `uv run invoke test` | `cargo test --workspace` + `pytest tests/unit` | — |
 | `uv run invoke integration` | `build`, then `pytest tests/integration`: whole pipelines with the release binaries (needs `ffmpeg`) | build outputs |
 | `uv run invoke check` | `fmt --check`, `lint`, `typecheck`, `build`, `test`, integration tests. Use it in CI and before every commit | — |
 | `uv run invoke shm-status [--watch]` | Lists the vpipe arenas in `shm_dir()`: size, busy slots, processes mapping them | — |
 
-When you add a new routine command (a new linter, a benchmark, …), add it as a task in `tasks.py` rather than documenting a raw command.
+When you add a new routine command (a new linter, a benchmark, …), add it as a task rather than documenting a raw command. Put it in the module of `tasks/` it belongs to (or a new module, listed in `tasks/__init__.py`): every task is registered at the top level, so it runs as `uv run invoke <name>`.
 
 ### Build notes
 
@@ -106,7 +106,7 @@ Run `uv run invoke fmt`, then `uv run invoke check`.
 ### Python
 
 - `black` and `isort` use an 88-character line length (`profile = "black"`).
-- `mypy` runs in **strict** mode: every function and method needs complete type annotations (`tests/` and `tasks.py` included).
+- `mypy` runs in **strict** mode: every function and method needs complete type annotations (`tests/` and `tasks/` included).
 - If you change the PyO3 interface (`crates/vpipe-py/src/lib.rs`), you **must** update `python/vpipe/_core.pyi` in the same change.
 
 ### Platforms

@@ -3,7 +3,7 @@ from pathlib import Path
 
 from conftest import Arena
 
-import tasks
+from tasks import shm
 from vpipe import shm_dir
 
 
@@ -29,14 +29,14 @@ def test_parse_lsof_keeps_the_arenas_of_shm_dir() -> None:
             f"n{directory}/vpipe_cam1",
         ]
     )
-    assert tasks._parse_lsof(out, directory) == {
+    assert shm._parse_lsof(out, directory) == {
         "vpipe_cam1": ["100 vpipe-source", "200 python3.14"],
         "other.lock": ["100 vpipe-source"],
     }
 
 
 def test_shm_report_lists_the_arena(arena: Arena) -> None:
-    report = tasks._shm_report()
+    report = shm._shm_report()
     assert report.startswith(f"{shm_dir()}:")
     row = next(line for line in report.splitlines() if arena.name in line)
     # Only this process maps it, and the report leaves itself out
