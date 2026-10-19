@@ -11,11 +11,46 @@ use serde::Serialize;
 use std::fs::File;
 use std::io::{self, ErrorKind, LineWriter, Read, Write};
 use std::os::fd::FromRawFd;
+use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
-use std::process::{Child, Command, ExitCode, Stdio};
+use std::process::{Child, Command, ExitCode, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const CHANNELS: u32 = 3;
+
+/// Exit code of ffmpeg when it stops on SIGINT / SIGTERM
+const FFMPEG_SIGNALED: i32 = 255;
+
+/// Set by the first SIGINT / SIGTERM / SIGHUP: stop decoding, then drain and clean up
+static STOP: AtomicBool = AtomicBool::new(false);
+/// Set by a second signal: skip the drain
+static ABORT: AtomicBool = AtomicBool::new(false);
+/// PID of the running ffmpeg (0 when there is none), for the signal handler
+static FFMPEG_PID: AtomicI32 = AtomicI32::new(0);
+
+fn stopping() -> bool {
+    STOP.load(Ordering::SeqCst)
+}
+
+fn on_signal() {
+    if STOP.swap(true, Ordering::SeqCst) {
+        ABORT.store(true, Ordering::SeqCst);
+        eprintln!("vpipe-source: second signal, skipping the drain");
+        return;
+    }
+    eprintln!("vpipe-source: stopping");
+    // Unblocks the frame read: ffmpeg exits, the pipe reaches EOF
+    let pid = FFMPEG_PID.load(Ordering::SeqCst);
+    if pid > 0 {
+        unsafe { libc::kill(pid, libc::SIGTERM) };
+    }
+}
+
+/// ffmpeg was stopped by a signal (ours, or the terminal's Ctrl+C) rather than failing
+fn interrupted(status: ExitStatus) -> bool {
+    status.signal().is_some() || status.code() == Some(FFMPEG_SIGNALED)
+}
 
 #[derive(Parser, Debug)]
 #[command(
@@ -218,14 +253,15 @@ fn try_acquire(arena: &ShmArena, hint: &mut usize) -> Option<usize> {
     Some(slot)
 }
 
-/// Waits for a free slot (backpressure). `None` if downstream exited meanwhile.
+/// Waits for a free slot (backpressure). `None` if downstream exited or a signal
+/// arrived meanwhile.
 fn wait_for_slot(arena: &ShmArena, hint: &mut usize) -> Option<usize> {
     let mut backoff = Duration::from_micros(50);
     loop {
         if let Some(slot) = try_acquire(arena, hint) {
             return Some(slot);
         }
-        if downstream_closed() {
+        if downstream_closed() || stopping() {
             return None;
         }
         std::thread::sleep(backoff);
@@ -249,6 +285,9 @@ fn stream(
     let mut scratch = Vec::new();
 
     loop {
+        if stopping() {
+            break;
+        }
         let acquired = match on_full {
             OnFull::Block => wait_for_slot(arena, &mut hint),
             OnFull::Drop => match try_acquire(arena, &mut hint) {
@@ -276,7 +315,9 @@ fn stream(
             },
         };
         let Some(slot) = acquired else {
-            eprintln!("vpipe-source: downstream exited, stopping");
+            if !stopping() {
+                eprintln!("vpipe-source: downstream exited, stopping");
+            }
             break;
         };
         // We own the slot: it was just acquired and isn't published yet
@@ -341,7 +382,8 @@ fn stream(
     Ok(stats)
 }
 
-/// Waits until every slot is free again. Gives up after `timeout` without progress.
+/// Waits until every slot is free again. Gives up after `timeout` without progress,
+/// or right away on a second signal.
 fn drain(arena: &ShmArena, timeout: Duration) {
     let held = || {
         (0..arena.num_slots())
@@ -351,6 +393,13 @@ fn drain(arena: &ShmArena, timeout: Duration) {
     let mut last = held();
     let mut last_progress = Instant::now();
     while last > 0 {
+        if ABORT.load(Ordering::SeqCst) {
+            eprintln!(
+                "vpipe-source: {} slot(s) still held, removing the arena anyway",
+                last
+            );
+            return;
+        }
         if last_progress.elapsed() >= timeout {
             eprintln!(
                 "vpipe-source: {} slot(s) still held after {:.1}s without progress, removing the arena anyway",
@@ -369,6 +418,7 @@ fn drain(arena: &ShmArena, timeout: Duration) {
 }
 
 fn run(args: Args) -> Result<()> {
+    ctrlc::set_handler(on_signal).context("failed to install the signal handler")?;
     let opts = DecodeOptions {
         size: args.width.zip(args.height),
         fps: args.fps,
@@ -408,6 +458,11 @@ fn run(args: Args) -> Result<()> {
         .stdout(Stdio::piped())
         .spawn()
         .context("failed to start ffmpeg (is it installed?)")?;
+    FFMPEG_PID.store(ffmpeg.id() as i32, Ordering::SeqCst);
+    if stopping() {
+        // A signal arrived before ffmpeg existed
+        let _ = ffmpeg.kill();
+    }
 
     // Owns fd 1 so it can be closed before draining: stages that wait for EOF (batching
     // plugins, the sink) can then finish and release their last slots
@@ -417,9 +472,11 @@ fn run(args: Args) -> Result<()> {
 
     let input_ended = streamed.as_ref().is_ok_and(|s| s.input_ended);
     if !input_ended {
-        // We stopped first (downstream exited, error): stop ffmpeg too
+        // We stopped first (downstream exited, signal, error): stop ffmpeg too
         let _ = ffmpeg.kill();
     }
+    // Not a valid PID once ffmpeg is reaped: the handler must not signal it any more
+    FFMPEG_PID.store(0, Ordering::SeqCst);
     let status = ffmpeg.wait().context("failed to wait for ffmpeg")?;
 
     drain(&arena, drain_timeout);
@@ -428,7 +485,7 @@ fn run(args: Args) -> Result<()> {
         "vpipe-source: {} frame(s), {} dropped",
         stats.frames, stats.dropped
     );
-    if input_ended && !status.success() {
+    if input_ended && !status.success() && !stopping() && !interrupted(status) {
         anyhow::bail!("ffmpeg failed ({})", status);
     }
     Ok(())
@@ -483,6 +540,14 @@ mod tests {
         );
         assert_eq!(OnFull::resolve(Some(OnFull::Block), &rtsp), OnFull::Block);
         assert_eq!(OnFull::resolve(Some(OnFull::Drop), &video), OnFull::Drop);
+    }
+
+    #[test]
+    fn signaled_ffmpeg_is_not_a_failure() {
+        assert!(interrupted(ExitStatus::from_raw(255 << 8))); // exit(255)
+        assert!(interrupted(ExitStatus::from_raw(libc::SIGKILL))); // killed
+        assert!(!interrupted(ExitStatus::from_raw(254 << 8))); // missing input
+        assert!(!interrupted(ExitStatus::from_raw(1 << 8)));
     }
 
     #[test]
