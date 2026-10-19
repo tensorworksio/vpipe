@@ -135,7 +135,8 @@ struct InputArgs {
     #[arg(long)]
     rtsp: Option<String>,
 
-    /// V4L2 capture device, e.g. /dev/video0
+    /// Capture device: /dev/video0 (V4L2) on Linux, a camera index or name such as 0
+    /// (AVFoundation) on macOS
     #[arg(long)]
     device: Option<PathBuf>,
 
