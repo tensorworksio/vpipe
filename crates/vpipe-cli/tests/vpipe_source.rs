@@ -345,6 +345,31 @@ fn send_signal(child: &Child, signal: i32) {
 }
 
 #[test]
+fn ctrl_c_on_the_process_group_stops_ffmpeg_gracefully() {
+    use std::os::unix::process::CommandExt;
+    require_ffmpeg!();
+    let shm = ShmGuard::new("source_group_sigint");
+    let mut source = Command::new(env!("CARGO_BIN_EXE_vpipe-source"))
+        .args(["--shm", &shm.0, "--lavfi", TESTSRC, "--realtime"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0) // like a shell job: Ctrl+C signals the whole group
+        .spawn()
+        .unwrap();
+    let mut downstream = Downstream::new(&mut source);
+    let frame = downstream.next().unwrap();
+    downstream.release(&frame);
+
+    assert_eq!(unsafe { libc::killpg(source.id() as i32, libc::SIGINT) }, 0);
+    downstream.consume_all();
+    let stderr = stderr_of(&mut source);
+    assert!(source.wait().unwrap().success(), "{stderr}");
+    // ffmpeg got one signal (from us), not two: no "Immediate exit requested" errors
+    assert!(!stderr.contains("Immediate exit"), "{stderr}");
+    assert!(!shm.path().exists());
+}
+
+#[test]
 fn a_signal_stops_the_source_cleanly() {
     require_ffmpeg!();
     for (test, signal) in [
