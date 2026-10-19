@@ -5,12 +5,12 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
-/// ffmpeg input format of capture devices
-const DEVICE_FORMAT: &str = if cfg!(target_os = "macos") {
-    "avfoundation"
-} else {
-    "v4l2"
-};
+/// ffmpeg input options of capture devices. AVFoundation opens cameras at 29.97 fps
+/// by default, which most Mac cameras reject (they offer exactly 30): ask for 30.
+#[cfg(target_os = "macos")]
+const DEVICE_ARGS: &[&str] = &["-f", "avfoundation", "-framerate", "30"];
+#[cfg(not(target_os = "macos"))]
+const DEVICE_ARGS: &[&str] = &["-f", "v4l2"];
 
 /// Where the frames come from
 #[derive(Debug, Clone, PartialEq)]
@@ -45,7 +45,8 @@ impl Input {
                 args.push(url.into());
             }
             Input::Device(path) => {
-                args.extend(["-f", DEVICE_FORMAT, "-i"].map(OsString::from));
+                args.extend(DEVICE_ARGS.iter().map(OsString::from));
+                args.push("-i".into());
                 args.push(path.into());
             }
             Input::Lavfi(graph) => {
@@ -198,16 +199,12 @@ mod tests {
             input_args(Input::Rtsp("rtsp://cam1/stream".into())),
             ["-rtsp_transport", "tcp", "-i", "rtsp://cam1/stream"]
         );
-        assert_eq!(
-            input_args(Input::Device("/dev/video0".into())),
-            ["-f", DEVICE_FORMAT, "-i", "/dev/video0"]
-        );
-        let expected = if cfg!(target_os = "macos") {
-            "avfoundation"
+        let device: &[&str] = if cfg!(target_os = "macos") {
+            &["-f", "avfoundation", "-framerate", "30", "-i", "0"]
         } else {
-            "v4l2"
+            &["-f", "v4l2", "-i", "0"]
         };
-        assert_eq!(DEVICE_FORMAT, expected);
+        assert_eq!(input_args(Input::Device("0".into())), device);
         assert_eq!(
             input_args(Input::Lavfi("testsrc2".into())),
             ["-f", "lavfi", "-i", "testsrc2"]
