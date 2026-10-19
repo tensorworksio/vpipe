@@ -1,4 +1,3 @@
-import ctypes
 import os
 import sys
 from typing import Any
@@ -32,11 +31,10 @@ class VPipePlugin:
                 f"shape {[h, w, c]} needs {frame_bytes} bytes, "
                 f"but the slots of {shm_name} hold {arena.frame_bytes}"
             )
-        ptr_addr = arena.slot_ptr_addr(mem_info["slot_id"])
-
-        # Creates a direct view over the memory pointer (zero copy)
-        c_buf = (ctypes.c_uint8 * frame_bytes).from_address(ptr_addr)
-        frame: Frame = np.ndarray(shape=(h, w, c), dtype=np.uint8, buffer=c_buf)
+        # Read-only view straight on the slot (zero copy). The buffer keeps the arena
+        # mapped for as long as the view exists, and NumPy refuses writes to it.
+        buf = arena.slot_buffer(mem_info["slot_id"])
+        frame: Frame = np.frombuffer(buf, dtype=np.uint8).reshape(h, w, c)
         return frame
 
     def process_frame(self, frame: Frame, meta: Meta) -> Meta:

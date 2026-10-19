@@ -44,9 +44,9 @@ sequenceDiagram
     Core->>Core: validate ArenaHeader (magic, version, size)
 
     Note over Plugin,NP: Every frame (no system call, no copy)
-    Plugin->>Core: arena.slot_ptr_addr(slot_id)
-    Core-->>Plugin: memory address (int)
-    Plugin->>NP: ctypes.from_address(addr) → np.ndarray (or Tensor.from_blob)
+    Plugin->>Core: arena.slot_buffer(slot_id)
+    Core-->>Plugin: PySlotBuffer (read-only, holds the arena)
+    Plugin->>NP: np.frombuffer(buf).reshape(h, w, c)
     NP->>Kernel: reads the pixels in place
 ```
 
@@ -59,6 +59,7 @@ from vpipe import PyShmArena
 
 arena = PyShmArena.open("/vpipe_cam1")  # layout read from the arena header
 arena.num_slots, arena.frame_bytes      # 32, 6220800
+frame = np.frombuffer(arena.slot_buffer(14), np.uint8)  # read-only, zero-copy view of slot 14
 addr = arena.slot_ptr_addr(14)          # int: raw address of slot 14's pixels
 remaining = arena.release_slot(14)  # 0 → the slot is free again
 ```
@@ -69,14 +70,17 @@ remaining = arena.release_slot(14)  # 0 → the slot is free again
 | `PyShmArena.open(name)` *(static)* | `PyShmArena` | `ShmArena::open` |
 | `shm_name`, `num_slots`, `frame_bytes` *(read-only properties)* | `str`, `int`, `int` | `ShmArena::shm_name` / `num_slots` / `frame_bytes` |
 | `acquire_free_slot(start_hint)` | `int \| None` | `ShmArena::acquire_free_slot` |
-| `slot_ptr_addr(slot_id)` | `int` | `ShmArena::payload_ptr` as an address |
+| `slot_buffer(slot_id)` | `PySlotBuffer` | `ShmArena::payload_ptr` wrapped in a read-only buffer of `frame_bytes` bytes |
+| `slot_ptr_addr(slot_id)` | `int` | `ShmArena::payload_ptr` as an address (for writers and `Tensor.from_blob`) |
 | `retain_slot(slot_id, extra_refs)` | `None` | `ShmArena::retain_slot` |
 | `release_slot(slot_id)` | `int` | `ShmArena::release_slot` |
 
 A `slot_id` outside the arena raises `IndexError`, and a negative one raises `OverflowError`. Other Rust errors (missing arena, double free, …) are raised as `RuntimeError`.
 
+`PySlotBuffer` implements the buffer protocol (`memoryview`, `np.frombuffer`, `bytes`) and exports the slot **read-only**. Every view built on it holds a reference to the buffer, which holds one to its `PyShmArena`, so the arena can't be unmapped while a view exists. Readers (plugins) should always go through `slot_buffer`.
+
 > [!CAUTION]
-> `slot_ptr_addr` hands out a raw pointer. The memory stays valid only while the `PyShmArena` object is alive. Keep a reference to the arena for as long as any view on it exists. `VPipePlugin` does this by caching arenas for the lifetime of the process.
+> `slot_ptr_addr` hands out a raw, writable pointer with none of these guarantees. The memory stays valid only while the `PyShmArena` object is alive. Use it only to write frames (sources) or when an API needs an address (`Tensor.from_blob`), and keep a reference to the arena for as long as the pointer is used.
 
 ---
 

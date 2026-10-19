@@ -126,7 +126,6 @@ Run them all with `uv run invoke test`.
 
 - Name test arenas `/vpipe_test_*` and **always remove them** from `/dev/shm`, even when a test fails: use the `shm_name` / `arena` fixtures of `tests/conftest.py` in Python and a `Drop` guard (`ShmGuard`) in Rust.
 - Test `VPipePlugin.run()` in a subprocess: it redirects file descriptor 1, which would break `pytest`'s own output capture.
-- A frame view is only valid while the `VPipePlugin` that mapped it is alive. Keep the plugin in a variable for the whole test.
 - Use small frames (e.g. 64×64×3) and few slots to keep tests fast.
 - For CLI binaries, prefer end-to-end tests that pipe JSONL into the binary and check `stdout` and the resulting `ref_count`.
 

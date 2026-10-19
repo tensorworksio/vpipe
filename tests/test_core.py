@@ -1,4 +1,5 @@
 import ctypes
+import gc
 import os
 
 import pytest
@@ -92,3 +93,31 @@ def test_payloads_stay_aligned_for_odd_frame_sizes(shm_name: str) -> None:
     odd = PyShmArena.create(shm_name, NUM_SLOTS, 7 * 5 * 3)
     addrs = [odd.slot_ptr_addr(i) for i in range(NUM_SLOTS)]
     assert all(addr % 64 == 0 for addr in addrs)
+
+
+def test_slot_buffer_is_a_read_only_view_of_the_slot(arena: Arena) -> None:
+    slot_id = arena.arena.acquire_free_slot(0)
+    assert slot_id is not None
+    ctypes.memset(arena.arena.slot_ptr_addr(slot_id), 0x11, FRAME_BYTES)
+
+    view = memoryview(arena.arena.slot_buffer(slot_id))
+    assert view.readonly
+    assert len(view) == FRAME_BYTES
+    assert view.tobytes() == b"\x11" * FRAME_BYTES
+    with pytest.raises(TypeError, match="read-only"):
+        view[0] = 0
+
+
+def test_slot_buffer_keeps_its_arena_alive(arena: Arena) -> None:
+    reader = PyShmArena.open(arena.name)
+    view = memoryview(reader.slot_buffer(0))
+    del reader
+    gc.collect()
+
+    ctypes.memset(arena.arena.slot_ptr_addr(0), 0x22, FRAME_BYTES)
+    assert view.tobytes() == b"\x22" * FRAME_BYTES
+
+
+def test_slot_buffer_rejects_out_of_range_slots(arena: Arena) -> None:
+    with pytest.raises(IndexError, match="out of range"):
+        arena.arena.slot_buffer(NUM_SLOTS)
