@@ -193,7 +193,7 @@ fn streams_frames_and_removes_the_arena() {
 
     let stderr = stderr_of(&mut source);
     assert!(source.wait().unwrap().success(), "{stderr}");
-    assert!(stderr.contains("20 frame(s)"), "{stderr}");
+    assert!(stderr.contains("20 frame(s), 0 dropped"), "{stderr}");
     assert!(!shm.path().exists(), "the arena must be removed");
 }
 
@@ -270,6 +270,46 @@ fn blocks_when_the_pool_is_full_without_dropping_frames() {
     }
     assert!(source.wait().unwrap().success());
     assert_eq!(ids, (0..30).collect::<Vec<_>>());
+}
+
+#[test]
+fn drops_frames_when_the_pool_is_full_in_drop_mode() {
+    require_ffmpeg!();
+    let shm = ShmGuard::new("source_drop");
+    let mut source = spawn_source(
+        &shm,
+        &[
+            "--lavfi",
+            TESTSRC,
+            "--frames",
+            "60",
+            "--pool-size",
+            "2",
+            "--on-full",
+            "drop",
+        ],
+    );
+    let mut downstream = Downstream::new(&mut source);
+
+    let mut ids = Vec::new();
+    while let Some(frame) = downstream.next() {
+        std::thread::sleep(Duration::from_millis(20)); // much slower than ffmpeg
+        ids.push(frame.line["frame_id"].as_u64().unwrap());
+        downstream.release(&frame);
+    }
+    let stderr = stderr_of(&mut source);
+    assert!(source.wait().unwrap().success(), "{stderr}");
+
+    // Some frames were skipped: ids keep counting decoded frames, with gaps
+    assert!(ids.len() < 60, "{ids:?}");
+    assert!(ids.windows(2).all(|w| w[0] < w[1]), "{ids:?}");
+    assert!(ids.iter().all(|&id| id < 60), "{ids:?}");
+    let dropped = 60 - ids.len();
+    assert!(
+        stderr.contains(&format!("{} frame(s), {} dropped", ids.len(), dropped)),
+        "{stderr}"
+    );
+    assert!(!shm.path().exists());
 }
 
 #[test]

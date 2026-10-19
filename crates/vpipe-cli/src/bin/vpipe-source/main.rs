@@ -64,6 +64,29 @@ struct Args {
     /// seconds without progress, then remove the arena anyway
     #[arg(long, default_value_t = 2.0)]
     drain_timeout: f64,
+
+    /// What to do when every slot is busy: wait for one (block) or skip the frame
+    /// (drop). Default: drop for --rtsp and --device, block otherwise
+    #[arg(long, value_enum)]
+    on_full: Option<OnFull>,
+}
+
+#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+enum OnFull {
+    /// Wait for a free slot: no frame is lost (files)
+    Block,
+    /// Skip the frame and keep decoding at the input's pace (live cameras)
+    Drop,
+}
+
+impl OnFull {
+    fn resolve(arg: Option<OnFull>, input: &Input) -> OnFull {
+        arg.unwrap_or(if input.is_live() {
+            OnFull::Drop
+        } else {
+            OnFull::Block
+        })
+    }
 }
 
 #[derive(clap::Args, Debug)]
@@ -136,6 +159,7 @@ impl Drop for Unlink<'_> {
 #[derive(Debug, Default)]
 struct Stats {
     frames: u64,
+    dropped: u64,
     /// ffmpeg ended by itself (end of input or error), rather than being stopped by us
     input_ended: bool,
 }
@@ -187,12 +211,18 @@ fn downstream_closed() -> bool {
     ready > 0 && fds.revents & (libc::POLLERR | libc::POLLHUP) != 0
 }
 
+/// Claims the next free slot, scanning from `hint` so slots are used round-robin
+fn try_acquire(arena: &ShmArena, hint: &mut usize) -> Option<usize> {
+    let slot = arena.acquire_free_slot(*hint)?;
+    *hint = slot + 1;
+    Some(slot)
+}
+
 /// Waits for a free slot (backpressure). `None` if downstream exited meanwhile.
 fn wait_for_slot(arena: &ShmArena, hint: &mut usize) -> Option<usize> {
     let mut backoff = Duration::from_micros(50);
     loop {
-        if let Some(slot) = arena.acquire_free_slot(*hint) {
-            *hint = slot + 1;
+        if let Some(slot) = try_acquire(arena, hint) {
             return Some(slot);
         }
         if downstream_closed() {
@@ -209,14 +239,43 @@ fn stream(
     ffmpeg: &mut Child,
     out: &mut impl Write,
     shape: [u32; 3],
+    on_full: OnFull,
 ) -> Result<Stats> {
     let mut pipe = ffmpeg.stdout.take().context("ffmpeg has no stdout")?;
     let mut stats = Stats::default();
     let mut hint = 0;
     let mut frame_id = 0u64;
+    // Drop mode reads skipped frames here, to keep ffmpeg decoding at the input's pace
+    let mut scratch = Vec::new();
 
     loop {
-        let Some(slot) = wait_for_slot(arena, &mut hint) else {
+        let acquired = match on_full {
+            OnFull::Block => wait_for_slot(arena, &mut hint),
+            OnFull::Drop => match try_acquire(arena, &mut hint) {
+                Some(slot) => Some(slot),
+                None if downstream_closed() => None,
+                None => {
+                    if stats.dropped == 0 {
+                        eprintln!("vpipe-source: every slot is busy, dropping frames");
+                    }
+                    scratch.resize(arena.frame_bytes(), 0);
+                    match read_frame(&mut pipe, &mut scratch)
+                        .context("failed to read from ffmpeg")?
+                    {
+                        ReadResult::Frame => {
+                            stats.dropped += 1;
+                            frame_id += 1;
+                            continue;
+                        }
+                        ReadResult::Eof | ReadResult::Truncated(_) => {
+                            stats.input_ended = true;
+                            break;
+                        }
+                    }
+                }
+            },
+        };
+        let Some(slot) = acquired else {
             eprintln!("vpipe-source: downstream exited, stopping");
             break;
         };
@@ -320,6 +379,7 @@ fn run(args: Args) -> Result<()> {
     let drain_timeout = Duration::try_from_secs_f64(args.drain_timeout)
         .context("--drain-timeout must be a positive number of seconds")?;
     let input = args.input.into_input();
+    let on_full = OnFull::resolve(args.on_full, &input);
 
     let (width, height) = match opts.size {
         Some(size) => size,
@@ -352,7 +412,7 @@ fn run(args: Args) -> Result<()> {
     // Owns fd 1 so it can be closed before draining: stages that wait for EOF (batching
     // plugins, the sink) can then finish and release their last slots
     let mut out = LineWriter::new(unsafe { File::from_raw_fd(libc::STDOUT_FILENO) });
-    let streamed = stream(&arena, &mut ffmpeg, &mut out, shape);
+    let streamed = stream(&arena, &mut ffmpeg, &mut out, shape, on_full);
     drop(out);
 
     let input_ended = streamed.as_ref().is_ok_and(|s| s.input_ended);
@@ -364,7 +424,10 @@ fn run(args: Args) -> Result<()> {
 
     drain(&arena, drain_timeout);
     let stats = streamed?;
-    eprintln!("vpipe-source: {} frame(s)", stats.frames);
+    eprintln!(
+        "vpipe-source: {} frame(s), {} dropped",
+        stats.frames, stats.dropped
+    );
     if input_ended && !status.success() {
         anyhow::bail!("ffmpeg failed ({})", status);
     }
@@ -402,6 +465,24 @@ mod tests {
             read_frame(&mut full, &mut buf).unwrap(),
             ReadResult::Eof
         ));
+    }
+
+    #[test]
+    fn on_full_defaults_to_drop_for_live_inputs_only() {
+        let rtsp = Input::Rtsp("rtsp://cam1".into());
+        let video = Input::Video("in.mp4".into());
+        assert_eq!(OnFull::resolve(None, &rtsp), OnFull::Drop);
+        assert_eq!(
+            OnFull::resolve(None, &Input::Device("/dev/video0".into())),
+            OnFull::Drop
+        );
+        assert_eq!(OnFull::resolve(None, &video), OnFull::Block);
+        assert_eq!(
+            OnFull::resolve(None, &Input::Lavfi("testsrc2".into())),
+            OnFull::Block
+        );
+        assert_eq!(OnFull::resolve(Some(OnFull::Block), &rtsp), OnFull::Block);
+        assert_eq!(OnFull::resolve(Some(OnFull::Drop), &video), OnFull::Drop);
     }
 
     #[test]

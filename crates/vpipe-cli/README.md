@@ -91,11 +91,13 @@ flowchart TD
     START["vpipe-source"] --> PROBE["ffprobe: frame size<br/>(skipped with --width/--height)"]
     PROBE --> CREATE["ShmArena::create_new<br/>(fails if the name exists)"]
     CREATE --> SPAWN["spawn ffmpeg ... -f rawvideo -pix_fmt rgb24 pipe:1"]
-    SPAWN --> ACQ["acquire a free slot<br/>(wait while the pool is full)"]
+    SPAWN --> ACQ["acquire a free slot"]
     ACQ --> READ["read W × H × 3 bytes from ffmpeg<br/>straight into the slot"]
     READ --> META["write_frame_meta(slot)"]
     META --> EMIT["print the JSON line"]
     EMIT --> ACQ
+    ACQ -->|"pool full, --on-full block"| WAIT["wait for a release"] --> ACQ
+    ACQ -->|"pool full, --on-full drop"| SKIP["read the frame into a scratch buffer<br/>and discard it"] --> ACQ
     READ -->|"ffmpeg EOF"| CLOSE["close stdout (EOF downstream)"]
     ACQ -->|"downstream exited"| CLOSE
     CLOSE --> DRAIN["drain: wait for every ref_count to reach 0"]
@@ -112,11 +114,15 @@ flowchart TD
 | `--realtime` | off | Read at the native frame rate (`ffmpeg -re`), like a camera (`--video` and `--lavfi`) |
 | `--shm NAME` | `/vpipe_src_<pid>` | Arena name. The source refuses to start if `/dev/shm/NAME` already exists |
 | `--pool-size N` | 16 | Number of slots. RAM used: about N × W × H × 3 bytes |
+| `--on-full block\|drop` | `drop` for `--rtsp` / `--device`, `block` otherwise | What to do when every slot is busy, see *Backpressure* |
 | `--drain-timeout S` | 2 | See *Shutdown* below |
 
-**Frames.** `frame_id` counts decoded frames from 0. `timestamp_ns` is the wall-clock time at which the frame was read from ffmpeg. Both are also written to the slot header. Frames are read in the coded orientation (`-noautorotate`), the one `ffprobe` reports.
+**Frames.** `frame_id` counts decoded frames from 0, dropped ones included. `timestamp_ns` is the wall-clock time at which the frame was read from ffmpeg. Both are also written to the slot header. Frames are read in the coded orientation (`-noautorotate`), the one `ffprobe` reports.
 
-**Backpressure.** When every slot is busy, the source waits for one to be released. ffmpeg then blocks on its pipe, so no frame is lost.
+**Backpressure.** When every slot is busy, downstream is slower than the input. Two modes:
+
+- **`block`** (default for files and `--lavfi`): wait for a slot to be released. ffmpeg then blocks on its pipe, so no frame is lost and the pipeline runs at the speed of its slowest stage.
+- **`drop`** (default for `--rtsp` and `--device`): a camera can't be paused, so the source still reads the frame from ffmpeg, discards it, and moves on. Downstream sees gaps in `frame_id`. The first drop is logged, and the total is printed on exit (`N frame(s), D dropped`).
 
 **Shutdown.** When the input ends, the source closes its `stdout` so the next stages see EOF and finish. It then waits for the pipeline to **drain** (every `ref_count` back to 0) and removes the arena. If downstream exits early, the source notices (a write fails, or the pipe reports that its reader is gone), stops ffmpeg and does the same. Slots held by a stage that crashed are never released: the source gives up after `--drain-timeout` seconds without any slot being released, and removes the arena anyway.
 
