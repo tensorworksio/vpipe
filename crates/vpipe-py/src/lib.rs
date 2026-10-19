@@ -1,4 +1,4 @@
-use libvpipe_shm::{ShmArena, SlotOutOfRange};
+use libvpipe_shm::{FrameMeta, ShmArena, SlotOutOfRange};
 use pyo3::exceptions::{PyIndexError, PyRuntimeError};
 use pyo3::ffi;
 use pyo3::prelude::*;
@@ -78,9 +78,60 @@ impl PyShmArena {
             .map_err(to_py_err)
     }
 
+    /// Removes /dev/shm/<name>; existing mappings stay valid
+    pub fn unlink(&self) -> PyResult<()> {
+        self.inner.unlink().map_err(to_py_err)
+    }
+
+    pub fn ref_count(&self, slot_id: usize) -> PyResult<u32> {
+        self.inner.ref_count(slot_id).map_err(to_py_err)
+    }
+
+    pub fn write_frame_meta(
+        &self,
+        slot_id: usize,
+        width: u32,
+        height: u32,
+        channels: u32,
+        frame_id: u64,
+        timestamp_ns: u64,
+    ) -> PyResult<()> {
+        let meta = FrameMeta {
+            width,
+            height,
+            channels,
+            frame_id,
+            timestamp_ns,
+        };
+        self.inner
+            .write_frame_meta(slot_id, &meta)
+            .map_err(to_py_err)
+    }
+
+    pub fn frame_meta(&self, slot_id: usize) -> PyResult<PyFrameMeta> {
+        let meta = self.inner.frame_meta(slot_id).map_err(to_py_err)?;
+        Ok(PyFrameMeta {
+            width: meta.width,
+            height: meta.height,
+            channels: meta.channels,
+            frame_id: meta.frame_id,
+            timestamp_ns: meta.timestamp_ns,
+        })
+    }
+
     pub fn release_slot(&self, slot_id: usize) -> PyResult<u32> {
         self.inner.release_slot(slot_id).map_err(to_py_err)
     }
+}
+
+/// Frame description read from a slot header
+#[pyclass(frozen, get_all)]
+pub struct PyFrameMeta {
+    width: u32,
+    height: u32,
+    channels: u32,
+    frame_id: u64,
+    timestamp_ns: u64,
 }
 
 /// Exports one slot through the buffer protocol, read-only. NumPy arrays and memoryviews
@@ -130,5 +181,6 @@ impl PySlotBuffer {
 fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyShmArena>()?;
     m.add_class::<PySlotBuffer>()?;
+    m.add_class::<PyFrameMeta>()?;
     Ok(())
 }

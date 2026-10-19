@@ -3,7 +3,7 @@ import gc
 import os
 
 import pytest
-from conftest import FRAME_BYTES, NUM_SLOTS, Arena
+from conftest import FRAME_BYTES, NUM_SLOTS, SHAPE, Arena
 
 from vpipe import PyShmArena
 
@@ -121,3 +121,57 @@ def test_slot_buffer_keeps_its_arena_alive(arena: Arena) -> None:
 def test_slot_buffer_rejects_out_of_range_slots(arena: Arena) -> None:
     with pytest.raises(IndexError, match="out of range"):
         arena.arena.slot_buffer(NUM_SLOTS)
+
+
+def test_ref_count_tracks_acquire_retain_and_release(arena: Arena) -> None:
+    assert arena.arena.ref_count(0) == 0
+    slot_id = arena.arena.acquire_free_slot(0)
+    assert slot_id == 0
+    arena.arena.retain_slot(slot_id, 2)
+    assert arena.arena.ref_count(slot_id) == 3
+    arena.arena.release_slot(slot_id)
+    assert arena.arena.ref_count(slot_id) == 2
+    with pytest.raises(IndexError):
+        arena.arena.ref_count(NUM_SLOTS)
+
+
+def test_frame_meta_is_visible_through_another_mapping(arena: Arena) -> None:
+    reader = PyShmArena.open(arena.name)
+    slot_id = arena.arena.acquire_free_slot(0)
+    assert slot_id is not None
+    h, w, c = SHAPE
+
+    arena.arena.write_frame_meta(slot_id, w, h, c, 42, 1_729_248_000_123_456)
+
+    meta = reader.frame_meta(slot_id)
+    assert (meta.width, meta.height, meta.channels) == (w, h, c)
+    assert (meta.frame_id, meta.timestamp_ns) == (42, 1_729_248_000_123_456)
+
+
+def test_write_frame_meta_rejects_free_slots_and_wrong_sizes(arena: Arena) -> None:
+    h, w, c = SHAPE
+    with pytest.raises(RuntimeError, match="is free"):
+        arena.arena.write_frame_meta(0, w, h, c, 0, 0)
+
+    slot_id = arena.arena.acquire_free_slot(0)
+    assert slot_id is not None
+    with pytest.raises(RuntimeError, match="doesn't fill"):
+        arena.arena.write_frame_meta(slot_id, w // 2, h, c, 0, 0)
+    with pytest.raises(IndexError):
+        arena.arena.write_frame_meta(NUM_SLOTS, w, h, c, 0, 0)
+
+
+def test_unlink_removes_the_arena_but_keeps_mappings(arena: Arena) -> None:
+    reader = PyShmArena.open(arena.name)
+    slot_id = arena.arena.acquire_free_slot(0)
+    assert slot_id is not None
+
+    arena.arena.unlink()
+
+    assert not os.path.exists(f"/dev/shm/{arena.name.lstrip('/')}")
+    with pytest.raises(RuntimeError, match="Failed to open"):
+        PyShmArena.open(arena.name)
+    with pytest.raises(RuntimeError, match="Failed to remove"):
+        arena.arena.unlink()
+    assert reader.release_slot(slot_id) == 0
+    assert arena.arena.ref_count(slot_id) == 0

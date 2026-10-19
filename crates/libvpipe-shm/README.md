@@ -88,12 +88,14 @@ The header is exactly one CPU cache line, so the atomic counter of one slot neve
 | Offset | Size | Field | Type | Meaning |
 | ---: | ---: | :--- | :--- | :--- |
 | 0 | 4 | `ref_count` | `AtomicU32` | 0 = free, > 0 = number of pipeline branches still holding the frame |
-| 4 | 4 | `width` | `u32` | Frame width in pixels |
-| 8 | 4 | `height` | `u32` | Frame height in pixels |
-| 12 | 4 | `channels` | `u32` | Channels per pixel (3 for RGB) |
+| 4 | 4 | `width` | `AtomicU32` | Frame width in pixels |
+| 8 | 4 | `height` | `AtomicU32` | Frame height in pixels |
+| 12 | 4 | `channels` | `AtomicU32` | Channels per pixel (3 for RGB) |
 | 16 | 8 | `frame_id` | `AtomicU64` | Frame counter |
-| 24 | 8 | `timestamp_ns` | `u64` | Capture time in nanoseconds |
+| 24 | 8 | `timestamp_ns` | `AtomicU64` | Capture time in nanoseconds |
 | 32 | 32 | `_padding` | `[u8; 32]` | Pads the header to 64 bytes |
+
+Every field is atomic because several processes share the header. `width` to `timestamp_ns` are written once per frame by the source (`write_frame_meta`), before it emits the JSON line, and read with `frame_meta`.
 
 The payload is raw `uint8` pixels in `HWC` order (RGB), read-only for every downstream stage.
 
@@ -120,12 +122,14 @@ A typical two-branch frame goes 0 → 1 (source) → 2 (tee) → 1 (join) → 0 
 ## API
 
 ```rust
-use libvpipe_shm::ShmArena;
+use libvpipe_shm::{FrameMeta, ShmArena};
 
 // Producer side (vpipe-source): create and pre-allocate the arena
 let arena = ShmArena::create("/vpipe_cam1", 32, 1920 * 1080 * 3)?;
 let slot = arena.acquire_free_slot(0).expect("every slot is busy");
 let pixels: *mut u8 = arena.payload_ptr(slot)?;  // write the frame here
+arena.write_frame_meta(slot, &FrameMeta { width: 1920, height: 1080, channels: 3, frame_id, timestamp_ns })?;
+// ... on exit, once every slot is free again: arena.unlink()?
 
 // Consumer side (plugins, sink): open the existing arena once, the layout comes from its header
 let arena = ShmArena::open("/vpipe_cam1")?;
@@ -140,6 +144,10 @@ let remaining = arena.release_slot(slot)?;      // Ok(0) means the slot is free 
 | `header(slot_id) -> Result<&SlotHeader>` | all | Reference to the slot header |
 | `payload_ptr(slot_id) -> Result<*mut u8>` | all | Raw pointer to the slot pixels |
 | `acquire_free_slot(start_hint) -> Option<usize>` | source | Scans from `start_hint` for a slot with `ref_count == 0` and claims it with a compare-and-swap (0 → 1). Returns `None` when every slot is busy (backpressure) |
+| `write_frame_meta(slot_id, &FrameMeta) -> Result<()>` | source | Fills `width`, `height`, `channels`, `frame_id`, `timestamp_ns` of an acquired slot. Fails if the slot is free or if W × H × C ≠ `frame_bytes` |
+| `frame_meta(slot_id) -> Result<FrameMeta>` | all | Reads those fields back |
+| `ref_count(slot_id) -> Result<u32>` | all | Current number of references (0 = free) |
+| `unlink() -> Result<()>` | source | Removes `/dev/shm/<name>`. Existing mappings stay valid, later `open()` calls fail |
 | `retain_slot(slot_id, extra_refs) -> Result<()>` | `vpipe-tee` | Adds `extra_refs` readers before fanning out |
 | `release_slot(slot_id) -> Result<u32>` | sink, `vpipe-join` | Decrements `ref_count` and returns the new value. Errors on a double free |
 
@@ -148,7 +156,10 @@ Every method that takes a `slot_id` checks it against `num_slots` first, because
 All atomic operations use `AcqRel` ordering, so the pixel writes made before an acquire are visible to every process that later sees the counter.
 
 > [!NOTE]
-> `name` may start with `/` (POSIX style). It is stripped, so `"/vpipe_cam1"` and `"vpipe_cam1"` both map to `/dev/shm/vpipe_cam1`. The file isn't removed when the arena is dropped.
+> `name` may start with `/` (POSIX style). It is stripped, so `"/vpipe_cam1"` and `"vpipe_cam1"` both map to `/dev/shm/vpipe_cam1`. The file isn't removed when the arena is dropped: the source calls `unlink()` on exit.
+
+> [!IMPORTANT]
+> Unlink only after the pipeline has **drained**, that is when `ref_count` is 0 for every slot. A stage that hasn't mapped the arena yet (the sink, for the first frames) can no longer `open()` it once the file is gone, so it would drop those lines.
 
 ---
 

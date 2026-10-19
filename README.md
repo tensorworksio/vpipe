@@ -121,7 +121,7 @@ uv run python -c "import vpipe; print(vpipe.PyShmArena, vpipe.VPipePlugin)"
 
 `vpipe-source` doesn't exist yet, so this example uses a tiny Python source built on the same ring buffer. It runs a full **source → plugin → sink** pipeline.
 
-**1. A test source.** It creates an 8-slot arena, fills each frame with a constant value and prints one JSON line per frame. Save it as `demo_source.py`:
+**1. A test source.** It creates an 8-slot arena, fills each frame with a constant value and prints one JSON line per frame. At the end, it waits for the sink to release every slot, then removes the arena. Save it as `demo_source.py`:
 
 ```python
 import ctypes, sys, time
@@ -142,16 +142,23 @@ for frame_id in range(int(sys.argv[1])):
 
     buf = (ctypes.c_uint8 * (H * W * C)).from_address(arena.slot_ptr_addr(slot))
     np.ndarray((H, W, C), np.uint8, buffer=buf)[:] = frame_id % 256  # "decode" a frame
+    timestamp_ns = time.time_ns()
+    arena.write_frame_meta(slot, W, H, C, frame_id, timestamp_ns)
 
     meta = {
         "vpipe_version": "1.1",
         "frame_id": frame_id,
-        "timestamp_ns": time.time_ns(),
+        "timestamp_ns": timestamp_ns,
         "memory": {"shm_name": "/vpipe_demo", "num_slots": SLOTS, "slot_id": slot,
                    "shape": [H, W, C], "dtype": "uint8", "layout": "HWC", "color": "RGB"},
     }
     sys.stdout.buffer.write(orjson.dumps(meta) + b"\n")
     sys.stdout.flush()
+
+sys.stdout.close()  # EOF for the plugin
+while any(arena.ref_count(i) for i in range(SLOTS)):  # drain: wait for the sink
+    time.sleep(0.001)
+arena.unlink()
 ```
 
 **2. A plugin.** It reads the frame without copying it and adds one field. Save it as `mean_plugin.py`:
@@ -189,7 +196,7 @@ You'll see 20 frames go through only 8 slots, because `vpipe-sink` returns each 
 ```
 
 > [!TIP]
-> The arena persists in `/dev/shm` after the pipeline exits. Remove it with `rm /dev/shm/vpipe_demo`.
+> If the pipeline is interrupted (Ctrl+C), the source doesn't get to remove the arena. Remove it with `rm /dev/shm/vpipe_demo`.
 
 ---
 
