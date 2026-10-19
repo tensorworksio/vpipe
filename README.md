@@ -453,6 +453,7 @@ vpipe/
 ├── Cargo.toml            # Rust workspace
 ├── pyproject.toml        # Python package (built by maturin) + tool configs
 ├── AGENTS.md             # Conventions for contributors and AI agents
+├── tasks/                # invoke tasks: format, lint, type-check, build, test, shm-status
 ├── crates/
 │   ├── libvpipe-shm/     # Shared-memory ring buffer + atomic ref counting
 │   ├── vpipe-py/         # PyO3 binding, compiled into vpipe._core
@@ -476,7 +477,7 @@ vpipe/
 
 Read [`AGENTS.md`](./AGENTS.md) before changing code. It covers dependency management (`uv`, `cargo`), formatting (`black`, `isort`, `rustfmt`), type checking (`mypy`), linting (`clippy`) and tests.
 
-Every routine command is an [invoke](https://www.pyinvoke.org/) task defined in [`tasks.py`](./tasks.py):
+Every routine command is an [invoke](https://www.pyinvoke.org/) task defined in [`tasks/`](./tasks):
 
 ```bash
 uv run invoke --list          # fmt, lint, typecheck, build, test, integration, check, shm-status, all
