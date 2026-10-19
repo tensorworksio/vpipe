@@ -381,7 +381,7 @@ impl ShmArena {
     /// Used by vpipe-sink or vpipe-join when a branch is done
     pub fn release_slot(&self, slot_id: usize) -> Result<u32> {
         // Never decrements below 0: a double free must not wrap ref_count to u32::MAX
-        match self.header(slot_id)?.ref_count.fetch_update(
+        match self.header(slot_id)?.ref_count.try_update(
             Ordering::AcqRel,
             Ordering::Acquire,
             |n| n.checked_sub(1),
