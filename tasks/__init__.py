@@ -13,3 +13,8 @@ ns = Collection()
 for module in (dev, shm):
     for module_task in Collection.from_module(module).tasks.values():
         ns.add_task(module_task)
+
+# No task reads the keyboard, so don't forward our stdin to the commands. On Python
+# 3.14, invoke (3.0.3) crashes with "SystemError: buffer overflow" as soon as a key
+# is pressed during a command: it reads FIONREAD (an int) into a 2-byte buffer.
+ns.configure({"run": {"in_stream": False}})
