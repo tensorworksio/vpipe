@@ -1,6 +1,6 @@
 # VPipe — Zero-Copy Unix Video Pipeline
 
-**VPipe** lets you chain computer-vision stages (detection, tracking, Re-ID, OCR, …) in a plain Linux shell with the standard pipe operator `|`, without ever copying or re-encoding frames between processes.
+**VPipe** lets you chain computer-vision stages (detection, tracking, Re-ID, OCR, …) in a plain Unix shell (Linux or macOS) with the standard pipe operator `|`, without ever copying or re-encoding frames between processes.
 
 ```bash
 vpipe-source --rtsp rtsp://cam1 --pool-size 32 \
@@ -10,7 +10,7 @@ vpipe-source --rtsp rtsp://cam1 --pool-size 32 \
   | vpipe-sink > events.jsonl
 ```
 
-The trick: only a small **JSON line** (~300 bytes per frame) travels through the pipe. The pixels stay in a pre-allocated **ring buffer in `/dev/shm`** that each stage reads directly through `mmap`. Because the pipe carries plain text, any Unix tool (`jq`, `grep`, `tee`, `pv`, `awk`) can sit in the middle of a 4K video pipeline.
+The trick: only a small **JSON line** (~300 bytes per frame) travels through the pipe. The pixels stay in a pre-allocated **ring buffer in shared memory** (`/dev/shm` on Linux) that each stage reads directly through `mmap`. Because the pipe carries plain text, any Unix tool (`jq`, `grep`, `tee`, `pv`, `awk`) can sit in the middle of a 4K video pipeline.
 
 > [!NOTE]
 > VPipe is at an early prototype stage. The shared-memory core, the Python SDK, `vpipe-source` and `vpipe-sink` work today. `vpipe-tee`, `vpipe-join` and the ONNX plugins (`vpipe-detect`, `vpipe-reid`, `vpipe-ocr`) are **planned**. See [Project status](#project-status). Commands that use planned tools show the target syntax, and their flags may still change.
@@ -40,7 +40,7 @@ VPipe splits each pipeline into two planes:
 | Plane | Carried by | Content | Size per frame |
 | :--- | :--- | :--- | :--- |
 | **Control plane** | Unix pipe (`stdin` → `stdout`) | One JSON object per line (JSONL): frame id, location in shared memory, accumulated detections | ~300 B |
-| **Data plane** | POSIX shared memory (`/dev/shm`) | Raw RGB pixels in a fixed-size ring buffer of slots | H × W × C bytes |
+| **Data plane** | Shared memory (a file in `/dev/shm` on Linux, `$TMPDIR` on macOS) | Raw RGB pixels in a fixed-size ring buffer of slots | H × W × C bytes |
 
 ```mermaid
 flowchart LR
@@ -53,7 +53,7 @@ flowchart LR
     end
 
     subgraph DP ["Data plane: POSIX shared memory, zero copy"]
-        SHM[("Ring buffer in /dev/shm<br/>slot 0, slot 1, ..., slot N-1<br/>64 B header (atomic ref_count) + RGB pixels")]
+        SHM[("Ring buffer in shared memory<br/>slot 0, slot 1, ..., slot N-1<br/>64 B header (atomic ref_count) + RGB pixels")]
     end
 
     SRC ==>|"1. writes frame<br/>ref_count = 1"| SHM
@@ -76,14 +76,14 @@ Since slots are never freed and re-allocated, the kernel does no per-frame work 
 
 | Component | Language | Status | Role |
 | :--- | :--- | :--- | :--- |
-| [`libvpipe-shm`](./crates/libvpipe-shm/README.md) | Rust | ✅ Available | Ring buffer in `/dev/shm`, atomic `ref_count` |
+| [`libvpipe-shm`](./crates/libvpipe-shm/README.md) | Rust | ✅ Available | Ring buffer in shared memory, atomic `ref_count` |
 | [`vpipe-py`](./crates/vpipe-py/README.md) (`vpipe._core`) | Rust / PyO3 | ✅ Available | Exposes the ring buffer to Python |
 | [`VPipePlugin`](./python/vpipe/README.md) | Python | ✅ Available | Base class for plugins: stdio loop, stdout protection, zero-copy frame view |
 | [`vpipe-sink`](./crates/vpipe-cli/README.md) | Rust | ✅ Available | Releases slots, passes JSONL through |
-| [`vpipe-source`](./crates/vpipe-cli/README.md#vpipe-source) | Rust | ✅ Available | Decodes video/RTSP/webcam (through ffmpeg) into `/dev/shm` |
+| [`vpipe-source`](./crates/vpipe-cli/README.md#vpipe-source) | Rust | ✅ Available | Decodes video/RTSP/webcam (through ffmpeg) into shared memory |
 | `vpipe-tee` / `vpipe-join` | Rust | 🚧 Planned | Fan-out and merge for parallel branches (MIMO) |
 | `vpipe-detect` / `vpipe-reid` / `vpipe-ocr` | Python / Tinygrad | 🚧 Planned | Official ONNX plugins |
-| Tinygrad tensor bridge | Python | 🚧 Planned | `/dev/shm` → `tinygrad.Tensor` via `Tensor.from_blob` |
+| Tinygrad tensor bridge | Python | 🚧 Planned | Shared memory → `tinygrad.Tensor` via `Tensor.from_blob` |
 
 ---
 
@@ -91,7 +91,7 @@ Since slots are never freed and re-allocated, the kernel does no per-frame work 
 
 ### Prerequisites
 
-- Linux with `/dev/shm` (any modern distribution)
+- Linux with `/dev/shm` (any modern distribution), or macOS. See [Linux and macOS](#linux-and-macos)
 - Rust toolchain ([`rustup`](https://rustup.rs/), `cargo`)
 - [`ffmpeg`](https://ffmpeg.org/) (with `ffprobe`), used by `vpipe-source` to decode videos
 - [`uv`](https://docs.astral.sh/uv/), the Python package manager. It installs Python 3.14 (pinned in `.python-version`) automatically.
@@ -115,6 +115,30 @@ Check the install:
 
 ```bash
 uv run python -c "import vpipe; print(vpipe.PyShmArena, vpipe.VPipePlugin)"
+```
+
+### Linux and macOS
+
+VPipe runs on Linux and macOS. An arena is a plain file that every stage maps with `mmap(MAP_SHARED)`. Only its directory and a few system details differ:
+
+| | Linux | macOS |
+| :--- | :--- | :--- |
+| Arena directory (`vpipe.shm_dir()`) | `/dev/shm` (`tmpfs`, in RAM) | `$TMPDIR` (per user, on disk) |
+| Pre-allocation | `posix_fallocate` | `fcntl(F_PREALLOCATE)` |
+| `--device` | V4L2 path, e.g. `/dev/video0` | AVFoundation camera index or name, e.g. `0` |
+| `PIPE_BUF` (atomic pipe write) | 4096 bytes | **512 bytes**, see [MISO](#4-several-cameras-into-one-model-miso) |
+| `shm-status` finds processes with | `/proc/<pid>/maps` | `lsof` |
+| Tinygrad default device | CUDA, AMD, OpenCL or CPU | Metal |
+
+Set `VPIPE_SHM_DIR` to put the arenas in another directory. Every stage of a pipeline must see the same value.
+
+On macOS the frames still live in RAM (the page cache), but the system writes modified pages back to the disk from time to time. That's fine for development. For throughput measurements, put the arenas on a RAM disk:
+
+```bash
+# 2 GiB RAM disk (4194304 sectors of 512 bytes), mounted on /Volumes/vpipe
+diskutil erasevolume HFS+ vpipe $(hdiutil attach -nomount ram://4194304)
+export VPIPE_SHM_DIR=/Volumes/vpipe
+# Remove it with: hdiutil detach /Volumes/vpipe
 ```
 
 ---
@@ -158,10 +182,10 @@ You'll see 20 frames go through only 8 slots, because `vpipe-sink` returns each 
 {"frame_id":19,"slot":3,"mean_pixel":19.0}
 ```
 
-**3. Use a real video.** Replace the `--lavfi ...` input with `--video your_video.mp4` (add `--realtime` to play it at its native frame rate), `--rtsp rtsp://...` or `--device /dev/video0`. See [`vpipe-source`](./crates/vpipe-cli/README.md#vpipe-source) for every option.
+**3. Use a real video.** Replace the `--lavfi ...` input with `--video your_video.mp4` (add `--realtime` to play it at its native frame rate), `--rtsp rtsp://...` or `--device /dev/video0` (`--device 0` on macOS). See [`vpipe-source`](./crates/vpipe-cli/README.md#vpipe-source) for every option.
 
 > [!TIP]
-> When the input ends, or on Ctrl+C, `vpipe-source` waits for the pipeline to release its slots, then removes its arena. `ls /dev/shm` is empty again afterwards. See [Monitoring](#monitoring) to watch a running pipeline.
+> When the input ends, or on Ctrl+C, `vpipe-source` waits for the pipeline to release its slots, then removes its arena. `ls /dev/shm` (`ls $TMPDIR` on macOS) shows no `vpipe_*` file afterwards. See [Monitoring](#monitoring) to watch a running pipeline.
 
 ---
 
@@ -232,7 +256,10 @@ How the slot stays safe: before duplicating a line to N branches, `vpipe-tee` ad
 
 ### 4. Several cameras into one model (MISO)
 
-The kernel guarantees that a `write()` of at most `PIPE_BUF` (4096 bytes on Linux) to a pipe is atomic. A JSON line is far smaller, so several sources can share one pipe without their lines ever getting interleaved. Each source owns its own arena.
+The kernel guarantees that a `write()` of at most `PIPE_BUF` bytes to a pipe is atomic. On Linux, `PIPE_BUF` is 4096 bytes. A JSON line is far smaller, so several sources can share one pipe without their lines ever getting interleaved. Each source owns its own arena.
+
+> [!WARNING]
+> On macOS, `PIPE_BUF` is only 512 bytes. Source lines (~300 bytes) fit, so the pattern below works. But lines enriched by plugins (lists of detections) easily exceed 512 bytes: on macOS, never let several stages that emit enriched lines write into one shared pipe, or their lines can interleave.
 
 ```bash
 ( vpipe-source --rtsp rtsp://cam1 --shm /vpipe_cam1 &
@@ -252,7 +279,7 @@ The kernel guarantees that a `write()` of at most `PIPE_BUF` (4096 bytes on Linu
 
 ### Backpressure
 
-Linux pipes buffer 64 KiB by default. If a stage is slower than the camera, its `stdin` fills up, the upstream `write()` blocks, and the pressure travels back to the source. Every slot then stays busy, and `acquire_free_slot()` returns `None`. The source decides what to do:
+Linux pipes buffer 64 KiB by default (macOS starts at 16 KiB and grows up to 64 KiB). If a stage is slower than the camera, its `stdin` fills up, the upstream `write()` blocks, and the pressure travels back to the source. Every slot then stays busy, and `acquire_free_slot()` returns `None`. The source decides what to do:
 
 - **Blocking** (video files): wait for a free slot, never lose a frame.
 - **Drop frame** (live cameras): skip the frame and don't emit a line until a slot frees up. `frame_id` then has gaps.
@@ -263,7 +290,7 @@ Linux pipes buffer 64 KiB by default. If a stage is slower than the camera, its 
 
 ## Monitoring
 
-Each arena takes `64 + pool_size × (64 + W × H × 3)` bytes (rounded up to 64 per slot) of RAM in `/dev/shm`, allocated in full when the source starts. For example, 16 slots of 1920×1080 RGB take 95 MiB, and 16 slots of 1280×720 take 42 MiB.
+Each arena takes `64 + pool_size × (64 + W × H × 3)` bytes (rounded up to 64 per slot) of RAM in the arena directory (`/dev/shm` on Linux), allocated in full when the source starts. For example, 16 slots of 1920×1080 RGB take 95 MiB, and 16 slots of 1280×720 take 42 MiB.
 
 **The vpipe arenas.** `shm-status` lists every arena with its size, the number of busy slots (`ref_count` > 0) and the processes that map it. An arena that no process maps is stale (a source was killed with `SIGKILL`): remove it with `rm`.
 
@@ -279,7 +306,7 @@ ARENA                              SIZE SLOTS BUSY       FRAME  PROCESSES
 /vpipe_cam1                    42.2 MiB    16    2     2.6 MiB  92251 vpipe-source, 92253 vpipe-sink, 92258 python3
 ```
 
-**RAM used by `/dev/shm`.** It's a `tmpfs`: its files live in RAM and count as *shared* memory.
+**RAM used by `/dev/shm` (Linux).** It's a `tmpfs`: its files live in RAM and count as *shared* memory.
 
 ```bash
 df -h /dev/shm                                   # used / total (the limit is 50% of RAM by default)
@@ -296,6 +323,14 @@ sudo mount -o remount,size=16G /dev/shm          # raise the limit until the nex
 fuser -v /dev/shm/vpipe_cam1                     # processes that map it
 pmap -x <pid> | grep vpipe                       # size and RSS of the mapping in one process
 grep -A6 vpipe_cam1 /proc/<pid>/smaps | grep -E '^(Rss|Pss)'   # Pss = this process's share
+```
+
+**On macOS** the arenas are files in `$TMPDIR` (or `$VPIPE_SHM_DIR`):
+
+```bash
+ls -lh "$TMPDIR"/vpipe_*                         # one file per arena
+lsof "$TMPDIR"/vpipe_cam1                        # processes that map it
+vmmap <pid> | grep vpipe                         # the mapping in one process
 ```
 
 **Throughput and latency.** `timestamp_ns` is the capture time, so the delay at the end of the pipeline is `now - timestamp_ns`. To count frames per second, put [`pv`](https://www.ivarch.com/programs/pv.shtml) (`apt install pv`) anywhere in the pipe: it counts lines.
@@ -344,7 +379,7 @@ One line = one frame = one JSON object, ending with `\n`.
 
 | Field | Required | Description |
 | :--- | :---: | :--- |
-| `memory.shm_name` | ✅ | Arena name, mapped to `/dev/shm/<name>` |
+| `memory.shm_name` | ✅ | Arena name, mapped to `<shm_dir>/<name>` (`/dev/shm/<name>` on Linux) |
 | `memory.slot_id` | ✅ | Slot that holds this frame. Stages reject an id outside the arena |
 | `memory.shape` | ✅ | `[height, width, channels]`. H × W × C must equal the slot size stored in the arena header |
 | `memory.num_slots` | — | Informational. Stages read the layout from the arena header, not from this field |
@@ -368,7 +403,7 @@ from vpipe import VPipePlugin
 
 class MyPlugin(VPipePlugin):
     def process_frame(self, frame, meta):
-        # frame: np.ndarray (H, W, C) uint8 that points straight into /dev/shm. Read it, never write to it.
+        # frame: np.ndarray (H, W, C) uint8 that points straight into the shared arena. Read it, never write to it.
         meta.setdefault("detections", []).append({"class": "thing", "score": 1.0, "bbox": [0, 0, 10, 10]})
         return meta
 
@@ -410,7 +445,7 @@ vpipe/
 ├── pyproject.toml        # Python package (built by maturin) + tool configs
 ├── AGENTS.md             # Conventions for contributors and AI agents
 ├── crates/
-│   ├── libvpipe-shm/     # Ring buffer in /dev/shm + atomic ref counting
+│   ├── libvpipe-shm/     # Shared-memory ring buffer + atomic ref counting
 │   ├── vpipe-py/         # PyO3 binding, compiled into vpipe._core
 │   └── vpipe-cli/        # Unix CLI binaries (vpipe-source, vpipe-sink, ...)
 ├── python/vpipe/         # Python SDK (VPipePlugin) and, later, the official plugins
@@ -440,7 +475,7 @@ uv run invoke integration     # build, then run whole pipelines (needs ffmpeg)
 uv run invoke check           # what CI runs: formatting check, clippy, mypy, build, all tests
 ```
 
-The **integration tests** (`tests/test_integration.py`) run real pipelines made of the release binaries and a real `VPipePlugin` script: frames from synthetic inputs and from a video file go through `vpipe-source | plugin | vpipe-sink`, with checks on the pixels the plugin reads. They also cover a slow plugin (blocking and drop modes), two sources feeding one plugin, a plugin that crashes, and Ctrl+C on a live pipeline. Every test also checks that nothing is left in `/dev/shm`.
+The **integration tests** (`tests/test_integration.py`) run real pipelines made of the release binaries and a real `VPipePlugin` script: frames from synthetic inputs and from a video file go through `vpipe-source | plugin | vpipe-sink`, with checks on the pixels the plugin reads. They also cover a slow plugin (blocking and drop modes), two sources feeding one plugin, a plugin that crashes, and Ctrl+C on a live pipeline. Every test also checks that no arena file is left behind.
 
 ## License
 

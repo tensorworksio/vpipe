@@ -21,7 +21,7 @@ fn release(arenas: &mut HashMap<String, ShmArena>, mem: &Value) -> Result<()> {
         Entry::Occupied(e) => e.into_mut(),
         Entry::Vacant(e) => e.insert(ShmArena::open(name)?),
     };
-    // Atomically decrements ref_count in /dev/shm
+    // Atomically decrements ref_count in the shared arena
     arena.release_slot(usize::try_from(slot_id)?)?;
     Ok(())
 }

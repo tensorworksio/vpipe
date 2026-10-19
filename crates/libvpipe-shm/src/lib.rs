@@ -217,7 +217,7 @@ impl ShmArena {
     }
 
     /// Reserves the whole arena now. A sparse file (`set_len` alone) would get its
-    /// pages on first write instead, and a full /dev/shm would then kill the writer
+    /// pages on first write instead, and a full disk or tmpfs would then kill the writer
     /// with SIGBUS rather than return an error here.
     fn allocate(file: &File, size: usize) -> Result<()> {
         preallocate(file, libc::off_t::try_from(size)?)?;

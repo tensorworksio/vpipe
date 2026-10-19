@@ -34,12 +34,12 @@ Because the `.so` can't be introspected by type checkers, **`python/vpipe/_core.
 sequenceDiagram
     participant Plugin as Python plugin (VPipePlugin)
     participant Core as vpipe._core (PyShmArena)
-    participant Kernel as Linux /dev/shm (RAM)
+    participant Kernel as Arena file (shm_dir)
     participant NP as NumPy / Tinygrad
 
     Note over Plugin,Kernel: First frame only (lazy initialization)
     Plugin->>Core: PyShmArena.open("/vpipe_cam1")
-    Core->>Kernel: open /dev/shm/vpipe_cam1 + mmap()
+    Core->>Kernel: open shm_path("/vpipe_cam1") + mmap()
     Kernel-->>Core: base pointer (MmapMut)
     Core->>Core: validate ArenaHeader (magic, version, size)
 
@@ -78,6 +78,8 @@ remaining = arena.release_slot(14)  # 0 → the slot is free again
 | `unlink()` | `None` | `ShmArena::unlink` |
 | `retain_slot(slot_id, extra_refs)` | `None` | `ShmArena::retain_slot` |
 | `release_slot(slot_id)` | `int` | `ShmArena::release_slot` |
+| `vpipe.shm_dir()` *(function)* | `pathlib.Path` | `libvpipe_shm::shm_dir` |
+| `vpipe.shm_path(name)` *(function)* | `pathlib.Path` | `libvpipe_shm::shm_path` |
 
 A `slot_id` outside the arena raises `IndexError`, and a negative one raises `OverflowError`. Other Rust errors (missing arena, double free, …) are raised as `RuntimeError`.
 

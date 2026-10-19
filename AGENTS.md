@@ -8,7 +8,7 @@ This file defines the architecture rules, tooling, formatting, typing and testin
 
 | Path | Language | What it is | Docs |
 | :--- | :--- | :--- | :--- |
-| `crates/libvpipe-shm/` | Rust | Ring buffer in `/dev/shm`, `SlotHeader`, atomic `ref_count` | [README](./crates/libvpipe-shm/README.md) |
+| `crates/libvpipe-shm/` | Rust | Ring buffer in shared memory (`shm_dir()`), `SlotHeader`, atomic `ref_count` | [README](./crates/libvpipe-shm/README.md) |
 | `crates/vpipe-py/` | Rust (PyO3) | Native Python module `vpipe._core` | [README](./crates/vpipe-py/README.md) |
 | `crates/vpipe-cli/` | Rust | CLI binaries (`src/bin/`): `vpipe-source`, `vpipe-sink`, later `vpipe-tee`, `vpipe-join` | [README](./crates/vpipe-cli/README.md) |
 | `python/vpipe/` | Python | Plugin SDK (`VPipePlugin`), type stub `_core.pyi`, later the official plugins | [README](./python/vpipe/README.md) |
@@ -27,7 +27,7 @@ This file defines the architecture rules, tooling, formatting, typing and testin
 | Plane | Channel | Rule |
 | :--- | :--- | :--- |
 | **Control** | `stdin` / `stdout` | **JSONL only**: exactly one valid JSON object per line, ending with `\n`. Nothing else ever goes to `stdout`. All logs, warnings and progress output go to `stderr`. |
-| **Data** | `/dev/shm` | Frames live in the POSIX ring buffer managed by `libvpipe-shm`: 64-byte slot headers with an atomic `ref_count` (`AtomicU32`), followed by raw pixels. |
+| **Data** | Shared memory: `/dev/shm` on Linux, `$TMPDIR` on macOS (`shm_dir()`) | Frames live in the ring buffer managed by `libvpipe-shm`: 64-byte slot headers with an atomic `ref_count` (`AtomicU32`), followed by raw pixels. |
 
 ### 2.2 Zero copy
 
@@ -44,6 +44,7 @@ This file defines the architecture rules, tooling, formatting, typing and testin
 ### 2.4 Single source of truth
 
 - The binary layout (`SlotHeader`, slot stride) and the atomics exist **only** in `crates/libvpipe-shm`. Python and CLI code call it. They never reimplement offsets or atomic operations.
+- Where arenas live is decided **only** by `shm_dir()` / `shm_path()` in `crates/libvpipe-shm` (exported as `vpipe.shm_dir()` / `vpipe.shm_path()`). Never hard-code `/dev/shm`.
 - Stages must keep every JSON field they don't recognize.
 
 ### 2.5 Deep learning
@@ -88,7 +89,7 @@ uv run invoke                  # default task: fmt, lint, typecheck, build, test
 | `uv run invoke test` | `cargo test --workspace` + `pytest -m "not integration"` | — |
 | `uv run invoke integration` | `build`, then `pytest -m integration`: whole pipelines with the release binaries (needs `ffmpeg`) | build outputs |
 | `uv run invoke check` | `fmt --check`, `lint`, `typecheck`, `build`, `test`, integration tests. Use it in CI and before every commit | — |
-| `uv run invoke shm-status [--watch]` | Lists the vpipe arenas in `/dev/shm`: size, busy slots, processes mapping them | — |
+| `uv run invoke shm-status [--watch]` | Lists the vpipe arenas in `shm_dir()`: size, busy slots, processes mapping them | — |
 
 When you add a new routine command (a new linter, a benchmark, …), add it as a task in `tasks.py` rather than documenting a raw command.
 
@@ -107,6 +108,11 @@ Run `uv run invoke fmt`, then `uv run invoke check`.
 - `black` and `isort` use an 88-character line length (`profile = "black"`).
 - `mypy` runs in **strict** mode: every function and method needs complete type annotations (`tests/` and `tasks.py` included).
 - If you change the PyO3 interface (`crates/vpipe-py/src/lib.rs`), you **must** update `python/vpipe/_core.pyi` in the same change.
+
+### Platforms
+
+- vpipe supports **Linux and macOS**. Keep OS-specific code minimal and select it at compile time with `#[cfg(target_os = "...")]` (or `cfg!(...)` when both branches compile everywhere), never at run time.
+- Clippy only sees the host OS. After touching `cfg`'d code, also lint the other OS, e.g. from macOS: `rustup target add aarch64-unknown-linux-gnu`, then `cargo clippy --workspace --exclude vpipe-py --all-targets --target aarch64-unknown-linux-gnu -- -D warnings`.
 
 ### Rust
 
@@ -127,7 +133,7 @@ Run the unit tests with `uv run invoke test` and the integration tests with `uv 
 | Python (SDK, zero copy, plugins) | `pytest` | root `tests/` directory |
 | Whole pipelines (binaries + plugins) | `pytest -m integration` | `tests/test_integration.py` |
 
-- Name test arenas `/vpipe_test_*` and **always remove them** from `/dev/shm`, even when a test fails: use the `shm_name` / `arena` fixtures of `tests/conftest.py` in Python and a `Drop` guard (`ShmGuard`) in Rust.
+- Name test arenas `/vpipe_test_*` and **always remove their files**, even when a test fails: use the `shm_name` / `arena` fixtures of `tests/conftest.py` in Python and a `Drop` guard (`ShmGuard`) in Rust.
 - Test `VPipePlugin.run()` in a subprocess: it redirects file descriptor 1, which would break `pytest`'s own output capture.
 - Use small frames (e.g. 64×64×3) and few slots to keep tests fast.
 - For CLI binaries, prefer end-to-end tests that pipe JSONL into the binary and check `stdout` and the resulting `ref_count`.
@@ -192,6 +198,6 @@ Run the unit tests with `uv run invoke test` and the integration tests with `uv 
 - [ ] The work is on a `features/<name>` or `bugfix/<name>` branch, one commit per sub-phase
 - [ ] `uv run invoke fmt` has been run
 - [ ] `uv run invoke check` passes (formatting, clippy, mypy, build, tests)
-- [ ] No `/dev/shm/vpipe_test_*` file is left behind
+- [ ] No `vpipe_test_*` file is left in `shm_dir()` (`/dev/shm` on Linux, `$TMPDIR` on macOS)
 - [ ] `_core.pyi` matches `crates/vpipe-py/src/lib.rs`
 - [ ] The relevant `README.md` files are updated

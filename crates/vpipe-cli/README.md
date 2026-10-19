@@ -1,6 +1,6 @@
 # `vpipe-cli` — Unix Orchestration Tools (SISO & MIMO)
 
-This crate holds the native binaries that do the **plumbing** of a pipeline: they bring frames into shared memory, route JSONL lines between parallel branches, and give slots back to the pool. They run no inference, start in milliseconds, and only touch `/dev/shm` through [`libvpipe-shm`](../libvpipe-shm/README.md).
+This crate holds the native binaries that do the **plumbing** of a pipeline: they bring frames into shared memory, route JSONL lines between parallel branches, and give slots back to the pool. They run no inference, start in milliseconds, and only touch shared memory through [`libvpipe-shm`](../libvpipe-shm/README.md).
 
 | Binary | Status | Role | `ref_count` effect |
 | :--- | :--- | :--- | :--- |
@@ -82,7 +82,8 @@ The first stage of every pipeline. It runs **ffmpeg** as a child process to deco
 vpipe-source --video test.mp4                                    # a file, at decoding speed
 vpipe-source --video test.mp4 --realtime --loop                  # a file played like a camera, forever
 vpipe-source --rtsp rtsp://cam1/stream --pool-size 32 --shm /vpipe_cam1
-vpipe-source --device /dev/video0 --width 1280 --height 720 --fps 15
+vpipe-source --device /dev/video0 --width 1280 --height 720 --fps 15  # V4L2 (Linux)
+vpipe-source --device 0 --width 1280 --height 720 --fps 15           # AVFoundation camera 0 (macOS)
 vpipe-source --lavfi testsrc2=size=640x480:rate=30 --frames 300  # synthetic frames, no file needed
 ```
 
@@ -107,13 +108,13 @@ flowchart TD
 
 | Option | Default | Description |
 | :--- | :--- | :--- |
-| `--video PATH` / `--rtsp URL` / `--device PATH` / `--lavfi GRAPH` | — | The input, exactly one. RTSP is pulled over TCP. `--lavfi` takes any ffmpeg filter graph, e.g. `testsrc2=size=640x480:rate=30` |
+| `--video PATH` / `--rtsp URL` / `--device DEV` / `--lavfi GRAPH` | — | The input, exactly one. RTSP is pulled over TCP. `--device` is a V4L2 path on Linux (`/dev/video0`) and an AVFoundation camera index or name on macOS (`0`). `--lavfi` takes any ffmpeg filter graph, e.g. `testsrc2=size=640x480:rate=30` |
 | `--width W --height H` | input size | Scale frames to W × H. Without them, the size is probed with `ffprobe` |
 | `--fps F` | input rate | Resample to F frames per second |
 | `--frames N` | all | Stop after N frames |
 | `--loop` | off | Restart the video file when it ends (`--video` only) |
 | `--realtime` | off | Read at the native frame rate (`ffmpeg -re`), like a camera (`--video` and `--lavfi`) |
-| `--shm NAME` | `/vpipe_src_<pid>` | Arena name. The source refuses to start if `/dev/shm/NAME` already exists |
+| `--shm NAME` | `/vpipe_src_<pid>` | Arena name. The source refuses to start if the arena file (`/dev/shm/NAME` on Linux) already exists |
 | `--pool-size N` | 16 | Number of slots. RAM used: about N × W × H × 3 bytes |
 | `--on-full block\|drop` | `drop` for `--rtsp` / `--device`, `block` otherwise | What to do when every slot is busy, see *Backpressure* |
 | `--drain-timeout S` | 2 | See *Shutdown* below |
@@ -127,7 +128,7 @@ flowchart TD
 
 **Shutdown.** When the input ends, the source closes its `stdout` so the next stages see EOF and finish. It then waits for the pipeline to **drain** (every `ref_count` back to 0) and removes the arena. If downstream exits early, the source notices (a write fails, or the pipe reports that its reader is gone), stops ffmpeg and does the same. Slots held by a stage that crashed are never released: the source gives up after `--drain-timeout` seconds without any slot being released, and removes the arena anyway.
 
-**Signals.** The first `SIGINT`, `SIGTERM` or `SIGHUP` stops decoding: the source sends `SIGTERM` to ffmpeg, then closes `stdout`, drains and removes the arena as above, and exits with status 0. A second signal skips the drain. So `kill <pid>` stops one source cleanly, and Ctrl+C on a whole pipeline leaves nothing in `/dev/shm` (when the other stages die too, the source waits at most `--drain-timeout` seconds for their slots).
+**Signals.** The first `SIGINT`, `SIGTERM` or `SIGHUP` stops decoding: the source sends `SIGTERM` to ffmpeg, then closes `stdout`, drains and removes the arena as above, and exits with status 0. A second signal skips the drain. So `kill <pid>` stops one source cleanly, and Ctrl+C on a whole pipeline leaves no arena file behind (when the other stages die too, the source waits at most `--drain-timeout` seconds for their slots).
 
 **Errors.** The source exits with status 1 if the probe fails, the arena can't be created, or ffmpeg fails before the end of the input. An ffmpeg stopped by a signal (exit code 255, e.g. Ctrl+C reaching it too) isn't a failure. The arena is removed on every exit path.
 
