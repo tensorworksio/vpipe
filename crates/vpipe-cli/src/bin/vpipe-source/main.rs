@@ -235,11 +235,17 @@ fn now_ns() -> u64 {
 }
 
 /// True once the process reading our stdout has exited. Only detectable when stdout
-/// is a pipe: its write end reports POLLERR when the read end is closed.
+/// is a pipe.
 fn downstream_closed() -> bool {
+    reader_closed(libc::STDOUT_FILENO)
+}
+
+/// True when `fd` is the write end of a pipe whose read end is closed: it reports
+/// POLLERR (Linux) or POLLHUP (macOS). macOS only reports it when POLLOUT is requested.
+fn reader_closed(fd: libc::c_int) -> bool {
     let mut fds = libc::pollfd {
-        fd: libc::STDOUT_FILENO,
-        events: 0,
+        fd,
+        events: libc::POLLOUT,
         revents: 0,
     };
     let ready = unsafe { libc::poll(&mut fds, 1, 0) };
@@ -551,6 +557,17 @@ mod tests {
         assert!(interrupted(ExitStatus::from_raw(libc::SIGKILL))); // killed
         assert!(!interrupted(ExitStatus::from_raw(254 << 8))); // missing input
         assert!(!interrupted(ExitStatus::from_raw(1 << 8)));
+    }
+
+    #[test]
+    fn reader_closed_detects_a_widowed_pipe() {
+        let mut fds = [0; 2];
+        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        let [read_end, write_end] = fds;
+        assert!(!reader_closed(write_end));
+        unsafe { libc::close(read_end) };
+        assert!(reader_closed(write_end));
+        unsafe { libc::close(write_end) };
     }
 
     #[test]
