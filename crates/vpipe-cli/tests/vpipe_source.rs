@@ -340,6 +340,65 @@ fn stops_and_cleans_up_when_downstream_exits() {
     assert!(!shm.path().exists(), "the arena must be removed");
 }
 
+fn send_signal(child: &Child, signal: i32) {
+    assert_eq!(unsafe { libc::kill(child.id() as i32, signal) }, 0);
+}
+
+#[test]
+fn a_signal_stops_the_source_cleanly() {
+    require_ffmpeg!();
+    for (test, signal) in [
+        ("source_sigterm", libc::SIGTERM),
+        ("source_sigint", libc::SIGINT),
+    ] {
+        let shm = ShmGuard::new(test);
+        // An endless, camera-paced input: only the signal stops it
+        let mut source = spawn_source(&shm, &["--lavfi", TESTSRC, "--realtime"]);
+        let mut downstream = Downstream::new(&mut source);
+        for _ in 0..3 {
+            let frame = downstream.next().unwrap();
+            downstream.release(&frame);
+        }
+
+        send_signal(&source, signal);
+        let rest = downstream.consume_all(); // stdout reaches EOF
+        let stderr = stderr_of(&mut source);
+        assert!(source.wait().unwrap().success(), "{stderr}");
+        assert!(stderr.contains("vpipe-source: stopping"), "{stderr}");
+        assert!(
+            stderr.contains(&format!("{} frame(s)", 3 + rest.len())),
+            "{stderr}"
+        );
+        assert!(!stderr.contains("ffmpeg failed"), "{stderr}");
+        assert!(!shm.path().exists(), "the arena must be removed");
+    }
+}
+
+#[test]
+fn a_second_signal_skips_the_drain() {
+    require_ffmpeg!();
+    let shm = ShmGuard::new("source_second_signal");
+    let mut source = spawn_source(
+        &shm,
+        &["--lavfi", TESTSRC, "--realtime", "--drain-timeout", "60"],
+    );
+    let mut downstream = Downstream::new(&mut source);
+    let held = downstream.next().unwrap(); // never released: the drain would wait 60 s
+
+    send_signal(&source, libc::SIGTERM);
+    downstream.consume_all(); // EOF: the source is now draining
+    let start = std::time::Instant::now();
+    send_signal(&source, libc::SIGTERM);
+
+    let stderr = stderr_of(&mut source);
+    assert!(source.wait().unwrap().success(), "{stderr}");
+    assert!(start.elapsed() < Duration::from_secs(10));
+    assert!(stderr.contains("skipping the drain"), "{stderr}");
+    assert!(stderr.contains("still held"), "{stderr}");
+    assert!(!shm.path().exists(), "the arena must be removed");
+    drop(held);
+}
+
 #[test]
 fn refuses_to_overwrite_an_existing_arena() {
     require_ffmpeg!();

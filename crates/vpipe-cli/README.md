@@ -100,6 +100,7 @@ flowchart TD
     ACQ -->|"pool full, --on-full drop"| SKIP["read the frame into a scratch buffer<br/>and discard it"] --> ACQ
     READ -->|"ffmpeg EOF"| CLOSE["close stdout (EOF downstream)"]
     ACQ -->|"downstream exited"| CLOSE
+    SIG["SIGINT / SIGTERM / SIGHUP"] -.->|"SIGTERM to ffmpeg"| READ
     CLOSE --> DRAIN["drain: wait for every ref_count to reach 0"]
     DRAIN --> UNLINK["unlink the arena"]
 ```
@@ -126,7 +127,9 @@ flowchart TD
 
 **Shutdown.** When the input ends, the source closes its `stdout` so the next stages see EOF and finish. It then waits for the pipeline to **drain** (every `ref_count` back to 0) and removes the arena. If downstream exits early, the source notices (a write fails, or the pipe reports that its reader is gone), stops ffmpeg and does the same. Slots held by a stage that crashed are never released: the source gives up after `--drain-timeout` seconds without any slot being released, and removes the arena anyway.
 
-**Errors.** The source exits with status 1 if the probe fails, the arena can't be created, or ffmpeg fails before the end of the input. The arena is removed on every exit path.
+**Signals.** The first `SIGINT`, `SIGTERM` or `SIGHUP` stops decoding: the source sends `SIGTERM` to ffmpeg, then closes `stdout`, drains and removes the arena as above, and exits with status 0. A second signal skips the drain. So `kill <pid>` stops one source cleanly, and Ctrl+C on a whole pipeline leaves nothing in `/dev/shm` (when the other stages die too, the source waits at most `--drain-timeout` seconds for their slots).
+
+**Errors.** The source exits with status 1 if the probe fails, the arena can't be created, or ffmpeg fails before the end of the input. An ffmpeg stopped by a signal (exit code 255, e.g. Ctrl+C reaching it too) isn't a failure. The arena is removed on every exit path.
 
 ## `vpipe-tee` *(planned)*
 
