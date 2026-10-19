@@ -72,6 +72,10 @@ remaining = arena.release_slot(14)  # 0 → the slot is free again
 | `acquire_free_slot(start_hint)` | `int \| None` | `ShmArena::acquire_free_slot` |
 | `slot_buffer(slot_id)` | `PySlotBuffer` | `ShmArena::payload_ptr` wrapped in a read-only buffer of `frame_bytes` bytes |
 | `slot_ptr_addr(slot_id)` | `int` | `ShmArena::payload_ptr` as an address (for writers and `Tensor.from_blob`) |
+| `write_frame_meta(slot_id, width, height, channels, frame_id, timestamp_ns)` | `None` | `ShmArena::write_frame_meta` |
+| `frame_meta(slot_id)` | `PyFrameMeta` (read-only `width`, `height`, `channels`, `frame_id`, `timestamp_ns`) | `ShmArena::frame_meta` |
+| `ref_count(slot_id)` | `int` | `ShmArena::ref_count` |
+| `unlink()` | `None` | `ShmArena::unlink` |
 | `retain_slot(slot_id, extra_refs)` | `None` | `ShmArena::retain_slot` |
 | `release_slot(slot_id)` | `int` | `ShmArena::release_slot` |
 

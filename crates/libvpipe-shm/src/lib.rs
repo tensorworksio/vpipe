@@ -4,16 +4,27 @@ use std::fs::OpenOptions;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
-/// 64-byte header placed at the start of EVERY slot in /dev/shm
+/// 64-byte header placed at the start of EVERY slot in /dev/shm.
+/// Every field is atomic because several processes share it through `&SlotHeader`.
 #[repr(C, align(64))]
 pub struct SlotHeader {
     pub ref_count: AtomicU32, // 0 = free, >0 = in flight in the pipeline
+    pub width: AtomicU32,
+    pub height: AtomicU32,
+    pub channels: AtomicU32,
+    pub frame_id: AtomicU64,
+    pub timestamp_ns: AtomicU64,
+    _padding: [u8; 32], // Pads up to 64 bytes (cache-line alignment)
+}
+
+/// Frame description stored in a `SlotHeader` by the source
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct FrameMeta {
     pub width: u32,
     pub height: u32,
     pub channels: u32,
-    pub frame_id: AtomicU64,
+    pub frame_id: u64,
     pub timestamp_ns: u64,
-    _padding: [u8; 32], // Pads up to 64 bytes (cache-line alignment)
 }
 
 /// Header size and slot alignment: one cache line
@@ -234,6 +245,61 @@ impl ShmArena {
         Ok(unsafe { self.mmap.as_ptr().add(offset) as *mut u8 })
     }
 
+    /// Removes `/dev/shm/<name>` (called by the source on exit). Existing mappings,
+    /// in this process and others, stay valid. Later `open()` calls fail.
+    pub fn unlink(&self) -> Result<()> {
+        let path = Self::shm_path(&self.shm_name);
+        std::fs::remove_file(&path).with_context(|| format!("Failed to remove {:?}", path))
+    }
+
+    /// Current number of references to a slot (0 = free)
+    pub fn ref_count(&self, slot_id: usize) -> Result<u32> {
+        Ok(self.header(slot_id)?.ref_count.load(Ordering::Acquire))
+    }
+
+    /// Describes the frame held by a slot (called by the source after writing the
+    /// pixels, before emitting the JSON line). The slot must be acquired and the
+    /// frame must fill it exactly.
+    pub fn write_frame_meta(&self, slot_id: usize, meta: &FrameMeta) -> Result<()> {
+        let hdr = self.header(slot_id)?;
+        if hdr.ref_count.load(Ordering::Acquire) == 0 {
+            bail!(
+                "Slot {} is free: acquire it before writing its header",
+                slot_id
+            );
+        }
+        let bytes = (meta.width as usize)
+            .checked_mul(meta.height as usize)
+            .and_then(|n| n.checked_mul(meta.channels as usize));
+        if bytes != Some(self.frame_bytes) {
+            bail!(
+                "A {}x{}x{} frame doesn't fill the {} bytes of a slot",
+                meta.width,
+                meta.height,
+                meta.channels,
+                self.frame_bytes
+            );
+        }
+        hdr.width.store(meta.width, Ordering::Release);
+        hdr.height.store(meta.height, Ordering::Release);
+        hdr.channels.store(meta.channels, Ordering::Release);
+        hdr.frame_id.store(meta.frame_id, Ordering::Release);
+        hdr.timestamp_ns.store(meta.timestamp_ns, Ordering::Release);
+        Ok(())
+    }
+
+    /// Reads the frame description written by `write_frame_meta`
+    pub fn frame_meta(&self, slot_id: usize) -> Result<FrameMeta> {
+        let hdr = self.header(slot_id)?;
+        Ok(FrameMeta {
+            width: hdr.width.load(Ordering::Acquire),
+            height: hdr.height.load(Ordering::Acquire),
+            channels: hdr.channels.load(Ordering::Acquire),
+            frame_id: hdr.frame_id.load(Ordering::Acquire),
+            timestamp_ns: hdr.timestamp_ns.load(Ordering::Acquire),
+        })
+    }
+
     /// Finds a slot with ref_count == 0 and claims it by setting ref_count = 1
     pub fn acquire_free_slot(&self, start_hint: usize) -> Option<usize> {
         for i in 0..self.num_slots {
@@ -297,14 +363,6 @@ mod tests {
         }
     }
 
-    fn ref_count(arena: &ShmArena, slot_id: usize) -> u32 {
-        arena
-            .header(slot_id)
-            .unwrap()
-            .ref_count
-            .load(Ordering::Acquire)
-    }
-
     /// Overwrites `bytes` at `offset` in the arena file, to simulate corruption
     fn poke(guard: &ShmGuard, offset: u64, bytes: &[u8]) {
         use std::os::unix::fs::FileExt;
@@ -344,7 +402,7 @@ mod tests {
             .len();
         assert_eq!(len as usize, 64 + NUM_SLOTS * arena.slot_stride());
         for slot_id in 0..NUM_SLOTS {
-            assert_eq!(ref_count(&arena, slot_id), 0);
+            assert_eq!(arena.ref_count(slot_id).unwrap(), 0);
         }
     }
 
@@ -470,7 +528,7 @@ mod tests {
             std::slice::from_raw_parts(reader.payload_ptr(slot_id).unwrap(), FRAME_BYTES)
         };
         assert!(pixels.iter().all(|&p| p == 0xAB));
-        assert_eq!(ref_count(&reader, slot_id), 1);
+        assert_eq!(reader.ref_count(slot_id).unwrap(), 1);
     }
 
     #[test]
@@ -505,7 +563,7 @@ mod tests {
 
         let slot_id = arena.acquire_free_slot(0).unwrap();
         arena.retain_slot(slot_id, 2).unwrap();
-        assert_eq!(ref_count(&arena, slot_id), 3);
+        assert_eq!(arena.ref_count(slot_id).unwrap(), 3);
 
         assert_eq!(arena.release_slot(slot_id).unwrap(), 2);
         assert_eq!(arena.release_slot(slot_id).unwrap(), 1);
@@ -521,7 +579,7 @@ mod tests {
         arena.release_slot(slot_id).unwrap();
         let err = arena.release_slot(slot_id).unwrap_err();
         assert!(err.to_string().contains("Double free"));
-        assert_eq!(ref_count(&arena, slot_id), 0);
+        assert_eq!(arena.ref_count(slot_id).unwrap(), 0);
         assert_eq!(arena.acquire_free_slot(slot_id), Some(slot_id));
     }
 
@@ -539,6 +597,70 @@ mod tests {
             assert!(arena.release_slot(slot_id).is_err());
         }
         assert!(arena.header(NUM_SLOTS - 1).is_ok());
+    }
+
+    const META: FrameMeta = FrameMeta {
+        width: W as u32,
+        height: H as u32,
+        channels: C as u32,
+        frame_id: 42,
+        timestamp_ns: 1_729_248_000_123_456,
+    };
+
+    #[test]
+    fn frame_meta_is_shared_between_mappings() {
+        let guard = ShmGuard::new("frame_meta");
+        let source = ShmArena::create(&guard.0, NUM_SLOTS, FRAME_BYTES).unwrap();
+        let reader = ShmArena::open(&guard.0).unwrap();
+
+        let slot_id = source.acquire_free_slot(0).unwrap();
+        assert_eq!(reader.frame_meta(slot_id).unwrap(), FrameMeta::default());
+        source.write_frame_meta(slot_id, &META).unwrap();
+        assert_eq!(reader.frame_meta(slot_id).unwrap(), META);
+    }
+
+    #[test]
+    fn frame_meta_needs_an_acquired_slot() {
+        let guard = ShmGuard::new("frame_meta_free");
+        let arena = ShmArena::create(&guard.0, NUM_SLOTS, FRAME_BYTES).unwrap();
+        let err = arena.write_frame_meta(0, &META).unwrap_err();
+        assert!(err.to_string().contains("is free"), "{err}");
+    }
+
+    #[test]
+    fn frame_meta_must_fill_the_slot() {
+        let guard = ShmGuard::new("frame_meta_size");
+        let arena = ShmArena::create(&guard.0, NUM_SLOTS, FRAME_BYTES).unwrap();
+        let slot_id = arena.acquire_free_slot(0).unwrap();
+
+        for (width, height) in [(32, 64), (64, 128), (u32::MAX, u32::MAX)] {
+            let meta = FrameMeta {
+                width,
+                height,
+                ..META
+            };
+            let err = arena.write_frame_meta(slot_id, &meta).unwrap_err();
+            assert!(err.to_string().contains("doesn't fill"), "{err}");
+        }
+        assert_eq!(arena.frame_meta(slot_id).unwrap(), FrameMeta::default());
+        assert!(arena.write_frame_meta(NUM_SLOTS, &META).is_err());
+    }
+
+    #[test]
+    fn unlink_removes_the_file_but_keeps_mappings_valid() {
+        let guard = ShmGuard::new("unlink");
+        let arena = ShmArena::create(&guard.0, NUM_SLOTS, FRAME_BYTES).unwrap();
+        let reader = ShmArena::open(&guard.0).unwrap();
+        let slot_id = arena.acquire_free_slot(0).unwrap();
+
+        arena.unlink().unwrap();
+        assert!(!ShmArena::shm_path(&guard.0).exists());
+        assert!(ShmArena::open(&guard.0).is_err());
+        assert!(arena.unlink().is_err());
+
+        // Both mappings still share the (now anonymous) memory
+        assert_eq!(reader.release_slot(slot_id).unwrap(), 0);
+        assert_eq!(arena.ref_count(slot_id).unwrap(), 0);
     }
 
     #[test]

@@ -76,7 +76,7 @@ It only reads `memory.shm_name` and `memory.slot_id`: the arena layout comes fro
 
 ## `vpipe-source` *(planned)*
 
-Opens a video source, creates the arena (`ShmArena::create`), then for each decoded frame: acquires a free slot, writes the RGB pixels, fills the header and prints the [initial JSON line](../../README.md#the-message-format-jsonl).
+Opens a video source, creates the arena (`ShmArena::create`), then for each decoded frame: acquires a free slot, writes the RGB pixels, fills the header (`write_frame_meta`) and prints the [initial JSON line](../../README.md#the-message-format-jsonl). On exit, it waits until every slot is free again (`ref_count` 0), then removes the arena (`unlink`).
 
 ```bash
 vpipe-source --video test.mp4

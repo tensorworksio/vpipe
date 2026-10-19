@@ -4,7 +4,6 @@ use libvpipe_shm::ShmArena;
 use serde_json::{json, Value};
 use std::io::Write;
 use std::process::{Command, Output, Stdio};
-use std::sync::atomic::Ordering;
 
 const SHAPE: [usize; 3] = [64, 64, 3];
 const FRAME_BYTES: usize = SHAPE[0] * SHAPE[1] * SHAPE[2];
@@ -31,14 +30,6 @@ fn stdout_lines(output: &Output) -> Vec<Value> {
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
         .collect()
-}
-
-fn ref_count(arena: &ShmArena, slot_id: usize) -> u32 {
-    arena
-        .header(slot_id)
-        .unwrap()
-        .ref_count
-        .load(Ordering::Acquire)
 }
 
 fn frame_line(shm_name: &str, slot_id: usize) -> Value {
@@ -90,7 +81,7 @@ fn releases_every_slot_and_echoes_lines() {
     assert_eq!(stdout_lines(&output), lines);
 
     for slot_id in 0..NUM_SLOTS {
-        assert_eq!(ref_count(&arena, slot_id), 0);
+        assert_eq!(arena.ref_count(slot_id).unwrap(), 0);
     }
 }
 
@@ -105,7 +96,7 @@ fn releases_only_one_reference_per_line() {
 
     let output = run_sink(format!("{}\n", frame_line(&guard.0, slot_id)));
     assert!(output.status.success(), "{:?}", output);
-    assert_eq!(ref_count(&arena, slot_id), 1);
+    assert_eq!(arena.ref_count(slot_id).unwrap(), 1);
 }
 
 #[test]
@@ -140,7 +131,7 @@ fn assert_bad_line_is_skipped(test: &str, bad: impl FnOnce(&str) -> Vec<u8>, err
     assert!(stderr.contains("1 line(s) failed"), "{stderr}");
     assert_eq!(stdout_lines(&output), vec![before, after]);
     for slot_id in 0..2 {
-        assert_eq!(ref_count(&arena, slot_id), 0);
+        assert_eq!(arena.ref_count(slot_id).unwrap(), 0);
     }
 }
 
@@ -220,6 +211,6 @@ fn reports_a_double_free_and_keeps_going() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("line 2: Double free"), "{stderr}");
     assert_eq!(stdout_lines(&output), vec![first, second]);
-    assert_eq!(ref_count(&arena, 0), 0);
-    assert_eq!(ref_count(&arena, 1), 0);
+    assert_eq!(arena.ref_count(0).unwrap(), 0);
+    assert_eq!(arena.ref_count(1).unwrap(), 0);
 }
