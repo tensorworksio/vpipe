@@ -1,6 +1,7 @@
 import os
 import sys
-from typing import Any, BinaryIO
+import traceback
+from typing import Any, BinaryIO, Literal
 
 import numpy as np
 import numpy.typing as npt
@@ -11,22 +12,34 @@ from .protocol import ProtocolError, check_line
 
 Frame = npt.NDArray[np.uint8]
 Meta = dict[str, Any]
+OnError = Literal["pass", "drop", "raise"]
 
 
 class VPipePlugin:
+    # What to do with a line that fails: invalid JSON, a ProtocolError, or an
+    # exception raised by process_frame.
+    #   "pass":  pass the line on as it came in, with the error added to its
+    #            `errors` list (default: the sink still releases the slot)
+    #   "drop":  drop the line and release its slot
+    #   "raise": stop the plugin with the traceback (exit status 1)
+    on_error: OnError = "pass"
+
     def __init__(self) -> None:
         self._arenas: dict[str, PyShmArena] = {}
+        self._failed_lines = 0
+
+    def _arena(self, shm_name: str) -> PyShmArena:
+        # Opens and mmaps the arena only once, on the first frame
+        if shm_name not in self._arenas:
+            self._arenas[shm_name] = PyShmArena.open(shm_name)
+        return self._arenas[shm_name]
 
     def _get_zero_copy_array(self, mem_info: dict[str, Any]) -> Frame:
         shm_name = mem_info["shm_name"]
         h, w, c = mem_info["shape"]
         frame_bytes = h * w * c
 
-        # Opens and mmaps the arena only once, on the first frame
-        if shm_name not in self._arenas:
-            self._arenas[shm_name] = PyShmArena.open(shm_name)
-
-        arena = self._arenas[shm_name]
+        arena = self._arena(shm_name)
         if frame_bytes != arena.frame_bytes:
             raise ValueError(
                 f"shape {[h, w, c]} needs {frame_bytes} bytes, "
@@ -52,8 +65,9 @@ class VPipePlugin:
     def run(self) -> None:
         """Processes the JSONL lines of stdin until EOF.
 
-        Ctrl+C exits with status 130, and a closed stdout (the next stage exited)
-        with status 1, both without a traceback.
+        Exits with status 1 if any line failed (see `on_error`). Ctrl+C exits with
+        status 130, and a closed stdout (the next stage exited) with status 1, both
+        without a traceback.
         """
         # Protects the JSONL pipe: redirects every standard print() to stderr
         real_stdout_fd = os.dup(1)
@@ -63,6 +77,9 @@ class VPipePlugin:
         try:
             self._process_lines(pipe_out)
             pipe_out.close()
+            if self._failed_lines:
+                self._log(f"{self._failed_lines} line(s) failed")
+                sys.exit(1)
         except KeyboardInterrupt:
             sys.exit(130)
         except BrokenPipeError:
@@ -73,9 +90,20 @@ class VPipePlugin:
             sys.exit(1)
 
     def _process_lines(self, pipe_out: BinaryIO) -> None:
-        for raw_line in sys.stdin.buffer:
+        for line_no, raw_line in enumerate(sys.stdin.buffer, start=1):
             if not raw_line.strip():
                 continue
+            updated_meta = self._process_line(line_no, raw_line)
+            if updated_meta is None:
+                continue
+            # A buffered write sends the whole line, even a long one, then the flush
+            # passes it on at once
+            pipe_out.write(orjson.dumps(updated_meta) + b"\n")
+            pipe_out.flush()
+
+    def _process_line(self, line_no: int, raw_line: bytes) -> Meta | None:
+        """Returns the line to pass on, or None when it is dropped."""
+        try:
             meta = orjson.loads(raw_line)
             if not isinstance(meta, dict):
                 raise ProtocolError("not a JSON object")
@@ -84,12 +112,49 @@ class VPipePlugin:
 
             # Runs the plugin logic (read-only access to frame_view)
             updated_meta = self.process_frame(frame_view, meta)
-            if updated_meta is None:
-                memory = meta["memory"]
-                self._arenas[memory["shm_name"]].release_slot(memory["slot_id"])
-                continue
+        except Exception as error:
+            if self.on_error == "raise":
+                raise
+            return self._on_failure(line_no, raw_line, error)
 
-            # A buffered write sends the whole line, even a long one, then the flush
-            # passes it on at once
-            pipe_out.write(orjson.dumps(updated_meta) + b"\n")
-            pipe_out.flush()
+        if updated_meta is None:
+            self._release(line_no, meta["memory"])
+        return updated_meta
+
+    def _on_failure(
+        self, line_no: int, raw_line: bytes, error: Exception
+    ) -> Meta | None:
+        self._failed_lines += 1
+        message = f"{type(error).__name__}: {error}"
+        if isinstance(error, (orjson.JSONDecodeError, ProtocolError)):
+            # A bad input line: the traceback would only point at the SDK
+            self._log(f"line {line_no}: {message}")
+        else:
+            self._log(f"line {line_no}: process_frame failed")
+            traceback.print_exception(error, file=sys.stderr)
+
+        try:
+            # The line as it came in: process_frame may have changed meta before
+            # failing
+            meta = orjson.loads(raw_line)
+        except orjson.JSONDecodeError:
+            meta = None
+        if not isinstance(meta, dict):
+            self._log(f"line {line_no}: dropped, it can't be passed on")
+            return None
+
+        if self.on_error == "drop":
+            self._release(line_no, meta.get("memory"))
+            return None
+        errors = meta.setdefault("errors", [])
+        if not isinstance(errors, list):
+            errors = meta["errors"] = [errors]
+        errors.append({"stage": type(self).__name__, "error": message})
+        return meta
+
+    def _release(self, line_no: int, memory: Any) -> None:
+        """Releases the slot of a dropped line, which no later stage will see."""
+        try:
+            self._arena(memory["shm_name"]).release_slot(memory["slot_id"])
+        except Exception as error:
+            self._log(f"line {line_no}: could not release the slot: {error}")

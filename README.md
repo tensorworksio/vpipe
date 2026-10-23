@@ -397,6 +397,7 @@ One line = one frame = one JSON object, ending with `\n`.
 | `vpipe_version` | Recommended | Protocol version. `1.1` added the arena header (`LAYOUT_VERSION` 1): 1.0 and 1.1 stages can't share an arena |
 | `memory.type`, `dtype`, `layout`, `color` | Recommended | Describe the pixel buffer. Only `posix_shm` / `uint8` / `HWC` / `RGB` exist today |
 | `detections[]` | Optional | Results added by plugins. Each one has `class`, `score` and `bbox` as `[x1, y1, x2, y2]`, plus free-form `attributes` |
+| `errors[]` | Optional | Added by a Python plugin that failed on this frame and passed it on: `{"stage": "MyPlugin", "error": "RuntimeError: ..."}`. See [When a line fails](./python/vpipe/README.md#when-a-line-fails) |
 
 Stages must **pass through every field they don't know**, so that plugins from different authors can be combined.
 

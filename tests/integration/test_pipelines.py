@@ -47,6 +47,8 @@ import os, time
 from vpipe import VPipePlugin
 
 class TestPlugin(VPipePlugin):
+    on_error = os.environ.get("PLUGIN_ON_ERROR", "pass")
+
     def __init__(self):
         super().__init__()
         self.delay = float(os.environ.get("PLUGIN_DELAY", "0"))
@@ -280,7 +282,10 @@ def test_a_crashing_plugin_does_not_leak_the_arena(
         shm_name, "--lavfi", TESTSRC, "--pool-size", "4", "--drain-timeout", "0.5"
     )
     lines, codes, pipeline = run_pipeline(
-        tmp_path, [src], [plugin, [SINK]], env={"PLUGIN_CRASH_AFTER": "5"}
+        tmp_path,
+        [src],
+        [plugin, [SINK]],
+        env={"PLUGIN_CRASH_AFTER": "5", "PLUGIN_ON_ERROR": "raise"},
     )
 
     assert len(lines) == 5
@@ -289,6 +294,28 @@ def test_a_crashing_plugin_does_not_leak_the_arena(
     # The source noticed, gave up on the slots the plugin held, and cleaned up
     assert codes[0] == 0, pipeline.stderr(0)
     assert "downstream exited" in pipeline.stderr(0)
+    assert not shm_path(shm_name).exists()
+
+
+def test_failing_frames_flow_to_the_sink_with_their_error(
+    tmp_path: Path, shm_name: str, plugin: list[str]
+) -> None:
+    src = source(shm_name, "--lavfi", TESTSRC, "--frames", "20", "--pool-size", "4")
+    lines, codes, pipeline = run_pipeline(
+        tmp_path, [src], [plugin, [SINK]], env={"PLUGIN_CRASH_AFTER": "5"}
+    )
+
+    # The plugin kept going and reports the failures, the sink released every slot
+    assert codes == [0, 1, 0], [pipeline.stderr(i) for i in range(3)]
+    assert [line["frame_id"] for line in lines] == list(range(20))
+    assert all("plugin" in line and "errors" not in line for line in lines[:5])
+    for line in lines[5:]:
+        assert "plugin" not in line
+        assert line["errors"] == [
+            {"stage": "TestPlugin", "error": "RuntimeError: plugin crashed on purpose"}
+        ]
+    assert "15 line(s) failed" in pipeline.stderr(1)
+    assert "20 frame(s), 0 dropped" in pipeline.stderr(0)
     assert not shm_path(shm_name).exists()
 
 
