@@ -1,5 +1,7 @@
 import ctypes
 import gc
+import os
+import signal
 import subprocess
 import sys
 
@@ -138,3 +140,48 @@ def test_run_enriches_jsonl_and_keeps_stdout_clean(arena: Arena) -> None:
     # The plugin doesn't own the slots: only the sink releases them
     for slot_id in slots:
         assert arena.arena.release_slot(slot_id) == 0
+
+
+ECHO_SCRIPT = "from vpipe import VPipePlugin; VPipePlugin().run()"
+
+
+def test_ctrl_c_exits_without_a_traceback(arena: Arena) -> None:
+    line = orjson.dumps({"memory": arena.memory(_acquire(arena, 0))}) + b"\n"
+    proc = subprocess.Popen(
+        [sys.executable, "-c", ECHO_SCRIPT],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    assert proc.stdin is not None and proc.stdout is not None
+    proc.stdin.write(line)
+    proc.stdin.flush()
+    # Once the line is echoed, the plugin waits for the next one
+    assert proc.stdout.readline() == line
+
+    proc.send_signal(signal.SIGINT)
+    _, stderr = proc.communicate(timeout=30)
+
+    assert proc.returncode == 130
+    assert b"Traceback" not in stderr, stderr.decode()
+
+
+def test_a_closed_stdout_exits_without_a_traceback(arena: Arena) -> None:
+    read_end, write_end = os.pipe()
+    os.close(read_end)  # the next stage is already gone
+    line = orjson.dumps({"memory": arena.memory(_acquire(arena, 0))}) + b"\n"
+    try:
+        result = subprocess.run(
+            [sys.executable, "-c", ECHO_SCRIPT],
+            input=line * 3,
+            stdout=write_end,
+            stderr=subprocess.PIPE,
+            timeout=30,
+        )
+    finally:
+        os.close(write_end)
+
+    assert result.returncode == 1
+    assert b"stdout closed by the next stage" in result.stderr
+    assert b"Traceback" not in result.stderr, result.stderr.decode()
+    assert b"Exception ignored" not in result.stderr, result.stderr.decode()
