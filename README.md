@@ -13,7 +13,7 @@ vpipe-source --rtsp rtsp://cam1 --pool-size 32 \
 The trick: only a small **JSON line** (~300 bytes per frame) travels through the pipe. The pixels stay in a pre-allocated **ring buffer in shared memory** (`/dev/shm` on Linux) that each stage reads directly through `mmap`. Because the pipe carries plain text, any Unix tool (`jq`, `grep`, `tee`, `pv`, `awk`) can sit in the middle of a 4K video pipeline.
 
 > [!NOTE]
-> VPipe is at an early prototype stage. The shared-memory core, the Python SDK, `vpipe-source`, `vpipe-detect`, `vpipe-stats` and `vpipe-sink` work today. `vpipe-tee`, `vpipe-join`, `vpipe-reid` and `vpipe-ocr` are **planned**. See [Project status](#project-status). Commands that use planned tools show the target syntax, and their flags may still change.
+> VPipe is at an early prototype stage. The shared-memory core, the Python SDK, `vpipe-source`, `vpipe-detect`, `vpipe-stats`, `vpipe-view` and `vpipe-sink` work today. `vpipe-tee`, `vpipe-join`, `vpipe-reid` and `vpipe-ocr` are **planned**. See [Project status](#project-status). Commands that use planned tools show the target syntax, and their flags may still change.
 
 ---
 
@@ -82,6 +82,7 @@ Since slots are never freed and re-allocated, the kernel does no per-frame work 
 | [`vpipe-sink`](./crates/vpipe-cli/README.md) | Rust | ✅ Available | Releases slots, passes JSONL through |
 | [`vpipe-source`](./crates/vpipe-cli/README.md#vpipe-source) | Rust | ✅ Available | Decodes video/RTSP/webcam (through ffmpeg) into shared memory |
 | [`vpipe-stats`](./crates/vpipe-cli/README.md#vpipe-stats) | Rust | ✅ Available | Pass-through probe: frame rate, latency, dropped frames and pool occupancy on `stderr` |
+| [`vpipe-view`](./crates/vpipe-cli/README.md#vpipe-view) | Rust | ✅ Available | Pass-through viewer: shows the frames with their detections drawn (`ffplay`), or records them (`ffmpeg --out`) |
 | `vpipe-tee` / `vpipe-join` | Rust | 🚧 Planned | Fan-out and merge for parallel branches (MIMO) |
 | [`vpipe-detect`](./python/vpipe/plugins/README.md#vpipe-detect) | Python / Tinygrad | ✅ Available | Object detection with an end-to-end ONNX model (YOLO26), resized on the GPU |
 | `vpipe-reid` / `vpipe-ocr` | Python / Tinygrad | 🚧 Planned | Re-ID embeddings and text, per detection |
@@ -136,6 +137,7 @@ Debian and Ubuntu are supported through `apt-get`. On other distributions, the s
 | `ffmpeg` and `ffprobe` | tested 6.1 | `vpipe-source`, integration tests | `apt install ffmpeg` | `brew install ffmpeg` |
 | [`uv`](https://docs.astral.sh/uv/) | tested 0.10 | Python environment, plugins, dev tools | [installer](https://docs.astral.sh/uv/getting-started/installation/) | `brew install uv` |
 | Python | **3.12+** | The `vpipe` package and plugins. The dev environment uses 3.14 (`.python-version`), which `uv` installs | installed by `uv` | same |
+| `ffplay` | tested 6.1 | *Optional*: `vpipe-view`'s window. Comes with the `ffmpeg` packages | `apt install ffmpeg` | `brew install ffmpeg` |
 | `clang` | any | *Optional*: Tinygrad's CPU device | `apt install clang` | `xcode-select --install` |
 | GPU driver | — | *Optional*: Tinygrad on a GPU. NVIDIA needs the driver and CUDA's `nvrtc` library; Metal is built into macOS | NVIDIA driver + CUDA toolkit | built in |
 
@@ -243,6 +245,12 @@ vpipe-source --device /dev/video0 --width 1280 --height 720 --fps 15 \
   | vpipe-detect --onnx yolo26n.onnx --classes person \
   | vpipe-stats --name det \
   | vpipe-sink | jq -c '[.detections[] | {class, score, bbox}]'
+```
+
+To see the boxes, put [`vpipe-view`](./crates/vpipe-cli/README.md#vpipe-view) before the sink: it opens an `ffplay` window with the detections drawn on the frames, and passes the lines on unchanged.
+
+```bash
+vpipe-source --device /dev/video0 | vpipe-detect --onnx yolo26n.onnx | vpipe-view | vpipe-sink > /dev/null
 ```
 
 `vpipe-detect` comes with `./install.sh --plugins` (or run it as `uv run vpipe-detect` in the development environment). It takes about half a minute to compile the model before the first frame. See [`vpipe-detect`](./python/vpipe/plugins/README.md#vpipe-detect) for its options and the supported models.
@@ -535,7 +543,7 @@ vpipe/
 ├── crates/
 │   ├── libvpipe-shm/     # Shared-memory ring buffer + atomic ref counting
 │   ├── vpipe-py/         # PyO3 binding, compiled into vpipe._core
-│   └── vpipe-cli/        # Unix CLI binaries (vpipe-source, vpipe-stats, vpipe-sink, ...)
+│   └── vpipe-cli/        # Unix CLI binaries (vpipe-source, vpipe-stats, vpipe-view, vpipe-sink, ...)
 ├── examples/
 │   └── plugin-template/  # A plugin in a project of its own, to copy out of the repository
 ├── python/vpipe/         # Python SDK (VPipePlugin, tensor bridge)

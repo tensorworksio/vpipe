@@ -249,6 +249,14 @@ check_ffmpeg() {
 how_ffmpeg() { package_command ffmpeg ffmpeg; }
 install_ffmpeg() { install_package ffmpeg ffmpeg; }
 
+# Shipped in the ffmpeg packages of apt and Homebrew
+check_ffplay() {
+    has ffplay || return 1
+    ffplay -version | head -n 1 | awk '{print $3}'
+}
+how_ffplay() { package_command ffmpeg ffmpeg; }
+install_ffplay() { install_package ffmpeg ffmpeg; }
+
 check_uv() {
     has uv || return 1
     uv --version | awk '{print $2}'
@@ -292,6 +300,7 @@ REQUIREMENTS=(
     "cc|C compiler|links the Rust code|1"
     "rust|Rust|builds the vpipe tools|1"
     "ffmpeg|ffmpeg|decodes videos for vpipe-source|1"
+    "ffplay|ffplay|shows frames in vpipe-view|0"
 )
 if ((PLUGINS || DEV)); then
     REQUIREMENTS+=(
