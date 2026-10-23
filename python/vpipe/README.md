@@ -26,7 +26,10 @@ flowchart TD
     PARSE --> CHECK["check_line(meta)<br/>version, memory fields, pixel format"]
     CHECK --> VIEW["_get_zero_copy_array(meta['memory'])<br/>opens the arena on first use, then wraps the slot as an np.ndarray"]
     VIEW --> PROC["process_frame(frame, meta)<br/>your code: inference, enrich meta"]
-    PROC --> WRITE["real_out.write(orjson.dumps(meta) + newline)"]
+    PROC --> DROP{"returned None?"}
+    DROP -->|"yes"| REL["release_slot(slot_id)<br/>the frame is dropped"]
+    REL --> READ
+    DROP -->|"no"| WRITE["real_out.write(orjson.dumps(meta) + newline)"]
     WRITE --> READ
     READ -->|"EOF"| END["exit"]
 ```
@@ -109,9 +112,9 @@ if __name__ == "__main__":
 | :--- | :--- |
 | **`frame`** | Read-only `np.ndarray` of shape `(H, W, C)`, `uint8`, RGB, pointing **into shared memory**. Writing to it raises `ValueError`. Copy it (`frame.copy()`) if you need its pixels after returning: once the sink releases the slot, the source refills it with a new frame. |
 | **`meta`** | The parsed JSON line. Add your results (usually in `meta["detections"]`, or in `det["attributes"]` for per-object data) and keep every field you don't know. |
-| **return** | The enriched `meta`. It becomes the next line on `stdout`. |
+| **return** | The enriched `meta`. It becomes the next line on `stdout`. Return `None` to drop the frame (a filter): the SDK releases its slot, since no later stage will see the line. |
 | **logging** | `print()` and `logging` are safe. They go to `stderr`. |
-| **slots** | Don't call `release_slot`. That's the sink's job. |
+| **slots** | Don't call `release_slot`. The sink releases the frames you pass on, and the SDK the ones you drop. |
 
 ### Running a model with Tinygrad (sketch)
 

@@ -166,7 +166,7 @@ Run the unit tests with `uv run invoke test` and the integration tests with `uv 
 ### Adding a Python plugin
 
 1. Subclass `vpipe.VPipePlugin` and override `process_frame(frame, meta) -> meta`.
-2. Never write to `frame`. Add results to `meta` (`detections`, `attributes`).
+2. Never write to `frame`. Add results to `meta` (`detections`, `attributes`). Return `None` to drop a frame: the SDK releases its slot. Never call `release_slot` from a plugin.
 3. Load the ONNX model once, in `__init__`, not on every frame.
 4. Expose it as a console script in `[project.scripts]` of `pyproject.toml`.
 

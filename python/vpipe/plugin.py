@@ -38,8 +38,12 @@ class VPipePlugin:
         frame: Frame = np.frombuffer(buf, dtype=np.uint8).reshape(h, w, c)
         return frame
 
-    def process_frame(self, frame: Frame, meta: Meta) -> Meta:
-        """Override in your plugins (e.g. YOLO, Re-ID, OCR)"""
+    def process_frame(self, frame: Frame, meta: Meta) -> Meta | None:
+        """Override in your plugins (e.g. YOLO, Re-ID, OCR).
+
+        Returns the enriched `meta`, or None to drop the frame: the SDK then
+        releases its slot, since no later stage will see the line.
+        """
         return meta
 
     def _log(self, message: str) -> None:
@@ -80,6 +84,10 @@ class VPipePlugin:
 
             # Runs the plugin logic (read-only access to frame_view)
             updated_meta = self.process_frame(frame_view, meta)
+            if updated_meta is None:
+                memory = meta["memory"]
+                self._arenas[memory["shm_name"]].release_slot(memory["slot_id"])
+                continue
 
             # A buffered write sends the whole line, even a long one, then the flush
             # passes it on at once

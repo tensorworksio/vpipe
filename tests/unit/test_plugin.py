@@ -199,3 +199,35 @@ def test_run_rejects_a_line_from_another_protocol_version(arena: Arena) -> None:
     assert result.returncode == 1
     assert result.stdout == b""
     assert b"ProtocolError: vpipe_version '1.0' is not supported" in result.stderr
+
+
+FILTER_SCRIPT = """
+from vpipe import VPipePlugin
+
+class DarkFrameFilter(VPipePlugin):
+    def process_frame(self, frame, meta):
+        return meta if frame.mean() >= 128 else None
+
+DarkFrameFilter().run()
+"""
+
+
+def test_returning_none_drops_the_frame_and_releases_its_slot(arena: Arena) -> None:
+    fills = [200, 10, 255, 0]
+    slots = [_acquire(arena, fill) for fill in fills]
+    lines = [{"frame_id": i, "memory": arena.memory(s)} for i, s in enumerate(slots)]
+
+    result = subprocess.run(
+        [sys.executable, "-c", FILTER_SCRIPT],
+        input=b"".join(orjson.dumps(line) + b"\n" for line in lines),
+        capture_output=True,
+        timeout=60,
+        check=True,
+    )
+
+    out = [orjson.loads(raw) for raw in result.stdout.splitlines()]
+    assert [line["frame_id"] for line in out] == [0, 2]
+    # Dropped frames are released by the plugin, kept ones are left to the sink
+    assert [arena.arena.ref_count(s) for s in slots] == [1, 0, 1, 0]
+    for slot_id in (slots[0], slots[2]):
+        arena.arena.release_slot(slot_id)
