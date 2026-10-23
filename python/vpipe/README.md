@@ -7,10 +7,10 @@ This package is what plugin authors import. It provides **`VPipePlugin`**, a bas
 | `__init__.py` | Public API: `PyShmArena`, `VPipePlugin`, `ProtocolError`, `VPIPE_VERSION`, `shm_dir`, `shm_path` |
 | `plugin.py` | `VPipePlugin`: stdio loop, `stdout` protection, zero-copy frame view |
 | `protocol.py` | `check_line()`: checks that a JSONL line points at a frame the SDK can read |
+| `tensor_bridge.py` | `frame_tensor()`, `crop()`, `to_nchw()`: frames → `tinygrad.Tensor` model inputs |
 | `_core.pyi` | Type stub for the compiled Rust module |
 | `_core.*.so` | Compiled Rust module (build output, not committed) |
 | `plugins/` | 🚧 Planned: official Tinygrad ONNX plugins |
-| `tensor_bridge.py` | 🚧 Planned: shared memory → `tinygrad.Tensor` through `Tensor.from_blob` |
 
 ---
 
@@ -191,10 +191,10 @@ import argparse
 from typing import Any
 
 import numpy as np
-from tinygrad import Tensor
 from tinygrad.nn.onnx import OnnxRunner
 
 from vpipe import VPipePlugin
+from vpipe.tensor_bridge import crop, frame_tensor, to_nchw
 
 
 class ReIDPlugin(VPipePlugin):
@@ -213,12 +213,12 @@ class ReIDPlugin(VPipePlugin):
         return cls(args.onnx)
 
     def process_frame(self, frame: np.ndarray, meta: dict[str, Any]) -> dict[str, Any]:
-        for det in meta.get("detections", []):
-            if det["class"] != "person":
-                continue
-            x1, y1, x2, y2 = det["bbox"]
-            crop = frame[y1:y2, x1:x2]                     # still a view, no copy
-            inp = Tensor(preprocess(crop))                 # resize + normalize: your code
+        people = [d for d in meta.get("detections", []) if d["class"] == "person"]
+        if not people:
+            return meta
+        image = frame_tensor(frame)                        # one copy to the GPU, as uint8
+        for det in people:
+            inp = to_nchw(crop(image, det["bbox"]), size=(256, 128))  # on the GPU
             emb = next(iter(self.runner({"input": inp}).values()))
             det.setdefault("attributes", {})["reid"] = emb.numpy().ravel().tolist()
         return meta
@@ -228,7 +228,21 @@ if __name__ == "__main__":
     ReIDPlugin.main()
 ```
 
-`preprocess` stands for model-specific code (resize, normalization, NCHW layout). The planned `tensor_bridge.py` will build a Tinygrad tensor straight from the shared-memory address (`Tensor.from_blob`) to skip the NumPy step.
+Model-specific normalization (mean, std) goes after `to_nchw`. See below for what the three helpers do.
+
+### From frames to Tinygrad tensors (`vpipe.tensor_bridge`)
+
+`Tensor(frame)` doesn't work on a GPU: the frame is a read-only view, and Tinygrad's copy to a device asks for a writable buffer. The bridge handles that, and prepares model inputs on the device:
+
+| Function | Returns |
+| :--- | :--- |
+| `frame_tensor(frame, device=None)` | The frame as an `(H, W, C)` uint8 tensor. On a GPU, it is copied **once, as uint8** (3 bytes per pixel, 4× less than float32), before the function returns, so the tensor no longer depends on the slot. On the CPU device, the tensor wraps the slot through `Tensor.from_blob`, without a copy: use it before `process_frame` returns, since the source refills the slot after the sink releases it |
+| `crop(image, bbox)` | The part of the image inside `[x1, y1, x2, y2]`, widened to whole pixels and clamped to the image. `ValueError` when nothing is left. Lazy: computed on the device, with no copy back to the host |
+| `to_nchw(image, size=None)` | The `(1, C, H, W)` float32 batch most models take, scaled to `[0, 1]`, and resized to `size = (height, width)` with bilinear interpolation when given |
+
+`device` defaults to Tinygrad's default device, set with the `DEV` environment variable. Crop the tensor rather than the frame: `frame_tensor` takes whole frames only, and many crops of one frame then cost a single copy to the GPU.
+
+Tinygrad's CPU device needs `clang` to compile its kernels (`apt install clang` on Linux, the Xcode command line tools on macOS).
 
 ### Publishing a plugin from another repository
 
