@@ -20,6 +20,7 @@ from tinygrad.engine.jit import TinyJit
 from tinygrad.nn.onnx import OnnxPBParser, OnnxRunner
 from tinygrad.tensor import Tensor
 
+from ..models import model_arg, models_dir
 from ..plugin import Frame, Meta, VPipePlugin
 from ..protocol import Detection
 from ..tensor_bridge import Letterbox, frame_tensor, letterbox
@@ -162,7 +163,7 @@ class DetectPlugin(VPipePlugin):
 
     The model must output its final detections, (1, N, 6) rows of x1, y1, x2, y2,
     score, class: export YOLO26 with `yolo export model=yolo26n.pt format=onnx
-    nms=False`. Adds one entry per object to `detections`, with its class, score
+    nms=False`, in the models folder to pass it by name. Adds one entry per object to `detections`, with its class, score
     and bbox in pixels of the frame. The frame is resized on the device (DEV=CUDA,
     METAL, CPU, ...) to the model's input size, keeping its aspect ratio.
     """
@@ -201,7 +202,11 @@ class DetectPlugin(VPipePlugin):
     @classmethod
     def add_arguments(cls, parser: argparse.ArgumentParser) -> None:
         parser.add_argument(
-            "--onnx", required=True, help="end-to-end detection model (.onnx)"
+            "--onnx",
+            required=True,
+            type=model_arg,
+            help="end-to-end detection model (.onnx): a path, or a file name in "
+            f"{models_dir()}",
         )
         parser.add_argument(
             "--conf",

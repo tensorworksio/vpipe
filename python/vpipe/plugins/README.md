@@ -41,18 +41,22 @@ YOLO26n on a 1280×720 photo of two people:
 
 | Option | Default | Effect |
 | :--- | :--- | :--- |
-| `--onnx PATH` | required | The model |
+| `--onnx PATH` | required | The model: a path, or a file name in the [models folder](#models) (`--onnx yolo26n.onnx`) |
 | `--conf C` | 0.25 | Minimum score of a detection |
 | `--classes A,B` | all | Classes to keep, by name (`person,car`) or number (`0,2`). An unknown name is an error that lists the model's classes |
 | `--on-error` | `pass` | See [When a line fails](../README.md#when-a-line-fails) |
 
 ### Models
 
-`vpipe-detect` assumes the model does its own post-processing: its output is the final list of detections, with no NMS or decoding left to run. YOLO26 works this way. Export it with [Ultralytics](https://docs.ultralytics.com/modes/export/):
+`vpipe-detect` assumes the model does its own post-processing: its output is the final list of detections, with no NMS or decoding left to run. YOLO26 works this way. Export it with [Ultralytics](https://docs.ultralytics.com/modes/export/), into the models folder, `~/.local/share/vpipe/models` (or `$VPIPE_MODELS`):
 
 ```bash
-yolo export model=yolo26n.pt format=onnx nms=False    # writes yolo26n.onnx, 640x640 input
+mkdir -p ~/.local/share/vpipe/models && cd ~/.local/share/vpipe/models
+uvx --from ultralytics yolo export model=yolo26n.pt format=onnx nms=False
+# downloads yolo26n.pt, writes yolo26n.onnx (640x640 input) next to it
 ```
+
+`--onnx yolo26n.onnx` then finds it from any directory. A path still works, and a file of that name in the current directory wins over the folder. vpipe downloads no model itself. [`uvx`](https://docs.astral.sh/uv/guides/tools/) runs Ultralytics in a throwaway environment: it pulls PyTorch, which is too heavy to be a dependency of vpipe. If the export asks for packages it can't install (`onnx`, `onnxslim`, ...), add them with `--with onnx --with onnxslim`.
 
 Pass `nms=False` explicitly: with Ultralytics 8.4.184, an export without it produced YOLO26's older head, `(1, 84, 8400)`, which `vpipe-detect` rejects.
 
