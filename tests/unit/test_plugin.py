@@ -185,3 +185,17 @@ def test_a_closed_stdout_exits_without_a_traceback(arena: Arena) -> None:
     assert b"stdout closed by the next stage" in result.stderr
     assert b"Traceback" not in result.stderr, result.stderr.decode()
     assert b"Exception ignored" not in result.stderr, result.stderr.decode()
+
+
+def test_run_rejects_a_line_from_another_protocol_version(arena: Arena) -> None:
+    line = {"vpipe_version": "1.0", "memory": arena.memory(_acquire(arena, 0))}
+    result = subprocess.run(
+        [sys.executable, "-c", ECHO_SCRIPT],
+        input=orjson.dumps(line) + b"\n",
+        capture_output=True,
+        timeout=30,
+    )
+
+    assert result.returncode == 1
+    assert result.stdout == b""
+    assert b"ProtocolError: vpipe_version '1.0' is not supported" in result.stderr

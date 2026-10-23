@@ -400,6 +400,8 @@ One line = one frame = one JSON object, ending with `\n`.
 
 Stages must **pass through every field they don't know**, so that plugins from different authors can be combined.
 
+Python plugins check each line before reading its frame: a missing `memory` field, another `vpipe_version`, or a pixel format other than `posix_shm` / `uint8` / `HWC` / `RGB` raises `vpipe.ProtocolError`. See the [SDK README](./python/vpipe/README.md#which-lines-are-accepted).
+
 ---
 
 ## Writing a plugin

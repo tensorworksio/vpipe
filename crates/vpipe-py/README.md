@@ -80,6 +80,7 @@ remaining = arena.release_slot(14)  # 0 → the slot is free again
 | `release_slot(slot_id)` | `int` | `ShmArena::release_slot` |
 | `vpipe.shm_dir()` *(function)* | `pathlib.Path` | `libvpipe_shm::shm_dir` |
 | `vpipe.shm_path(name)` *(function)* | `pathlib.Path` | `libvpipe_shm::shm_path` |
+| `vpipe.VPIPE_VERSION` *(constant)* | `str` | `libvpipe_shm::VPIPE_VERSION`, the protocol version of this build (`vpipe_version` field) |
 
 A `slot_id` outside the arena raises `IndexError`, and a negative one raises `OverflowError`. Other Rust errors (missing arena, double free, …) are raised as `RuntimeError`.
 

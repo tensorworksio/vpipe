@@ -7,6 +7,7 @@ import numpy.typing as npt
 import orjson
 
 from ._core import PyShmArena
+from .protocol import ProtocolError, check_line
 
 Frame = npt.NDArray[np.uint8]
 Meta = dict[str, Any]
@@ -72,6 +73,9 @@ class VPipePlugin:
             if not raw_line.strip():
                 continue
             meta = orjson.loads(raw_line)
+            if not isinstance(meta, dict):
+                raise ProtocolError("not a JSON object")
+            check_line(meta)
             frame_view = self._get_zero_copy_array(meta["memory"])
 
             # Runs the plugin logic (read-only access to frame_view)

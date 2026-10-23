@@ -194,6 +194,7 @@ fn shm_path(name: &str) -> PathBuf {
 fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(shm_dir, m)?)?;
     m.add_function(wrap_pyfunction!(shm_path, m)?)?;
+    m.add("VPIPE_VERSION", libvpipe_shm::VPIPE_VERSION)?;
     m.add_class::<PyShmArena>()?;
     m.add_class::<PySlotBuffer>()?;
     m.add_class::<PyFrameMeta>()?;
