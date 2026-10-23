@@ -102,4 +102,4 @@ vpipe-source --video photo.jpg --drain-timeout 60 | vpipe-detect --onnx yolo11n.
 
 ### Testing
 
-`tests/unit/test_detect.py` builds tiny YOLO-shaped models with the `onnx` package (a dev dependency), so no model file is needed. One of them scores an anchor with the mean of its input, which checks that every frame reaches the model, including when `TinyJit` replays its kernels on the CPU's zero-copy tensors.
+`tests/unit/test_detect.py` builds tiny YOLO-shaped models with the `onnx` package (a dev dependency), so no model file is needed. One of them scores an anchor with the mean of its input, which checks that every frame reaches the model, including when `TinyJit` replays its kernels on the CPU's zero-copy tensors. `tests/integration/` runs the `vpipe-detect` command between `vpipe-source` and `vpipe-sink`, and checks the boxes in frame pixels.
