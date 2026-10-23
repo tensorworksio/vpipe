@@ -2,12 +2,14 @@
 
 A frame is a read-only NumPy view on a slot, which Tinygrad can't take as it is:
 its copy to a GPU asks for a writable buffer. `frame_tensor` bridges the two
-without an extra copy, then `crop` and `to_nchw` prepare model inputs on the device.
+without an extra copy, then `crop`, `to_nchw` and `letterbox` prepare model inputs on
+the device.
 """
 
 import ctypes
 import math
 from collections.abc import Sequence
+from dataclasses import dataclass
 
 import numpy as np
 import numpy.typing as npt
@@ -81,3 +83,80 @@ def to_nchw(image: Tensor, size: tuple[int, int] | None = None) -> Tensor:
     if size is not None:
         batch = batch.interpolate(size, mode="linear")
     return batch
+
+
+@dataclass(frozen=True)
+class Letterbox:
+    """Where `letterbox` put a frame inside the model input.
+
+    The frame was scaled by `scale`, then shifted by (`pad_x`, `pad_y`) pixels:
+    input pixel = frame pixel * scale + pad.
+    """
+
+    frame_size: tuple[int, int]  # (height, width) of the frame
+    size: tuple[int, int]  # (height, width) of the model input
+    scale: float
+    pad_x: int
+    pad_y: int
+
+    @classmethod
+    def fit(cls, frame_size: tuple[int, int], size: tuple[int, int]) -> "Letterbox":
+        """The largest fit of a `frame_size` frame in `size`, centered."""
+        (frame_h, frame_w), (height, width) = frame_size, size
+        scale = min(height / frame_h, width / frame_w)
+        resized_h, resized_w = cls._resized(frame_size, scale)
+        return cls(
+            frame_size, size, scale, (width - resized_w) // 2, (height - resized_h) // 2
+        )
+
+    @staticmethod
+    def _resized(frame_size: tuple[int, int], scale: float) -> tuple[int, int]:
+        return (
+            max(1, round(frame_size[0] * scale)),
+            max(1, round(frame_size[1] * scale)),
+        )
+
+    @property
+    def resized(self) -> tuple[int, int]:
+        """(height, width) of the frame once scaled, without the padding."""
+        return self._resized(self.frame_size, self.scale)
+
+    def to_frame(self, boxes: npt.NDArray[np.floating]) -> npt.NDArray[np.float32]:
+        """Maps (N, 4) [x1, y1, x2, y2] boxes from input pixels to frame pixels.
+
+        The boxes are clamped to the frame, since a model may predict a box that
+        spills into the padding.
+        """
+        out = np.asarray(boxes, dtype=np.float32).reshape(-1, 4).copy()
+        out[:, 0::2] = (out[:, 0::2] - self.pad_x) / self.scale
+        out[:, 1::2] = (out[:, 1::2] - self.pad_y) / self.scale
+        np.clip(out[:, 0::2], 0, self.frame_size[1], out=out[:, 0::2])
+        np.clip(out[:, 1::2], 0, self.frame_size[0], out=out[:, 1::2])
+        return out
+
+
+def letterbox(
+    image: Tensor, size: tuple[int, int], fill: int = 114
+) -> tuple[Tensor, Letterbox]:
+    """An (H, W, C) uint8 image as a (1, C, height, width) float32 batch in [0, 1].
+
+    Unlike `to_nchw(image, size)`, the aspect ratio is kept: the image is resized
+    to fit `size` = (height, width), centered, and the rest is filled with the gray
+    level `fill` (114 is what YOLO models are trained with). Everything runs on the
+    image's device. The returned `Letterbox` maps the model's boxes back to the
+    image with `to_frame`.
+    """
+    box = Letterbox.fit((int(image.shape[0]), int(image.shape[1])), size)
+    resized = box.resized
+    batch = to_nchw(image, None if resized == box.frame_size else resized)
+    (height, width), (resized_h, resized_w) = size, resized
+    padded: Tensor = batch.pad(
+        (
+            None,
+            None,
+            (box.pad_y, height - resized_h - box.pad_y),
+            (box.pad_x, width - resized_w - box.pad_x),
+        ),
+        value=fill / 255,
+    )
+    return padded, box

@@ -8,7 +8,7 @@ from tinygrad.device import Device
 
 from vpipe import VPipePlugin
 from vpipe.plugin import Frame
-from vpipe.tensor_bridge import crop, frame_tensor, to_nchw
+from vpipe.tensor_bridge import Letterbox, crop, frame_tensor, letterbox, to_nchw
 
 
 @functools.cache
@@ -133,3 +133,77 @@ def test_to_nchw_resizes(device: str) -> None:
 
     assert batch.shape == (1, 3, 8, 16)
     np.testing.assert_allclose(batch.numpy(), 0.2, rtol=1e-6)
+
+
+@pytest.mark.parametrize(
+    "frame_size, size, scale, pad_x, pad_y, resized",
+    [
+        # 1080p into 640x640: bands above and below
+        ((1080, 1920), (640, 640), 1 / 3, 0, 140, (360, 640)),
+        # A portrait frame: bands left and right
+        ((640, 320), (320, 320), 0.5, 80, 0, (320, 160)),
+        # Upscaling, into a non-square input
+        ((48, 64), (480, 640), 10.0, 0, 0, (480, 640)),
+        # Odd leftovers go to the bottom and right bands
+        ((100, 300), (64, 64), 64 / 300, 0, 21, (21, 64)),
+    ],
+)
+def test_letterbox_fit_keeps_the_aspect_ratio(
+    frame_size: tuple[int, int],
+    size: tuple[int, int],
+    scale: float,
+    pad_x: int,
+    pad_y: int,
+    resized: tuple[int, int],
+) -> None:
+    box = Letterbox.fit(frame_size, size)
+
+    assert box.scale == pytest.approx(scale)
+    assert (box.pad_x, box.pad_y) == (pad_x, pad_y)
+    assert box.resized == resized
+
+
+def test_letterbox_maps_boxes_back_to_the_frame() -> None:
+    box = Letterbox.fit((1080, 1920), (640, 640))  # scale 1/3, 140 px bands
+
+    boxes = np.array([[0, 140, 640, 500], [10, 150, 20, 170]], dtype=np.float32)
+    np.testing.assert_allclose(
+        box.to_frame(boxes), [[0, 0, 1920, 1080], [30, 30, 60, 90]], rtol=1e-6
+    )
+    # Boxes that spill into the bands are clamped to the frame
+    np.testing.assert_allclose(
+        box.to_frame(np.array([[-8, 100, 700, 600]])), [[0, 0, 1920, 1080]]
+    )
+    assert box.to_frame(np.empty((0, 4))).shape == (0, 4)
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_letterbox_pads_around_the_resized_image(device: str) -> None:
+    from tinygrad.dtype import dtypes
+    from tinygrad.tensor import Tensor
+
+    flat = Tensor.full((40, 80, 3), 51, dtype=dtypes.uint8, device=device)
+    batch, box = letterbox(flat, (32, 32))
+
+    assert batch.shape == (1, 3, 32, 32)
+    assert box == Letterbox.fit((40, 80), (32, 32))
+    pixels = batch.numpy()
+    # 16 rows of image between two 8-row bands of gray 114
+    np.testing.assert_allclose(pixels[:, :, 8:24], 0.2, rtol=1e-6)
+    np.testing.assert_allclose(pixels[:, :, :8], 114 / 255, rtol=1e-6)
+    np.testing.assert_allclose(pixels[:, :, 24:], 114 / 255, rtol=1e-6)
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_letterbox_keeps_the_pixels_when_no_resize_is_needed(
+    arena: Arena, device: str
+) -> None:
+    frame = _gradient_frame(arena)
+    image = crop(frame_tensor(frame, device), [0, 0, 64, 32])  # 32x64
+
+    batch, box = letterbox(image, (64, 64), fill=0)
+
+    assert (box.scale, box.pad_x, box.pad_y) == (1.0, 0, 16)
+    expected = frame[0:32].transpose(2, 0, 1)[None] / 255
+    np.testing.assert_allclose(batch.numpy()[:, :, 16:48], expected, rtol=1e-6)
+    assert (batch.numpy()[:, :, :16] == 0).all()

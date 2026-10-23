@@ -7,7 +7,7 @@ This package is what plugin authors import. It provides **`VPipePlugin`**, a bas
 | `__init__.py` | Public API: `PyShmArena`, `VPipePlugin`, `ProtocolError`, `VPIPE_VERSION`, `shm_dir`, `shm_path` |
 | `plugin.py` | `VPipePlugin`: stdio loop, `stdout` protection, zero-copy frame view |
 | `protocol.py` | `check_line()`: checks that a JSONL line points at a frame the SDK can read |
-| `tensor_bridge.py` | `frame_tensor()`, `crop()`, `to_nchw()`: frames → `tinygrad.Tensor` model inputs |
+| `tensor_bridge.py` | `frame_tensor()`, `crop()`, `to_nchw()`, `letterbox()`: frames → `tinygrad.Tensor` model inputs |
 | `_core.pyi` | Type stub for the compiled Rust module |
 | `_core.*.so` | Compiled Rust module (build output, not committed) |
 | `plugins/` | 🚧 Planned: official Tinygrad ONNX plugins |
@@ -239,6 +239,17 @@ Model-specific normalization (mean, std) goes after `to_nchw`. See below for wha
 | `frame_tensor(frame, device=None)` | The frame as an `(H, W, C)` uint8 tensor. On a GPU, it is copied **once, as uint8** (3 bytes per pixel, 4× less than float32), before the function returns, so the tensor no longer depends on the slot. On the CPU device, the tensor wraps the slot through `Tensor.from_blob`, without a copy: use it before `process_frame` returns, since the source refills the slot after the sink releases it |
 | `crop(image, bbox)` | The part of the image inside `[x1, y1, x2, y2]`, widened to whole pixels and clamped to the image. `ValueError` when nothing is left. Lazy: computed on the device, with no copy back to the host |
 | `to_nchw(image, size=None)` | The `(1, C, H, W)` float32 batch most models take, scaled to `[0, 1]`, and resized to `size = (height, width)` with bilinear interpolation when given |
+| `letterbox(image, size, fill=114)` | The same batch, resized to fit `size` **without stretching**: the image is centered and the rest is filled with gray `fill`, as YOLO models expect. Also returns a `Letterbox`, whose `to_frame(boxes)` maps `[x1, y1, x2, y2]` boxes from the model input back to the image's pixels |
+
+Use `to_nchw` for crops that a model takes stretched (Re-ID), and `letterbox` for detectors. A detector's boxes come out in model-input pixels: map them back with `to_frame` before writing them to `meta`, since every `bbox` in the protocol is in pixels of the frame in shared memory.
+
+```python
+image = frame_tensor(frame)                    # one uint8 copy to the GPU
+batch, box = letterbox(image, (640, 640))      # resize + pad + float, on the GPU
+boxes = box.to_frame(model_boxes)              # (N, 4) model pixels -> frame pixels
+```
+
+Resizing in the plugin rather than in `vpipe-source` (`--width/--height`) keeps the full-resolution frame in shared memory for the next stages: the sink draws on it, and Re-ID crops it. Once the frame is on the GPU, the resize costs about 0.25 ms for 1080p → 640×640 (RTX 2070, JIT-compiled).
 
 `device` defaults to Tinygrad's default device, set with the `DEV` environment variable. Crop the tensor rather than the frame: `frame_tensor` takes whole frames only, and many crops of one frame then cost a single copy to the GPU.
 
