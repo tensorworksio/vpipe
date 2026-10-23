@@ -124,6 +124,14 @@ fn reports_latency_and_pool_occupancy_while_lines_flow() {
         .unwrap();
     }
     stdin.flush().unwrap();
+    // Once the lines came out, they have been counted. The first launch of a freshly
+    // built binary can take a few hundred ms on macOS, which ages the lines as much.
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    for _ in 0..3 {
+        stdout.read_line(&mut String::new()).unwrap();
+    }
+    // The reports round to the ms
+    let max_latency_ms = (now_ns() - captured) / 1_000_000 + 1;
     thread::sleep(Duration::from_millis(350));
     drop(stdin);
     let output = child.wait_with_output().unwrap();
@@ -136,7 +144,8 @@ fn reports_latency_and_pool_occupancy_while_lines_flow() {
         .collect();
     assert!(reports.len() >= 2, "{stderr}");
     // The first report sees the 3 lines, about 2 s old
-    assert!(reports[0].contains("| latency p50 200"), "{stderr}");
+    let p50 = latency_ms(reports[0], "| latency p50 ");
+    assert!((2_000..=max_latency_ms).contains(&p50), "{stderr}");
     assert!(reports[0].ends_with("| 0 dropped | pool 3/4"), "{stderr}");
     // The next ones see a stall
     assert!(
@@ -149,9 +158,18 @@ fn reports_latency_and_pool_occupancy_while_lines_flow() {
         "{stderr}"
     );
     assert!(
-        summary.contains(" fps), 0 dropped, latency mean 200"),
+        summary.contains(" fps), 0 dropped, latency mean "),
         "{stderr}"
     );
+    let mean = latency_ms(summary, "latency mean ");
+    assert!((2_000..=max_latency_ms).contains(&mean), "{stderr}");
+}
+
+/// The latency in ms that follows `label` in a report or the summary
+fn latency_ms(text: &str, label: &str) -> u64 {
+    let (_, rest) = text.split_once(label).expect("no such latency");
+    let (value, _) = rest.split_once(" ms").expect("latency without a unit");
+    value.parse().expect("latency is not a whole number of ms")
 }
 
 #[test]
