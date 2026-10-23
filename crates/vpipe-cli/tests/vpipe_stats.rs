@@ -1,0 +1,214 @@
+//! End-to-end tests: pipe JSONL into the `vpipe-stats` binary and check that the
+//! lines come out unchanged, the slots are untouched, and what it reports on stderr.
+
+mod common;
+
+use common::ShmGuard;
+use libvpipe_shm::ShmArena;
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Child, Command, Output, Stdio};
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+const FRAME_BYTES: usize = 64 * 64 * 3;
+const NUM_SLOTS: usize = 4;
+
+fn frame_line(shm_name: &str, frame_id: u64, slot_id: usize, timestamp_ns: u64) -> Value {
+    json!({
+        "vpipe_version": "1.1",
+        "frame_id": frame_id,
+        "timestamp_ns": timestamp_ns,
+        "memory": {"shm_name": shm_name, "slot_id": slot_id, "shape": [64, 64, 3]},
+        "custom_field": {"kept": true},
+    })
+}
+
+fn now_ns() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos() as u64
+}
+
+fn spawn_stats(args: &[&str]) -> Child {
+    Command::new(env!("CARGO_BIN_EXE_vpipe-stats"))
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("failed to start vpipe-stats")
+}
+
+fn run_stats(args: &[&str], input: impl AsRef<[u8]>) -> Output {
+    let mut child = spawn_stats(args);
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_ref())
+        .unwrap();
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn passes_every_line_through_unchanged() {
+    let guard = ShmGuard::new("stats_pass_through");
+    let arena = ShmArena::create(&guard.0, NUM_SLOTS, FRAME_BYTES).unwrap();
+    let slot_id = arena.acquire_free_slot(0).unwrap();
+
+    // Spacing and key order are kept: the line isn't re-serialized. Lines it can't
+    // read still go through, since they may hold a slot that a later stage releases.
+    let frame = format!(
+        "{{ \"frame_id\": 0,  \"memory\": {{\"shm_name\": \"{}\", \"slot_id\": {}}} }}",
+        guard.0, slot_id
+    );
+    let input = format!("{frame}\n\n{{not json\n[1, 2]\n{{\"event\": \"eos\"}}");
+    let output = run_stats(&[], &input);
+
+    assert!(output.status.success(), "{:?}", output);
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), input + "\n");
+    assert_eq!(
+        arena.ref_count(slot_id).unwrap(),
+        1,
+        "the slot is untouched"
+    );
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains("vpipe-stats: line 3: invalid JSON"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("vpipe-stats: line 4: not a JSON object"),
+        "{stderr}"
+    );
+    let summary = stderr.lines().last().unwrap();
+    assert!(
+        summary.starts_with("vpipe-stats: 2 line(s) in "),
+        "{stderr}"
+    );
+    assert!(summary.ends_with(" fps), 0 dropped"), "{stderr}");
+}
+
+#[test]
+fn summary_counts_frame_id_gaps_as_dropped() {
+    let lines: String = [0, 1, 4, 5, 9]
+        .into_iter()
+        .map(|id| format!("{}\n", frame_line("/vpipe_test_stats_gaps", id, 0, 0)))
+        .collect();
+    let output = run_stats(&["--name", "src"], lines);
+
+    assert!(output.status.success(), "{:?}", output);
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("vpipe-stats[src]: 5 line(s)"), "{stderr}");
+    assert!(stderr.contains(", 5 dropped, latency mean "), "{stderr}");
+}
+
+#[test]
+fn reports_latency_and_pool_occupancy_while_lines_flow() {
+    let guard = ShmGuard::new("stats_report");
+    let arena = ShmArena::create(&guard.0, NUM_SLOTS, FRAME_BYTES).unwrap();
+
+    let mut child = spawn_stats(&["--name", "det", "--interval", "0.1"]);
+    let mut stdin = child.stdin.take().unwrap();
+    // Three frames captured 2 s ago, whose slots are still held downstream
+    let captured = now_ns() - 2_000_000_000;
+    for frame_id in 0..3 {
+        let slot_id = arena.acquire_free_slot(0).unwrap();
+        writeln!(
+            stdin,
+            "{}",
+            frame_line(&guard.0, frame_id, slot_id, captured)
+        )
+        .unwrap();
+    }
+    stdin.flush().unwrap();
+    thread::sleep(Duration::from_millis(350));
+    drop(stdin);
+    let output = child.wait_with_output().unwrap();
+
+    assert!(output.status.success(), "{:?}", output);
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    let reports: Vec<&str> = stderr
+        .lines()
+        .filter(|l| l.starts_with("vpipe-stats[det]: ") && l.contains(" fps | "))
+        .collect();
+    assert!(reports.len() >= 2, "{stderr}");
+    // The first report sees the 3 lines, about 2 s old
+    assert!(reports[0].contains("| latency p50 200"), "{stderr}");
+    assert!(reports[0].ends_with("| 0 dropped | pool 3/4"), "{stderr}");
+    // The next ones see a stall
+    assert!(
+        reports[1].contains("0.0 fps | latency - | 0 dropped | pool 3/4"),
+        "{stderr}"
+    );
+    let summary = stderr.lines().last().unwrap();
+    assert!(
+        summary.starts_with("vpipe-stats[det]: 3 line(s) in 0."),
+        "{stderr}"
+    );
+    assert!(
+        summary.contains(" fps), 0 dropped, latency mean 200"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn stays_quiet_until_the_first_line() {
+    let mut child = spawn_stats(&["--interval", "0.05"]);
+    thread::sleep(Duration::from_millis(250));
+    drop(child.stdin.take());
+    let output = child.wait_with_output().unwrap();
+
+    assert!(output.status.success(), "{:?}", output);
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap(),
+        "vpipe-stats: 0 line(s), 0 dropped\n"
+    );
+}
+
+#[test]
+fn stops_when_the_next_stage_exits() {
+    let mut child = spawn_stats(&[]);
+    drop(child.stdout.take());
+    // vpipe-stats may already be gone when the second line is written
+    let mut stdin = child.stdin.take().unwrap();
+    let _ = writeln!(stdin, "{}", json!({"frame_id": 0}));
+    let _ = writeln!(stdin, "{}", json!({"frame_id": 1}));
+    drop(stdin);
+    let output = child.wait_with_output().unwrap();
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains("vpipe-stats: stdout closed by the next stage, stopping"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("vpipe-stats: 0 line(s)"), "{stderr}");
+}
+
+#[test]
+fn prints_the_summary_on_ctrl_c() {
+    let mut child = spawn_stats(&["--name", "live"]);
+    let mut stdin = child.stdin.take().unwrap();
+    writeln!(stdin, "{}", json!({"frame_id": 7})).unwrap();
+    stdin.flush().unwrap();
+    // Once the line came out, it has been counted
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let mut line = String::new();
+    stdout.read_line(&mut line).unwrap();
+    assert_eq!(line, "{\"frame_id\":7}\n");
+
+    unsafe { libc::kill(child.id() as i32, libc::SIGINT) };
+    let output = child.wait_with_output().unwrap();
+
+    assert_eq!(output.status.code(), Some(130));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.starts_with("vpipe-stats[live]: 1 line(s) in "),
+        "{stderr}"
+    );
+    assert!(stderr.ends_with(" fps), 0 dropped\n"), "{stderr}");
+    drop(stdin);
+}

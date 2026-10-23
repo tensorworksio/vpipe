@@ -7,6 +7,7 @@ They are skipped when ffmpeg or the binaries are missing.
 """
 
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -26,6 +27,7 @@ ROOT = Path(__file__).resolve().parents[2]
 BIN_DIR = Path(os.environ.get("VPIPE_BIN_DIR", ROOT / "target" / "release"))
 SOURCE = str(BIN_DIR / "vpipe-source")
 SINK = str(BIN_DIR / "vpipe-sink")
+STATS = str(BIN_DIR / "vpipe-stats")
 
 pytestmark = [
     pytest.mark.integration,
@@ -33,7 +35,7 @@ pytestmark = [
         shutil.which("ffmpeg") is None, reason="ffmpeg is not installed"
     ),
     pytest.mark.skipif(
-        not (Path(SOURCE).exists() and Path(SINK).exists()),
+        not all(Path(b).exists() for b in (SOURCE, SINK, STATS)),
         reason=f"binaries not built in {BIN_DIR}: run `uv run invoke integration`",
     ),
 ]
@@ -246,6 +248,50 @@ def test_drop_mode_skips_frames_for_a_slow_plugin(
     assert ids == sorted(set(ids))
     dropped = 100 - len(ids)
     assert f"{len(ids)} frame(s), {dropped} dropped" in pipeline.stderr(0)
+    assert not shm_path(shm_name).exists()
+
+
+def _stats_summary(stderr: str, name: str) -> re.Match[str]:
+    match = re.search(
+        rf"^vpipe-stats\[{name}\]: (\d+) line\(s\) .*, (\d+) dropped, "
+        rf"latency mean ([\d.]+) ms",
+        stderr,
+        re.MULTILINE,
+    )
+    assert match, stderr
+    return match
+
+
+def test_stats_show_where_frames_wait(
+    tmp_path: Path, shm_name: str, plugin: list[str]
+) -> None:
+    # A camera at 25 fps and a plugin that only manages 10 fps
+    camera = ["--lavfi", TESTSRC, "--realtime", "--frames", "40"]
+    src = source(shm_name, *camera, "--pool-size", "4", "--on-full", "drop")
+    stats = [STATS, "--interval", "0.2", "--name"]
+    lines, codes, pipeline = run_pipeline(
+        tmp_path,
+        [src],
+        [stats + ["src"], plugin, stats + ["det"], [SINK]],
+        env={"PLUGIN_DELAY": "0.1"},
+    )
+
+    assert codes == [0, 0, 0, 0, 0], [pipeline.stderr(i) for i in range(5)]
+    # The lines went through both vpipe-stats unchanged
+    ids = [line["frame_id"] for line in lines]
+    assert ids == sorted(set(ids))
+    assert all("plugin" in line for line in lines)
+
+    # Every line reached both, and the gaps are the frames the source dropped
+    gaps = ids[-1] - ids[0] + 1 - len(ids)
+    at_src = _stats_summary(pipeline.stderr(1), "src")
+    at_det = _stats_summary(pipeline.stderr(3), "det")
+    assert at_src.group(1, 2) == at_det.group(1, 2) == (str(len(ids)), str(gaps))
+    assert int(at_src.group(2)) > 0
+    # Frames wait in front of the slow plugin (up to 4 of them at 10 fps), not
+    # between the source and the first vpipe-stats
+    assert float(at_src.group(3)) < 50 < float(at_det.group(3))
+    assert re.search(r"fps \| latency p50 .* \| pool \d/4$", pipeline.stderr(3), re.M)
     assert not shm_path(shm_name).exists()
 
 

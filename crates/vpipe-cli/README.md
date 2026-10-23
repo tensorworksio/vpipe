@@ -6,6 +6,7 @@ This crate holds the native binaries that do the **plumbing** of a pipeline: the
 | :--- | :--- | :--- | :--- |
 | [`vpipe-sink`](#vpipe-sink) | ✅ Available | End of the pipeline: releases the slot, passes the line through | −1 |
 | [`vpipe-source`](#vpipe-source) | ✅ Available | Decodes a video, an RTSP stream or a webcam into the ring buffer | 0 → 1 |
+| [`vpipe-stats`](#vpipe-stats) | ✅ Available | Passes lines through and reports frame rate, latency, drops and pool occupancy | none |
 | [`vpipe-tee`](#vpipe-tee-planned) | 🚧 Planned | Copies each line to N outputs | +(N − 1) |
 | [`vpipe-join`](#vpipe-join-planned) | 🚧 Planned | Merges the N copies of a frame back into one line | −(N − 1) |
 
@@ -132,6 +133,42 @@ flowchart TD
 
 **Errors.** The source exits with status 1 if the probe fails, the arena can't be created, or ffmpeg fails before the end of the input. An ffmpeg stopped by a signal (exit code 255, e.g. Ctrl+C reaching it too) isn't a failure. The arena is removed on every exit path.
 
+## `vpipe-stats`
+
+A probe you can put anywhere in a pipeline, as many times as you like. It copies every line from `stdin` to `stdout` **byte for byte**, before looking at it, so it never changes or delays a line. Every `--interval` seconds (default 1) it prints a report on `stderr` about the lines that went past it since the last report:
+
+| Field | Measured as |
+| :--- | :--- |
+| `fps` | Lines per second |
+| `latency` | Age of each frame when it reached this point: now − `timestamp_ns` (median and max). `timestamp_ns` is the wall-clock time at which `vpipe-source` wrote the frame, so this only works on the machine that runs the source |
+| `dropped` | Gaps in `frame_id`, per arena: frames that never reached this point, dropped by the source (`--on-full drop`) or by a stage before it (a plugin returning `None`) |
+| `pool` | Busy slots (`ref_count` > 0) of each arena, out of its size. With several arenas, each one is listed by name |
+
+Comparing two `vpipe-stats` shows where frames wait. Here is a camera at 25 fps feeding a plugin that manages 10 fps:
+
+```bash
+vpipe-source --device /dev/video0 --fps 25 --pool-size 4 \
+  | vpipe-stats --name src \
+  | my-detector \
+  | vpipe-stats --name det \
+  | vpipe-sink > /dev/null
+```
+
+```text
+vpipe-stats[src]: 10.0 fps | latency p50 0.1 ms, max 0.2 ms | 15 dropped | pool 4/4
+vpipe-stats[det]: 10.0 fps | latency p50 348 ms, max 349 ms | 15 dropped | pool 4/4
+...
+vpipe-stats[det]: 1400 line(s) in 140.2 s (10.0 fps), 2100 dropped, latency mean 347 ms, max 401 ms
+```
+
+The source can only send a frame when a slot is free, so it runs at the plugin's pace and drops 15 frames out of 25. Each frame then waits about 350 ms in the full pool before the plugin gets to it: the plugin works on old frames.
+
+It stays quiet until the first line arrives (while a plugin loads its model, say), then reports every interval even when nothing flows, so a stalled pipeline shows up as `0.0 fps | latency -` with a full pool.
+
+It maps each arena once, the first time it reports on it, and only reads its `ref_count` values: it never retains or releases a slot, so it doesn't change the slot accounting of the pipeline.
+
+**Exit.** At the end of `stdin` it prints a summary (lines, average rate since the first line, frames dropped, mean and max latency) and exits with status 0. Lines it can't read (invalid JSON, not an object) are still passed through, since a later stage may have to release their slot: they are only reported on `stderr`. Ctrl+C (`SIGINT`, `SIGTERM`, `SIGHUP`) prints the summary and exits with status 130. When the next stage exits, it prints the summary and exits with status 1.
+
 ## `vpipe-tee` *(planned)*
 
 Before writing a line to its N outputs (files or FIFOs), it calls `retain_slot(slot_id, N - 1)`, so each branch owns one reference.
@@ -161,6 +198,6 @@ cargo test   --package vpipe-cli
 cargo clippy --package vpipe-cli -- -D warnings
 ```
 
-End-to-end tests live in `tests/`, one file per binary (e.g. `tests/vpipe_sink.rs`), with shared helpers in `tests/common/` (`ShmGuard`). They run the binary (`env!("CARGO_BIN_EXE_vpipe-<name>")`), pipe JSONL in or out, then check `stdout` and the resulting `ref_count`. The `vpipe-source` tests play the next stage themselves. They compare the streamed pixels with a direct ffmpeg decode of a lossless test video, and they are skipped when `ffmpeg` isn't installed.
+End-to-end tests live in `tests/`, one file per binary (e.g. `tests/vpipe_sink.rs`, `tests/vpipe_stats.rs`), with shared helpers in `tests/common/` (`ShmGuard`). They run the binary (`env!("CARGO_BIN_EXE_vpipe-<name>")`), pipe JSONL in or out, then check `stdout` and the resulting `ref_count`. The `vpipe-source` tests play the next stage themselves. They compare the streamed pixels with a direct ffmpeg decode of a lossless test video, and they are skipped when `ffmpeg` isn't installed.
 
 Rules for new tools: write only JSONL to `stdout`, send logs to `stderr`, keep unknown JSON fields, and keep `retain` and `release` calls balanced. See [`AGENTS.md`](../../AGENTS.md).
