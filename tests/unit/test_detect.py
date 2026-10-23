@@ -12,7 +12,7 @@ from test_tensor_bridge import DEVICES
 from tiny_detector import NAMES, tiny_detector_onnx
 from tinygrad.helpers import Context
 
-from vpipe import PyShmArena, VPipePlugin
+from vpipe import Detection, PyShmArena, VPipePlugin, check_detection
 from vpipe.plugin import Frame
 from vpipe.plugins.detect import DetectionModel, DetectPlugin, class_names
 
@@ -49,10 +49,10 @@ def frames(shm_name: str) -> Frames:
     return Frames(shm_name)
 
 
-def _detect(plugin: DetectPlugin, frame: Frame) -> list[dict[str, Any]]:
+def _detect(plugin: DetectPlugin, frame: Frame) -> list[Detection]:
     meta = plugin.process_frame(frame, {"memory": {}})
-    detections: list[dict[str, Any]] = meta["detections"]
-    return detections
+    # Whatever the model returns, the plugin writes detections the protocol accepts
+    return [check_detection(d) for d in meta["detections"]]
 
 
 def test_class_names_come_from_the_ultralytics_metadata() -> None:

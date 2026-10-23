@@ -21,6 +21,7 @@ from tinygrad.nn.onnx import OnnxPBParser, OnnxRunner
 from tinygrad.tensor import Tensor
 
 from ..plugin import Frame, Meta, VPipePlugin
+from ..protocol import Detection
 from ..tensor_bridge import Letterbox, frame_tensor, letterbox
 
 Detections = npt.NDArray[np.float32]  # (N, 6): x1, y1, x2, y2, score, class
@@ -220,7 +221,7 @@ class DetectPlugin(VPipePlugin):
 
     def process_frame(self, frame: Frame, meta: Meta) -> Meta:
         rows = self.model.detect(frame_tensor(frame), self.conf, self.classes)
-        detections: list[Any] = meta.setdefault("detections", [])
+        detections: list[Detection] = meta.setdefault("detections", [])
         for x1, y1, x2, y2, score, class_id in rows.tolist():
             detections.append(
                 {

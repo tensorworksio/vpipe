@@ -190,7 +190,7 @@ vpipe-join /tmp/vp_a_out /tmp/vp_b_out | vpipe-sink > events.jsonl
 
 ## Development
 
-Every binary is a file in `src/bin/`, and Cargo picks it up automatically.
+Every binary is a file in `src/bin/`, and Cargo picks it up automatically. Code that several binaries share lives in the crate's library, `src/lib.rs`: `protocol` reads the JSONL fields they need (`Detection`, checked like `vpipe.check_detection` in Python).
 
 ```bash
 cargo build  --release --package vpipe-cli   # → target/release/vpipe-sink, ...

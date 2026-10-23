@@ -4,10 +4,10 @@ This package is what plugin authors import. It provides **`VPipePlugin`**, a bas
 
 | File | Content |
 | :--- | :--- |
-| `__init__.py` | Public API: `PyShmArena`, `VPipePlugin`, `Frame`, `Meta`, `ProtocolError`, `VPIPE_VERSION`, `shm_dir`, `shm_path` |
+| `__init__.py` | Public API: `PyShmArena`, `VPipePlugin`, `Frame`, `Meta`, `Detection`, `check_detection`, `ProtocolError`, `VPIPE_VERSION`, `shm_dir`, `shm_path` |
 | `py.typed` | Tells type checkers that the package has type annotations |
 | `plugin.py` | `VPipePlugin`: stdio loop, `stdout` protection, zero-copy frame view |
-| `protocol.py` | `check_line()`: checks that a JSONL line points at a frame the SDK can read |
+| `protocol.py` | `check_line()`: checks that a JSONL line points at a frame the SDK can read. `Detection` and `check_detection()`: one entry of `detections` |
 | `tensor_bridge.py` | `frame_tensor()`, `crop()`, `to_nchw()`, `letterbox()`: frames → `tinygrad.Tensor` model inputs |
 | `_core.pyi` | Type stub for the compiled Rust module |
 | `_core.*.so` | Compiled Rust module (build output, not committed) |
@@ -147,6 +147,27 @@ if __name__ == "__main__":
 | **return** | The enriched `meta`. It becomes the next line on `stdout`. Return `None` to drop the frame (a filter): the SDK releases its slot, since no later stage will see the line. |
 | **logging** | `print()` and `logging` are safe. They go to `stderr`. |
 | **slots** | Don't call `release_slot`. The sink releases the frames you pass on, and the SDK the ones you drop. |
+
+### Detections
+
+Results about objects go in `meta["detections"]`, in the format of the [protocol](../../README.md#the-message-format-jsonl), so any later stage can use them without knowing your plugin: `vpipe-view` draws them, Re-ID crops them. `vpipe.Detection` types one entry for mypy:
+
+```python
+from vpipe import Detection
+
+detections: list[Detection] = meta.setdefault("detections", [])
+detections.append({"class": "person", "score": 0.9, "bbox": [x1, y1, x2, y2]})
+```
+
+| Key | Type | |
+| :--- | :--- | :--- |
+| `class` | `str` | Required. The label shown by viewers |
+| `score` | `float` in [0, 1] | Required |
+| `bbox` | `[x1, y1, x2, y2]` | Required. Pixels of the frame in shared memory, with `x1 <= x2` and `y1 <= y2` |
+| `id` | `str` | Optional. Unique within the line (`det_0`, …) |
+| `attributes` | `dict` | Optional. Per-object results of later stages, such as `reid` |
+
+Keep the keys you don't know, in a detection as in the line. `vpipe.check_detection(d)` returns `d` typed as a `Detection`, or raises `ProtocolError`: call it in your plugin's tests on what it writes. The SDK doesn't check the detections it passes on.
 
 ### Command-line options
 

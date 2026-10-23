@@ -1,6 +1,7 @@
 """Checks that a JSONL line follows the vpipe protocol (see the root README)."""
 
-from typing import Any
+import math
+from typing import Any, NotRequired, TypedDict, TypeGuard, cast
 
 from ._core import VPIPE_VERSION
 
@@ -18,9 +19,65 @@ class ProtocolError(ValueError):
     """A JSONL line that the SDK can't read."""
 
 
+# One entry of a line's `detections` list. `bbox` is [x1, y1, x2, y2] in pixels of
+# the frame in shared memory, `score` is in [0, 1], and `attributes` holds per-object
+# results of later stages (`reid`, ...). Stages keep the keys they don't know. The
+# functional syntax is needed because `class` is a keyword.
+Detection = TypedDict(
+    "Detection",
+    {
+        "id": NotRequired[str],
+        "class": str,
+        "score": float,
+        "bbox": list[float],
+        "attributes": NotRequired[dict[str, Any]],
+    },
+)
+
+
 def _is_uint(value: object) -> bool:
     # bool is a subclass of int, but `true` is not a slot id
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _is_number(value: object) -> TypeGuard[int | float]:
+    # bool is a subclass of int, and JSON has no NaN or infinity
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    )
+
+
+def check_detection(value: object) -> Detection:
+    """Returns `value` typed as a Detection, or raises ProtocolError.
+
+    The messages are the ones of `vpipe_cli::protocol` in Rust: both are tested on
+    `tests/fixtures/detections.json`.
+    """
+    if not isinstance(value, dict):
+        raise ProtocolError("not a JSON object")
+    if not isinstance(value.get("class"), str):
+        raise ProtocolError("class is missing or not a string")
+    score = value.get("score")
+    if not (_is_number(score) and 0 <= score <= 1):
+        raise ProtocolError("score is missing or not a number between 0 and 1")
+    bbox = value.get("bbox")
+    if not (
+        isinstance(bbox, list)
+        and len(bbox) == 4
+        and all(_is_number(n) for n in bbox)
+        and bbox[0] <= bbox[2]
+        and bbox[1] <= bbox[3]
+    ):
+        raise ProtocolError(
+            "bbox must be [x1, y1, x2, y2], numbers with x1 <= x2 and y1 <= y2"
+        )
+    if "id" in value and not isinstance(value["id"], str):
+        raise ProtocolError("id is not a string")
+    if "attributes" in value and not isinstance(value["attributes"], dict):
+        raise ProtocolError("attributes is not an object")
+    return cast(Detection, value)
 
 
 def check_line(meta: dict[str, Any]) -> None:
