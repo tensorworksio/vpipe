@@ -14,7 +14,7 @@ This file defines the architecture rules, tooling, formatting, typing and testin
 | `python/vpipe/` | Python | Plugin SDK (`VPipePlugin`, `tensor_bridge`), type stub `_core.pyi` | [README](./python/vpipe/README.md) |
 | `python/vpipe/plugins/` | Python | Official Tinygrad ONNX plugins (`vpipe-detect`), one console script each | [README](./python/vpipe/plugins/README.md) |
 | `examples/plugin-template/` | Python | A plugin as a project of its own, which users copy out of the repository. Formatted and type-checked with the rest; `tests/integration/` installs a copy with `uv tool install` | [README](./examples/plugin-template/README.md) |
-| `tests/` | Python | `pytest` tests: `unit/` (fast, no binary needed) and `integration/` (whole pipelines). `conftest.py` provides the `shm_name` / `arena` fixtures to both | — |
+| `tests/` | Python | `pytest` tests: `unit/` (fast, no binary needed) and `integration/` (whole pipelines). `fixtures/` holds protocol cases that the Rust tests read too. `conftest.py` provides the `shm_name` / `arena` fixtures to both | — |
 | `install.sh` | Bash | Installs the requirements (after asking) and the `vpipe-*` tools into `<prefix>/bin`; `--dev` sets up a development environment, `--check` only reports. Must run on macOS's bash 3.2 | [README](./README.md#install-script) |
 | `tasks/` | Python | invoke tasks: `dev.py` (format, lint, type-check, build, test), `shm.py` (`shm-status`) | [§4](#4-task-runner-tasks) |
 | `Cargo.toml` | — | Rust workspace and shared dependency versions | — |
@@ -160,7 +160,8 @@ Run the unit tests with `uv run invoke test` and the integration tests with `uv 
 
 1. Both headers must stay exactly **64 bytes**. Adjust `_padding` to compensate, and bump `LAYOUT_VERSION` in `crates/libvpipe-shm` on any binary layout change.
 2. Update the layout table and the diagrams in `crates/libvpipe-shm/README.md`, and the schema in the root `README.md`.
-3. Bump `vpipe_version` in the protocol, then rebuild both Python and the CLI (`uv run invoke build`). Mixing old and new builds corrupts memory.
+3. On a breaking change (any binary layout change, or a JSONL field that changes meaning or disappears), bump `vpipe_version` in the protocol, then rebuild both Python and the CLI (`uv run invoke build`). Mixing old and new layouts corrupts memory. A new **optional** JSONL field keeps the version, since stages pass unknown fields through: add it when the first stage that writes it lands.
+4. A field read by both languages is checked by both: `python/vpipe/protocol.py` and `crates/vpipe-cli/src/protocol.rs` (e.g. `check_detection` / `Detection::from_value`). Give them the same error messages, and add cases to `tests/fixtures/`, which both test suites read.
 
 ### Changing the Python binding
 

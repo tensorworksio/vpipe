@@ -1,0 +1,32 @@
+{
+  "valid": [
+    {"class": "person", "score": 0.94, "bbox": [120, 80, 240, 510]},
+    {
+      "id": "det_0",
+      "class": "car",
+      "score": 1,
+      "bbox": [0.5, 0, 0.5, 10.25],
+      "attributes": {"reid": [0.021, -0.114], "text": "AB-123"},
+      "track_id": 7
+    },
+    {"class": "", "score": 0, "bbox": [0, 0, 0, 0]}
+  ],
+  "invalid": [
+    {"detection": [0, 0, 1, 1], "error": "not a JSON object"},
+    {"detection": {"score": 0.5, "bbox": [0, 0, 1, 1]}, "error": "class is missing or not a string"},
+    {"detection": {"class": 3, "score": 0.5, "bbox": [0, 0, 1, 1]}, "error": "class is missing or not a string"},
+    {"detection": {"class": "a", "bbox": [0, 0, 1, 1]}, "error": "score is missing or not a number between 0 and 1"},
+    {"detection": {"class": "a", "score": "0.5", "bbox": [0, 0, 1, 1]}, "error": "score is missing or not a number between 0 and 1"},
+    {"detection": {"class": "a", "score": true, "bbox": [0, 0, 1, 1]}, "error": "score is missing or not a number between 0 and 1"},
+    {"detection": {"class": "a", "score": 1.5, "bbox": [0, 0, 1, 1]}, "error": "score is missing or not a number between 0 and 1"},
+    {"detection": {"class": "a", "score": -0.1, "bbox": [0, 0, 1, 1]}, "error": "score is missing or not a number between 0 and 1"},
+    {"detection": {"class": "a", "score": 0.5}, "error": "bbox must be [x1, y1, x2, y2], numbers with x1 <= x2 and y1 <= y2"},
+    {"detection": {"class": "a", "score": 0.5, "bbox": [0, 0, 1]}, "error": "bbox must be [x1, y1, x2, y2], numbers with x1 <= x2 and y1 <= y2"},
+    {"detection": {"class": "a", "score": 0.5, "bbox": [0, 0, 1, "1"]}, "error": "bbox must be [x1, y1, x2, y2], numbers with x1 <= x2 and y1 <= y2"},
+    {"detection": {"class": "a", "score": 0.5, "bbox": [0, 0, 1, true]}, "error": "bbox must be [x1, y1, x2, y2], numbers with x1 <= x2 and y1 <= y2"},
+    {"detection": {"class": "a", "score": 0.5, "bbox": [2, 0, 1, 1]}, "error": "bbox must be [x1, y1, x2, y2], numbers with x1 <= x2 and y1 <= y2"},
+    {"detection": {"class": "a", "score": 0.5, "bbox": [0, 2, 1, 1]}, "error": "bbox must be [x1, y1, x2, y2], numbers with x1 <= x2 and y1 <= y2"},
+    {"detection": {"id": 0, "class": "a", "score": 0.5, "bbox": [0, 0, 1, 1]}, "error": "id is not a string"},
+    {"detection": {"class": "a", "score": 0.5, "bbox": [0, 0, 1, 1], "attributes": []}, "error": "attributes is not an object"}
+  ]
+}

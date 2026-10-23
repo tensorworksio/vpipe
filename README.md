@@ -458,10 +458,12 @@ One line = one frame = one JSON object, ending with `\n`.
 | `timestamp_ns` | Recommended | Capture time in nanoseconds |
 | `vpipe_version` | Recommended | Protocol version. `1.1` added the arena header (`LAYOUT_VERSION` 1): 1.0 and 1.1 stages can't share an arena |
 | `memory.type`, `dtype`, `layout`, `color` | Recommended | Describe the pixel buffer. Only `posix_shm` / `uint8` / `HWC` / `RGB` exist today |
-| `detections[]` | Optional | Results added by plugins. Each one has `class`, `score` and `bbox` as `[x1, y1, x2, y2]`, plus free-form `attributes`. A `bbox` is always in **pixels of the frame in shared memory** (`memory.shape`), whatever size a model resized it to: a plugin maps its boxes back (`Letterbox.to_frame`), so the next stages can crop and draw without knowing what another stage did |
+| `detections[]` | Optional | Results added by plugins. Each one has a `class` (string), a `score` in [0, 1] and a `bbox` as `[x1, y1, x2, y2]` with `x1 <= x2` and `y1 <= y2`, plus an optional `id` (string, unique in the line) and optional free-form `attributes` (an object). A `bbox` is always in **pixels of the frame in shared memory** (`memory.shape`), whatever size a model resized it to: a plugin maps its boxes back (`Letterbox.to_frame`), so the next stages can crop and draw without knowing what another stage did. `vpipe.check_detection` (Python) and `vpipe_cli::protocol::Detection` (Rust) check an entry, with the same rules |
 | `errors[]` | Optional | Added by a Python plugin that failed on this frame and passed it on: `{"stage": "MyPlugin", "error": "RuntimeError: ..."}`. See [When a line fails](./python/vpipe/README.md#when-a-line-fails) |
 
 Stages must **pass through every field they don't know**, so that plugins from different authors can be combined.
+
+The schema grows with the stages that produce its fields: a field is added when the first stage that writes it is, such as `track_id` with a tracker or `attributes.text` with OCR. A new optional field keeps `vpipe_version`, since older stages pass it through. Only a breaking change (a new binary layout, or a field that changes meaning or disappears) bumps it.
 
 Python plugins check each line before reading its frame: a missing `memory` field, another `vpipe_version`, or a pixel format other than `posix_shm` / `uint8` / `HWC` / `RGB` raises `vpipe.ProtocolError`. See the [SDK README](./python/vpipe/README.md#which-lines-are-accepted).
 

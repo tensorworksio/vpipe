@@ -1,8 +1,10 @@
+from pathlib import Path
 from typing import Any
 
+import orjson
 import pytest
 
-from vpipe import VPIPE_VERSION, ProtocolError
+from vpipe import VPIPE_VERSION, ProtocolError, check_detection
 from vpipe.protocol import check_line
 
 
@@ -70,3 +72,25 @@ def test_bad_memory_fields_are_rejected(memory: dict[str, Any], error: str) -> N
 def test_unknown_pixel_formats_are_rejected(field: str, value: str) -> None:
     with pytest.raises(ProtocolError, match=f"memory.{field} '{value}'"):
         check_line(_line(**{field: value}))
+
+
+# Shared with the Rust tests (crates/vpipe-cli/src/protocol.rs)
+DETECTIONS = orjson.loads(
+    (Path(__file__).parents[1] / "fixtures" / "detections.json").read_bytes()
+)
+
+
+@pytest.mark.parametrize("detection", DETECTIONS["valid"])
+def test_valid_detections_are_accepted(detection: dict[str, Any]) -> None:
+    assert check_detection(detection) is detection
+
+
+@pytest.mark.parametrize(
+    "case", DETECTIONS["invalid"], ids=lambda case: str(case["detection"])
+)
+def test_invalid_detections_are_rejected_with_the_rust_message(
+    case: dict[str, Any],
+) -> None:
+    with pytest.raises(ProtocolError) as error:
+        check_detection(case["detection"])
+    assert str(error.value) == case["error"]
