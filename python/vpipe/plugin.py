@@ -1,7 +1,9 @@
+import argparse
 import os
 import sys
 import traceback
-from typing import Any, BinaryIO, Literal
+from collections.abc import Sequence
+from typing import Any, BinaryIO, Literal, TypeVar, get_args
 
 import numpy as np
 import numpy.typing as npt
@@ -13,6 +15,7 @@ from .protocol import ProtocolError, check_line
 Frame = npt.NDArray[np.uint8]
 Meta = dict[str, Any]
 OnError = Literal["pass", "drop", "raise"]
+P = TypeVar("P", bound="VPipePlugin")
 
 
 class VPipePlugin:
@@ -27,6 +30,49 @@ class VPipePlugin:
     def __init__(self) -> None:
         self._arenas: dict[str, PyShmArena] = {}
         self._failed_lines = 0
+
+    @classmethod
+    def add_arguments(cls, parser: argparse.ArgumentParser) -> None:
+        """Override to add the plugin's own command-line options.
+
+        Read them back in `from_args`. By convention, a model plugin takes its model
+        as `--onnx PATH`.
+        """
+
+    @classmethod
+    def from_args(cls: type[P], args: argparse.Namespace) -> P:
+        """Override to build the plugin from its parsed options. Calls `cls()`."""
+        return cls()
+
+    @classmethod
+    def from_argv(cls: type[P], argv: Sequence[str] | None = None) -> P:
+        """Builds the plugin from a command line (`sys.argv[1:]` by default).
+
+        Every plugin gets `--on-error`, plus the options of `add_arguments`. The
+        class docstring is the description shown by `--help`.
+        """
+        parser = argparse.ArgumentParser(description=cls.__doc__)
+        parser.add_argument(
+            "--on-error",
+            choices=get_args(OnError),
+            default=cls.on_error,
+            help="what to do with a line that fails: pass it on with an error, "
+            "drop it, or stop (default: %(default)s)",
+        )
+        cls.add_arguments(parser)
+        args = parser.parse_args(argv)
+        plugin = cls.from_args(args)
+        plugin.on_error = args.on_error
+        return plugin
+
+    @classmethod
+    def main(cls, argv: Sequence[str] | None = None) -> None:
+        """Parses the command line, then runs the plugin.
+
+        The entry point of a plugin: call `MyPlugin.main()` at the end of a script,
+        or point a console script at it (`vpipe-my = "my_module:MyPlugin.main"`).
+        """
+        cls.from_argv(argv).run()
 
     def _arena(self, shm_name: str) -> PyShmArena:
         # Opens and mmaps the arena only once, on the first frame

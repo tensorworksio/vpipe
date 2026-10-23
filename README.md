@@ -161,7 +161,7 @@ class MeanPlugin(VPipePlugin):
 
 
 if __name__ == "__main__":
-    MeanPlugin().run()
+    MeanPlugin.main()
 ```
 
 **2. Run it.** `vpipe-source` generates 20 frames with ffmpeg, where every pixel of frame N has the value N:
@@ -414,6 +414,8 @@ from vpipe import VPipePlugin
 
 
 class MyPlugin(VPipePlugin):
+    """Shown by --help."""
+
     def process_frame(self, frame, meta):
         # frame: np.ndarray (H, W, C) uint8 that points straight into the shared arena. Read it, never write to it.
         meta.setdefault("detections", []).append({"class": "thing", "score": 1.0, "bbox": [0, 0, 10, 10]})
@@ -421,10 +423,10 @@ class MyPlugin(VPipePlugin):
 
 
 if __name__ == "__main__":
-    MyPlugin().run()
+    MyPlugin.main()
 ```
 
-`run()` handles reading `stdin`, parsing with `orjson`, mapping the arena, and protecting `stdout` so that a stray `print()` can't corrupt the stream. See [`python/vpipe/README.md`](./python/vpipe/README.md) for the internals and a Tinygrad/ONNX example.
+`main()` parses the command line (`--help`, `--on-error`, and your own options), then `run()` handles reading `stdin`, checking and parsing each line, mapping the arena, and protecting `stdout` so that a stray `print()` can't corrupt the stream. Return `None` from `process_frame` to drop a frame. An exception doesn't stop the pipeline: by default the line goes on with an `errors` entry. See [`python/vpipe/README.md`](./python/vpipe/README.md) for the internals and a Tinygrad/ONNX example.
 
 To ship a plugin from **your own repository**, depend on `vpipe` and declare a console script. The command is then available on the `PATH` like any other stage:
 
@@ -433,7 +435,7 @@ To ship a plugin from **your own repository**, depend on `vpipe` and declare a c
 dependencies = ["vpipe"]
 
 [project.scripts]
-vpipe-depth = "my_plugin:main"
+vpipe-depth = "my_plugin:MyPlugin.main"
 ```
 
 ---

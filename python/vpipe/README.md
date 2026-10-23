@@ -112,7 +112,7 @@ Accessing a frame costs a pointer lookup: no system call and no memory copy. Two
 
 ## Writing a plugin
 
-Subclass `VPipePlugin`, override `process_frame`, call `run()`:
+Subclass `VPipePlugin`, override `process_frame`, and call `main()`:
 
 ```python
 #!/usr/bin/env python3
@@ -124,14 +124,18 @@ from vpipe import VPipePlugin
 
 
 class BrightnessPlugin(VPipePlugin):
+    """Adds the mean brightness of each frame."""
+
     def process_frame(self, frame: np.ndarray, meta: dict[str, Any]) -> dict[str, Any]:
         meta["brightness"] = float(frame.mean())
         return meta
 
 
 if __name__ == "__main__":
-    BrightnessPlugin().run()
+    BrightnessPlugin.main()
 ```
+
+`main()` parses the command line, builds the plugin and calls `run()`. `BrightnessPlugin().run()` also works, without the command-line options.
 
 ### The `process_frame` contract
 
@@ -143,11 +147,47 @@ if __name__ == "__main__":
 | **logging** | `print()` and `logging` are safe. They go to `stderr`. |
 | **slots** | Don't call `release_slot`. The sink releases the frames you pass on, and the SDK the ones you drop. |
 
+### Command-line options
+
+Every plugin started with `main()` gets `--help` (which shows the class docstring) and `--on-error pass|drop|raise` (see [When a line fails](#when-a-line-fails)). To add options, override two class methods: `add_arguments` declares them on an `argparse` parser, and `from_args` builds the plugin from the parsed values.
+
+```python
+class ThresholdPlugin(VPipePlugin):
+    """Keeps the frames brighter than a threshold."""
+
+    def __init__(self, threshold: float) -> None:
+        super().__init__()
+        self.threshold = threshold
+
+    @classmethod
+    def add_arguments(cls, parser: argparse.ArgumentParser) -> None:
+        parser.add_argument("--threshold", type=float, default=128.0)
+
+    @classmethod
+    def from_args(cls, args: argparse.Namespace) -> "ThresholdPlugin":
+        return cls(args.threshold)
+
+    def process_frame(self, frame: np.ndarray, meta: dict[str, Any]) -> dict[str, Any] | None:
+        return meta if frame.mean() > self.threshold else None
+```
+
+```bash
+... | python threshold.py --threshold 100 --on-error drop | vpipe-sink
+```
+
+`from_argv(argv)` does the same as `main()` without running the plugin, which is handy in tests.
+
+Conventions, so that every plugin takes the same flags:
+
+- A model plugin takes its model as `--onnx PATH`.
+- The Tinygrad device isn't a flag: Tinygrad reads it from the `DEV` environment variable (`DEV=CUDA`, `DEV=METAL`, `DEV=CPU`, …), and picks the best available one when it's unset.
+
 ### Running a model with Tinygrad (sketch)
 
 Models are ONNX files, run through Tinygrad so the same plugin works on CUDA, Metal, AMD, OpenCL or CPU. Kernels are compiled on the first frame and cached. With `@TinyJit`, later frames replay the compiled kernels without going through the Python graph again.
 
 ```python
+import argparse
 from typing import Any
 
 import numpy as np
@@ -158,9 +198,19 @@ from vpipe import VPipePlugin
 
 
 class ReIDPlugin(VPipePlugin):
+    """Adds a Re-ID embedding to every person."""
+
     def __init__(self, model_path: str) -> None:
         super().__init__()
-        self.runner = OnnxRunner(model_path)
+        self.runner = OnnxRunner(model_path)  # loaded once, not on every frame
+
+    @classmethod
+    def add_arguments(cls, parser: argparse.ArgumentParser) -> None:
+        parser.add_argument("--onnx", required=True, help="Re-ID model")
+
+    @classmethod
+    def from_args(cls, args: argparse.Namespace) -> "ReIDPlugin":
+        return cls(args.onnx)
 
     def process_frame(self, frame: np.ndarray, meta: dict[str, Any]) -> dict[str, Any]:
         for det in meta.get("detections", []):
@@ -172,6 +222,10 @@ class ReIDPlugin(VPipePlugin):
             emb = next(iter(self.runner({"input": inp}).values()))
             det.setdefault("attributes", {})["reid"] = emb.numpy().ravel().tolist()
         return meta
+
+
+if __name__ == "__main__":
+    ReIDPlugin.main()
 ```
 
 `preprocess` stands for model-specific code (resize, normalization, NCHW layout). The planned `tensor_bridge.py` will build a Tinygrad tensor straight from the shared-memory address (`Tensor.from_blob`) to skip the NumPy step.
@@ -184,7 +238,7 @@ name = "vpipe-plugin-brightness"
 dependencies = ["vpipe"]
 
 [project.scripts]
-vpipe-brightness = "vpipe_plugin_brightness:main"
+vpipe-brightness = "vpipe_plugin_brightness:BrightnessPlugin.main"
 ```
 
 After `uv tool install .` (or `pip install`), the `vpipe-brightness` command can go anywhere in a pipeline:

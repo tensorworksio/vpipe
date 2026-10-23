@@ -47,8 +47,6 @@ import os, time
 from vpipe import VPipePlugin
 
 class TestPlugin(VPipePlugin):
-    on_error = os.environ.get("PLUGIN_ON_ERROR", "pass")
-
     def __init__(self):
         super().__init__()
         self.delay = float(os.environ.get("PLUGIN_DELAY", "0"))
@@ -64,7 +62,7 @@ class TestPlugin(VPipePlugin):
         meta["plugin"] = {"mean": float(frame.mean()), "shape": list(frame.shape)}
         return meta
 
-TestPlugin().run()
+TestPlugin.main()
 """
 
 
@@ -284,8 +282,8 @@ def test_a_crashing_plugin_does_not_leak_the_arena(
     lines, codes, pipeline = run_pipeline(
         tmp_path,
         [src],
-        [plugin, [SINK]],
-        env={"PLUGIN_CRASH_AFTER": "5", "PLUGIN_ON_ERROR": "raise"},
+        [plugin + ["--on-error", "raise"], [SINK]],
+        env={"PLUGIN_CRASH_AFTER": "5"},
     )
 
     assert len(lines) == 5

@@ -168,7 +168,8 @@ Run the unit tests with `uv run invoke test` and the integration tests with `uv 
 1. Subclass `vpipe.VPipePlugin` and override `process_frame(frame, meta) -> meta`.
 2. Never write to `frame`. Add results to `meta` (`detections`, `attributes`). Return `None` to drop a frame: the SDK releases its slot. Never call `release_slot` from a plugin.
 3. Load the ONNX model once, in `__init__`, not on every frame.
-4. Expose it as a console script in `[project.scripts]` of `pyproject.toml`.
+4. Add its options with `add_arguments` / `from_args` (the model is `--onnx PATH`; the device comes from Tinygrad's `DEV` variable, not a flag), and give the class a docstring: `--help` shows it.
+5. Expose `MyPlugin.main` as a console script in `[project.scripts]` of `pyproject.toml`.
 
 ---
 
