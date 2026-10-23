@@ -10,7 +10,7 @@ This file defines the architecture rules, tooling, formatting, typing and testin
 | :--- | :--- | :--- | :--- |
 | `crates/libvpipe-shm/` | Rust | Ring buffer in shared memory (`shm_dir()`), `SlotHeader`, atomic `ref_count` | [README](./crates/libvpipe-shm/README.md) |
 | `crates/vpipe-py/` | Rust (PyO3) | Native Python module `vpipe._core` | [README](./crates/vpipe-py/README.md) |
-| `crates/vpipe-cli/` | Rust | CLI binaries (`src/bin/`): `vpipe-source`, `vpipe-sink`, later `vpipe-tee`, `vpipe-join` | [README](./crates/vpipe-cli/README.md) |
+| `crates/vpipe-cli/` | Rust | CLI binaries (`src/bin/`): `vpipe-source`, `vpipe-stats`, `vpipe-sink`, later `vpipe-tee`, `vpipe-join` | [README](./crates/vpipe-cli/README.md) |
 | `python/vpipe/` | Python | Plugin SDK (`VPipePlugin`), type stub `_core.pyi`, later the official plugins | [README](./python/vpipe/README.md) |
 | `tests/` | Python | `pytest` tests: `unit/` (fast, no binary needed) and `integration/` (whole pipelines). `conftest.py` provides the `shm_name` / `arena` fixtures to both | — |
 | `install.sh` | Bash | Installs the requirements (after asking) and the `vpipe-*` tools into `<prefix>/bin`; `--dev` sets up a development environment, `--check` only reports. Must run on macOS's bash 3.2 | [README](./README.md#install-script) |

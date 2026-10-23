@@ -13,7 +13,7 @@ vpipe-source --rtsp rtsp://cam1 --pool-size 32 \
 The trick: only a small **JSON line** (~300 bytes per frame) travels through the pipe. The pixels stay in a pre-allocated **ring buffer in shared memory** (`/dev/shm` on Linux) that each stage reads directly through `mmap`. Because the pipe carries plain text, any Unix tool (`jq`, `grep`, `tee`, `pv`, `awk`) can sit in the middle of a 4K video pipeline.
 
 > [!NOTE]
-> VPipe is at an early prototype stage. The shared-memory core, the Python SDK, `vpipe-source` and `vpipe-sink` work today. `vpipe-tee`, `vpipe-join` and the ONNX plugins (`vpipe-detect`, `vpipe-reid`, `vpipe-ocr`) are **planned**. See [Project status](#project-status). Commands that use planned tools show the target syntax, and their flags may still change.
+> VPipe is at an early prototype stage. The shared-memory core, the Python SDK, `vpipe-source`, `vpipe-stats` and `vpipe-sink` work today. `vpipe-tee`, `vpipe-join` and the ONNX plugins (`vpipe-detect`, `vpipe-reid`, `vpipe-ocr`) are **planned**. See [Project status](#project-status). Commands that use planned tools show the target syntax, and their flags may still change.
 
 ---
 
@@ -81,6 +81,7 @@ Since slots are never freed and re-allocated, the kernel does no per-frame work 
 | [`VPipePlugin`](./python/vpipe/README.md) | Python | ✅ Available | Base class for plugins: stdio loop, stdout protection, zero-copy frame view |
 | [`vpipe-sink`](./crates/vpipe-cli/README.md) | Rust | ✅ Available | Releases slots, passes JSONL through |
 | [`vpipe-source`](./crates/vpipe-cli/README.md#vpipe-source) | Rust | ✅ Available | Decodes video/RTSP/webcam (through ffmpeg) into shared memory |
+| [`vpipe-stats`](./crates/vpipe-cli/README.md#vpipe-stats) | Rust | ✅ Available | Pass-through probe: frame rate, latency, dropped frames and pool occupancy on `stderr` |
 | `vpipe-tee` / `vpipe-join` | Rust | 🚧 Planned | Fan-out and merge for parallel branches (MIMO) |
 | `vpipe-detect` / `vpipe-reid` / `vpipe-ocr` | Python / Tinygrad | 🚧 Planned | Official ONNX plugins |
 | [Tinygrad tensor bridge](./python/vpipe/README.md#from-frames-to-tinygrad-tensors-vpipetensor_bridge) | Python | ✅ Available | Shared memory → `tinygrad.Tensor`, plus ROI crops and model-input helpers |
@@ -383,13 +384,17 @@ lsof "$TMPDIR"/vpipe_cam1                        # processes that map it
 vmmap <pid> | grep vpipe                         # the mapping in one process
 ```
 
-**Throughput and latency.** `timestamp_ns` is the capture time, so the delay at the end of the pipeline is `now - timestamp_ns`. To count frames per second, put [`pv`](https://www.ivarch.com/programs/pv.shtml) (`apt install pv`) anywhere in the pipe: it counts lines.
+**Throughput and latency.** Put [`vpipe-stats`](./crates/vpipe-cli/README.md#vpipe-stats) anywhere in the pipe, as many times as you like: it passes the lines through unchanged and reports every second, on `stderr`, the frame rate, the latency (now − `timestamp_ns`, the capture time), the frames dropped before that point and the busy slots. Two of them around a plugin show whether frames wait in front of it:
 
 ```bash
-vpipe-source --rtsp rtsp://cam1/stream | plugin | vpipe-sink \
-  | jq -c '{frame_id, latency_ms: ((now * 1e9 - .timestamp_ns) / 1e6 | floor)}'
+vpipe-source --rtsp rtsp://cam1/stream \
+  | vpipe-stats --name src | plugin | vpipe-stats --name det \
+  | vpipe-sink > /dev/null
+```
 
-vpipe-source --video test.mp4 | pv -l -r -N fps | plugin | vpipe-sink > /dev/null
+```text
+vpipe-stats[src]: 10.0 fps | latency p50 0.1 ms, max 0.2 ms | 15 dropped | pool 4/4
+vpipe-stats[det]: 10.0 fps | latency p50 348 ms, max 349 ms | 15 dropped | pool 4/4
 ```
 
 `vpipe-source` also prints a summary on `stderr` when it stops: frames streamed and frames dropped (in `--on-full drop` mode).
@@ -504,7 +509,7 @@ vpipe/
 ├── crates/
 │   ├── libvpipe-shm/     # Shared-memory ring buffer + atomic ref counting
 │   ├── vpipe-py/         # PyO3 binding, compiled into vpipe._core
-│   └── vpipe-cli/        # Unix CLI binaries (vpipe-source, vpipe-sink, ...)
+│   └── vpipe-cli/        # Unix CLI binaries (vpipe-source, vpipe-stats, vpipe-sink, ...)
 ├── python/vpipe/         # Python SDK (VPipePlugin) and, later, the official plugins
 └── tests/
     ├── unit/             # Python unit tests (SDK, binding, tasks)
@@ -534,7 +539,7 @@ uv run invoke integration     # build, then run whole pipelines (needs ffmpeg)
 uv run invoke check           # what CI runs: formatting check, clippy, mypy, build, all tests
 ```
 
-The **unit tests** (`tests/unit/`) need no binary and run in under a second. The **integration tests** (`tests/integration/`) run real pipelines made of the release binaries and a real `VPipePlugin` script: ffmpeg generates every input on the fly (synthetic `lavfi` streams and a small video file), so no test media is needed. The frames go through `vpipe-source | plugin | vpipe-sink`, with checks on the pixels the plugin reads. They also cover a slow plugin (blocking and drop modes), two sources feeding one plugin, a plugin that crashes, Ctrl+C on a live pipeline, and the [webcam pipeline](#quick-start-works-today) on a camera-like stream (paced, scaled to 1280×720 and resampled to 15 fps). Every test also checks that no arena file is left behind.
+The **unit tests** (`tests/unit/`) need no binary and run in under a second. The **integration tests** (`tests/integration/`) run real pipelines made of the release binaries and a real `VPipePlugin` script: ffmpeg generates every input on the fly (synthetic `lavfi` streams and a small video file), so no test media is needed. The frames go through `vpipe-source | plugin | vpipe-sink`, with checks on the pixels the plugin reads. They also cover a slow plugin (blocking and drop modes), two sources feeding one plugin, a plugin that crashes, Ctrl+C on a live pipeline, the latency measured by `vpipe-stats` in front of and behind a slow plugin, and the [webcam pipeline](#quick-start-works-today) on a camera-like stream (paced, scaled to 1280×720 and resampled to 15 fps). Every test also checks that no arena file is left behind.
 
 ## License
 

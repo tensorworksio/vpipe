@@ -16,7 +16,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 INSTALL = ROOT / "install.sh"
-TOOLS = ["vpipe-sink", "vpipe-source"]
+TOOLS = ["vpipe-sink", "vpipe-source", "vpipe-stats"]
 
 # Real tools the script uses, linked into the sandbox
 REAL = ["bash", "env", "dirname", "basename", "head", "awk", "id", "mkdir"]
@@ -177,7 +177,10 @@ def test_install_builds_and_copies_the_tools(sandbox: Sandbox, tmp_path: Path) -
     assert "cargo build --release --locked --package vpipe-cli" in sandbox.calls()
     for tool in TOOLS:
         assert os.access(prefix / "bin" / tool, os.X_OK)
-    assert f"Installed vpipe-sink vpipe-source into {prefix}/bin." in result.stdout
+    assert (
+        f"Installed vpipe-sink vpipe-source vpipe-stats into {prefix}/bin."
+        in result.stdout
+    )
     assert f'export PATH="{prefix}/bin:$PATH"' in result.stdout
     # Nothing was missing, so nothing was installed system-wide
     assert not any(call.startswith(("apt-get", "sudo")) for call in sandbox.calls())
@@ -247,4 +250,4 @@ def test_uninstall_removes_only_the_vpipe_tools(
 
     assert result.returncode == 0
     assert sorted(p.name for p in bin_dir.iterdir()) == ["other-tool"]
-    assert f"Removed 2 tool(s) from {bin_dir}." in result.stdout
+    assert f"Removed {len(TOOLS)} tool(s) from {bin_dir}." in result.stdout
