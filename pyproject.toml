@@ -7,11 +7,12 @@ name = "vpipe"
 version = "0.1.0"
 description = "Zero-Copy Unix Video Pipeline with Shared Memory & Tinygrad ONNX"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.12"  # numpy 2.5
 dependencies = [
     "orjson>=3.10",
     "numpy>=1.26",
-    "tinygrad",
+    # The tensor bridge relies on Tinygrad internals: raise the bound after testing
+    "tinygrad>=0.14,<0.15",
 ]
 
 [dependency-groups]
@@ -31,7 +32,7 @@ module-name = "vpipe._core"
 
 [tool.black]
 line-length = 88
-target-version = ["py310", "py311", "py312"]
+target-version = ["py312", "py313", "py314"]
 
 [tool.isort]
 profile = "black"
@@ -39,7 +40,7 @@ line_length = 88
 known_first_party = ["vpipe"]
 
 [tool.mypy]
-python_version = "3.10"
+python_version = "3.12"
 strict = true
 ignore_missing_imports = true
 mypy_path = "python"
