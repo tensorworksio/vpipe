@@ -13,7 +13,7 @@ vpipe-source --rtsp rtsp://cam1 --pool-size 32 \
 The trick: only a small **JSON line** (~300 bytes per frame) travels through the pipe. The pixels stay in a pre-allocated **ring buffer in shared memory** (`/dev/shm` on Linux) that each stage reads directly through `mmap`. Because the pipe carries plain text, any Unix tool (`jq`, `grep`, `tee`, `pv`, `awk`) can sit in the middle of a 4K video pipeline.
 
 > [!NOTE]
-> VPipe is at an early prototype stage. The shared-memory core, the Python SDK, `vpipe-source`, `vpipe-stats` and `vpipe-sink` work today. `vpipe-tee`, `vpipe-join` and the ONNX plugins (`vpipe-detect`, `vpipe-reid`, `vpipe-ocr`) are **planned**. See [Project status](#project-status). Commands that use planned tools show the target syntax, and their flags may still change.
+> VPipe is at an early prototype stage. The shared-memory core, the Python SDK, `vpipe-source`, `vpipe-detect`, `vpipe-stats` and `vpipe-sink` work today. `vpipe-tee`, `vpipe-join`, `vpipe-reid` and `vpipe-ocr` are **planned**. See [Project status](#project-status). Commands that use planned tools show the target syntax, and their flags may still change.
 
 ---
 
@@ -83,7 +83,8 @@ Since slots are never freed and re-allocated, the kernel does no per-frame work 
 | [`vpipe-source`](./crates/vpipe-cli/README.md#vpipe-source) | Rust | ✅ Available | Decodes video/RTSP/webcam (through ffmpeg) into shared memory |
 | [`vpipe-stats`](./crates/vpipe-cli/README.md#vpipe-stats) | Rust | ✅ Available | Pass-through probe: frame rate, latency, dropped frames and pool occupancy on `stderr` |
 | `vpipe-tee` / `vpipe-join` | Rust | 🚧 Planned | Fan-out and merge for parallel branches (MIMO) |
-| `vpipe-detect` / `vpipe-reid` / `vpipe-ocr` | Python / Tinygrad | 🚧 Planned | Official ONNX plugins |
+| [`vpipe-detect`](./python/vpipe/plugins/README.md#vpipe-detect) | Python / Tinygrad | ✅ Available | Object detection with a YOLOv8 / YOLO11 ONNX model, resized on the GPU |
+| `vpipe-reid` / `vpipe-ocr` | Python / Tinygrad | 🚧 Planned | Re-ID embeddings and text, per detection |
 | [Tinygrad tensor bridge](./python/vpipe/README.md#from-frames-to-tinygrad-tensors-vpipetensor_bridge) | Python | ✅ Available | Shared memory → `tinygrad.Tensor`, plus ROI crops and model-input helpers |
 
 ---
@@ -233,7 +234,18 @@ vpipe-source --device /dev/video0 --width 1280 --height 720 --fps 15 | vpipe-sin
 
 On macOS, use `--device 0` (the first AVFoundation camera). The terminal may ask for camera access the first time. Press Ctrl+C to stop: `vpipe-source` releases the camera and removes its arena.
 
-**4. Use a real video.** Replace the `--lavfi ...` input with `--video your_video.mp4` (add `--realtime` to play it at its native frame rate) or `--rtsp rtsp://...`. See [`vpipe-source`](./crates/vpipe-cli/README.md#vpipe-source) for every option.
+**4. Detect objects.** Put a YOLO model between the source and the sink: an Ultralytics ONNX export, e.g. `yolo export model=yolo11n.pt format=onnx`. `vpipe-detect` runs it on the GPU (Tinygrad picks it; set `DEV=CPU` to force the CPU) and adds a `detections` list to each line, with boxes in the camera's pixels:
+
+```bash
+vpipe-source --device /dev/video0 --width 1280 --height 720 --fps 15 \
+  | uv run vpipe-detect --onnx yolo11n.onnx --classes person \
+  | vpipe-stats --name det \
+  | vpipe-sink | jq -c '[.detections[] | {class, score, bbox}]'
+```
+
+It takes a few seconds to compile the model before the first frame. See [`vpipe-detect`](./python/vpipe/plugins/README.md#vpipe-detect) for its options and the supported models.
+
+**5. Use a real video.** Replace the `--lavfi ...` input with `--video your_video.mp4` (add `--realtime` to play it at its native frame rate) or `--rtsp rtsp://...`. See [`vpipe-source`](./crates/vpipe-cli/README.md#vpipe-source) for every option.
 
 > [!TIP]
 > When the input ends, or on Ctrl+C, `vpipe-source` waits for the pipeline to release its slots, then removes its arena. `ls /dev/shm` (`ls $TMPDIR` on macOS) shows no `vpipe_*` file afterwards. See [Monitoring](#monitoring) to watch a running pipeline.
@@ -315,9 +327,11 @@ The kernel guarantees that a `write()` of at most `PIPE_BUF` bytes to a pipe is 
 ```bash
 ( vpipe-source --rtsp rtsp://cam1 --shm /vpipe_cam1 &
   vpipe-source --rtsp rtsp://cam2 --shm /vpipe_cam2 ) \
-  | vpipe-detect --onnx yolov8n.onnx --batch-size 2 \
+  | vpipe-detect --onnx yolov8n.onnx \
   | vpipe-sink
 ```
+
+`vpipe-detect` runs the frames one at a time, whatever arena they come from. Batching frames from several cameras into one model call is planned.
 
 ### Topology summary
 
@@ -510,7 +524,8 @@ vpipe/
 │   ├── libvpipe-shm/     # Shared-memory ring buffer + atomic ref counting
 │   ├── vpipe-py/         # PyO3 binding, compiled into vpipe._core
 │   └── vpipe-cli/        # Unix CLI binaries (vpipe-source, vpipe-stats, vpipe-sink, ...)
-├── python/vpipe/         # Python SDK (VPipePlugin) and, later, the official plugins
+├── python/vpipe/         # Python SDK (VPipePlugin, tensor bridge)
+│   └── plugins/          # Official plugins (vpipe-detect)
 └── tests/
     ├── unit/             # Python unit tests (SDK, binding, tasks)
     └── integration/      # Whole pipelines: release binaries + a real plugin
@@ -522,6 +537,7 @@ vpipe/
 | `crates/vpipe-py/` | [Zero-copy Rust → Python bridge](./crates/vpipe-py/README.md) |
 | `crates/vpipe-cli/` | [CLI tools and MIMO routing](./crates/vpipe-cli/README.md) |
 | `python/vpipe/` | [Plugin SDK and execution loop](./python/vpipe/README.md) |
+| `python/vpipe/plugins/` | [Official plugins: `vpipe-detect`](./python/vpipe/plugins/README.md) |
 
 ---
 
