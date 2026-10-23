@@ -442,7 +442,7 @@ vpipe-depth = "my_plugin:main"
 1. **`stdout` is JSONL only.** Logs, progress bars and warnings go to `stderr`.
 2. **Never write to the frame.** Plugins enrich the JSON. The pixels are shared and read-only.
 3. **Each reference is released exactly once.** Only the sink (or `vpipe-join` for extra branches) releases. A second release on a free slot is reported as a *double free*.
-4. **Never drop a line before the sink** unless your stage releases the slot itself (see the [warning above](#2-mixing-in-standard-unix-tools)).
+4. **Never drop a line before the sink** unless your stage releases the slot itself (see the [warning above](#2-mixing-in-standard-unix-tools)). A Python plugin drops a frame by returning `None` from `process_frame`, and the SDK releases the slot for it.
 5. **Keep unknown fields.** Pass through everything you don't understand.
 6. **Models are ONNX**, run through Tinygrad (`OnnxRunner` + `@TinyJit`) so the same plugin works on CUDA, Metal, AMD, OpenCL or CPU.
 
