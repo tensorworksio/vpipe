@@ -96,7 +96,7 @@ def test_help_lists_the_options_and_requirements(sandbox: Sandbox) -> None:
     result = sandbox.run("--help")
 
     assert result.returncode == 0
-    for option in ["--prefix", "--dev", "--yes", "--no-deps", "--check"]:
+    for option in ["--prefix", "--plugins", "--dev", "--yes", "--no-deps", "--check"]:
         assert option in result.stdout
     assert "--uninstall" in result.stdout
     assert "Rust 1.95+" in result.stdout
@@ -251,3 +251,50 @@ def test_uninstall_removes_only_the_vpipe_tools(
     assert result.returncode == 0
     assert sorted(p.name for p in bin_dir.iterdir()) == ["other-tool"]
     assert f"Removed {len(TOOLS)} tool(s) from {bin_dir}." in result.stdout
+
+
+def test_plugins_check_uv_and_treat_clang_as_optional(sandbox: Sandbox) -> None:
+    sandbox.remove("clang")
+    result = sandbox.run("--check", "--plugins")
+
+    assert result.returncode == 0
+    assert "[ok]       uv          0.10.2" in result.stdout
+    assert "[optional] clang" in result.stdout
+
+
+def test_plugins_are_installed_with_uv_next_to_the_tools(
+    sandbox: Sandbox, tmp_path: Path
+) -> None:
+    sandbox.stub("uv", 'echo "UV_TOOL_BIN_DIR=$UV_TOOL_BIN_DIR" >> "$0.env"')
+    prefix = tmp_path / "prefix"
+    result = sandbox.run("--plugins", "--prefix", str(prefix))
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    calls = sandbox.calls()
+    # The tools first, then the plugins, rebuilt from this checkout
+    install = f"uv tool install --force --reinstall-package vpipe {ROOT}"
+    assert calls.index(install) > calls.index(
+        "cargo build --release --locked --package vpipe-cli"
+    )
+    env = (sandbox.bin / "uv.env").read_text()
+    assert f"UV_TOOL_BIN_DIR={prefix}/bin" in env
+    assert f"Installed vpipe-detect into {prefix}/bin." in result.stdout
+
+
+def test_without_plugins_uv_is_not_used(sandbox: Sandbox, tmp_path: Path) -> None:
+    result = sandbox.run("--prefix", str(tmp_path / "prefix"))
+
+    assert result.returncode == 0
+    assert not any(call.startswith("uv") for call in sandbox.calls())
+
+
+@pytest.mark.parametrize("installed", [True, False])
+def test_uninstall_removes_the_plugins_installed_with_uv(
+    sandbox: Sandbox, tmp_path: Path, installed: bool
+) -> None:
+    listing = "vpipe v0.1.0\n- vpipe-detect" if installed else "other v1.0"
+    sandbox.stub("uv", f'[ "$1 $2" = "tool list" ] && printf "{listing}\n"; true')
+    result = sandbox.run("--uninstall", "--prefix", str(tmp_path / "prefix"))
+
+    assert result.returncode == 0, result.stderr
+    assert ("uv tool uninstall vpipe" in sandbox.calls()) == installed

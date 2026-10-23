@@ -103,9 +103,10 @@ Since slots are never freed and re-allocated, the kernel does no per-frame work 
 
 ```bash
 git clone <repo-url> vpipe && cd vpipe
-./install.sh          # builds the vpipe-* tools and installs them into ~/.local/bin
-./install.sh --dev    # the same, plus the development environment (Python SDK, dev tools)
-./install.sh --check  # only reports which requirements are installed
+./install.sh            # builds the vpipe-* tools and installs them into ~/.local/bin
+./install.sh --plugins  # the same, plus the official Python plugins (vpipe-detect, ...)
+./install.sh --dev      # the tools, plus the development environment (Python SDK, dev tools)
+./install.sh --check    # only reports which requirements are installed
 ```
 
 The script checks the [requirements](#requirements) first. For each one that is missing, it shows the command it would run and asks before running it: `apt-get` on Linux, Homebrew on macOS, [`rustup`](https://rustup.rs/) for Rust (distribution packages of Rust are too old), and the official installer for `uv`. Then it builds the tools from `Cargo.lock` (`cargo build --release --locked`) and copies them into `<prefix>/bin`.
@@ -113,11 +114,12 @@ The script checks the [requirements](#requirements) first. For each one that is 
 | Option | Effect |
 | :--- | :--- |
 | `--prefix DIR` | Install into `DIR/bin` instead of `~/.local/bin`. A prefix you can't write to, like `/usr/local`, is installed with `sudo` after asking |
+| `--plugins` | Also check `uv` (and offer `clang`), then install the Python plugins (`vpipe-detect`, …) with `uv tool install`. They get their own environment, which `uv` manages (`uv tool dir`), and their commands go into `<prefix>/bin` next to the tools. That prefix must be writable. Run it again after a `git pull` to update them |
 | `--dev` | Also check `uv` (and offer `clang`), then run `uv sync --dev` and `uv run invoke build` |
 | `-y`, `--yes` | Install missing requirements without asking |
 | `--no-deps` | Never install a requirement: stop if one is missing |
 | `--check` | Report the requirements and exit: status 0 when nothing required is missing |
-| `--uninstall` | Remove the `vpipe-*` tools from `<prefix>/bin` (requirements stay installed) |
+| `--uninstall` | Remove the `vpipe-*` tools from `<prefix>/bin`, and the plugins' environment (`uv tool uninstall vpipe`). Requirements stay installed |
 
 Debian and Ubuntu are supported through `apt-get`. On other distributions, the script still checks everything and tells you what to install with your package manager.
 
@@ -238,12 +240,12 @@ On macOS, use `--device 0` (the first AVFoundation camera). The terminal may ask
 
 ```bash
 vpipe-source --device /dev/video0 --width 1280 --height 720 --fps 15 \
-  | uv run vpipe-detect --onnx yolo26n.onnx --classes person \
+  | vpipe-detect --onnx yolo26n.onnx --classes person \
   | vpipe-stats --name det \
   | vpipe-sink | jq -c '[.detections[] | {class, score, bbox}]'
 ```
 
-It takes about half a minute to compile the model before the first frame. See [`vpipe-detect`](./python/vpipe/plugins/README.md#vpipe-detect) for its options and the supported models.
+`vpipe-detect` comes with `./install.sh --plugins` (or run it as `uv run vpipe-detect` in the development environment). It takes about half a minute to compile the model before the first frame. See [`vpipe-detect`](./python/vpipe/plugins/README.md#vpipe-detect) for its options and the supported models.
 
 **5. Use a real video.** Replace the `--lavfi ...` input with `--video your_video.mp4` (add `--realtime` to play it at its native frame rate) or `--rtsp rtsp://...`. See [`vpipe-source`](./crates/vpipe-cli/README.md#vpipe-source) for every option.
 

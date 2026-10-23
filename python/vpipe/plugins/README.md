@@ -8,7 +8,7 @@ Pipeline stages built on the [Python SDK](../README.md). Each one is a `VPipePlu
 | `vpipe-reid` | — | 🚧 Planned | A Re-ID embedding per detection |
 | `vpipe-ocr` | — | 🚧 Planned | Text read inside detections |
 
-In the development environment, run them with `uv run vpipe-detect ...`, or put `.venv/bin` on your `PATH`.
+`./install.sh --plugins` installs them into `~/.local/bin`, next to the `vpipe-*` tools, in an environment of their own managed by `uv`. In the development environment, run them with `uv run vpipe-detect ...`, or put `.venv/bin` on your `PATH`.
 
 ---
 
