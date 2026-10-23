@@ -38,6 +38,19 @@ A stray `printf("Loading model...")` from a C++ library, or a `print()` from you
 
 From then on, any output from any library ends up in the terminal logs, and only valid JSON lines reach the pipe.
 
+Each line is flushed as soon as it is written, so the next stage gets it without delay.
+
+### Stopping
+
+`run()` returns at the end of `stdin`, when the previous stage closes its output. Two other exits are quiet, without a traceback:
+
+| Event | Exit status |
+| :--- | :--- |
+| Ctrl+C (`SIGINT`) | 130 |
+| The next stage exited, so writing to `stdout` fails | 1, with `stdout closed by the next stage, stopping` on `stderr` |
+
+Lines the plugin read but didn't pass on still hold their slots. The source gives up on them after its `--drain-timeout`.
+
 ### How the frame view is built
 
 On the first frame from a given `shm_name`, the plugin opens the arena with `PyShmArena.open(shm_name)` and caches it. It checks that `memory.shape` matches the slot size stored in the arena header (`ValueError` otherwise). For every frame after that:

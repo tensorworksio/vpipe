@@ -1,6 +1,6 @@
 import os
 import sys
-from typing import Any
+from typing import Any, BinaryIO
 
 import numpy as np
 import numpy.typing as npt
@@ -41,12 +41,33 @@ class VPipePlugin:
         """Override in your plugins (e.g. YOLO, Re-ID, OCR)"""
         return meta
 
+    def _log(self, message: str) -> None:
+        print(f"{type(self).__name__}: {message}", file=sys.stderr)
+
     def run(self) -> None:
+        """Processes the JSONL lines of stdin until EOF.
+
+        Ctrl+C exits with status 130, and a closed stdout (the next stage exited)
+        with status 1, both without a traceback.
+        """
         # Protects the JSONL pipe: redirects every standard print() to stderr
         real_stdout_fd = os.dup(1)
         os.dup2(2, 1)
-        pipe_out = os.fdopen(real_stdout_fd, "wb", buffering=0)
+        pipe_out = os.fdopen(real_stdout_fd, "wb")
 
+        try:
+            self._process_lines(pipe_out)
+            pipe_out.close()
+        except KeyboardInterrupt:
+            sys.exit(130)
+        except BrokenPipeError:
+            self._log("stdout closed by the next stage, stopping")
+            # The writer flushes what's left of its buffer at exit: send it to
+            # /dev/null instead of the broken pipe, which would raise again
+            os.dup2(os.open(os.devnull, os.O_WRONLY), real_stdout_fd)
+            sys.exit(1)
+
+    def _process_lines(self, pipe_out: BinaryIO) -> None:
         for raw_line in sys.stdin.buffer:
             if not raw_line.strip():
                 continue
@@ -56,4 +77,7 @@ class VPipePlugin:
             # Runs the plugin logic (read-only access to frame_view)
             updated_meta = self.process_frame(frame_view, meta)
 
+            # A buffered write sends the whole line, even a long one, then the flush
+            # passes it on at once
             pipe_out.write(orjson.dumps(updated_meta) + b"\n")
+            pipe_out.flush()
