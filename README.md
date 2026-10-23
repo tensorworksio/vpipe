@@ -83,7 +83,7 @@ Since slots are never freed and re-allocated, the kernel does no per-frame work 
 | [`vpipe-source`](./crates/vpipe-cli/README.md#vpipe-source) | Rust | ✅ Available | Decodes video/RTSP/webcam (through ffmpeg) into shared memory |
 | `vpipe-tee` / `vpipe-join` | Rust | 🚧 Planned | Fan-out and merge for parallel branches (MIMO) |
 | `vpipe-detect` / `vpipe-reid` / `vpipe-ocr` | Python / Tinygrad | 🚧 Planned | Official ONNX plugins |
-| Tinygrad tensor bridge | Python | 🚧 Planned | Shared memory → `tinygrad.Tensor` via `Tensor.from_blob` |
+| [Tinygrad tensor bridge](./python/vpipe/README.md#from-frames-to-tinygrad-tensors-vpipetensor_bridge) | Python | ✅ Available | Shared memory → `tinygrad.Tensor`, plus ROI crops and model-input helpers |
 
 ---
 
@@ -94,6 +94,7 @@ Since slots are never freed and re-allocated, the kernel does no per-frame work 
 - Linux with `/dev/shm` (any modern distribution), or macOS. See [Linux and macOS](#linux-and-macos)
 - A recent stable Rust toolchain ([`rustup`](https://rustup.rs/), `cargo`). Update it with `rustup update stable`
 - [`ffmpeg`](https://ffmpeg.org/) (with `ffprobe`), used by `vpipe-source` to decode videos
+- `clang`, only to run models on Tinygrad's CPU device (`apt install clang`, or the Xcode command line tools on macOS). GPUs don't need it
 - [`uv`](https://docs.astral.sh/uv/), the Python package manager. It installs Python 3.14 (pinned in `.python-version`) automatically.
 
 ### Build
