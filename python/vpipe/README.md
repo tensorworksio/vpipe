@@ -31,7 +31,13 @@ flowchart TD
     REL --> READ
     DROP -->|"no"| WRITE["real_out.write(orjson.dumps(meta) + newline)"]
     WRITE --> READ
-    READ -->|"EOF"| END["exit"]
+    READ -->|"EOF"| END["exit<br/>(status 1 if any line failed)"]
+    PARSE -->|"error"| FAIL{"on_error"}
+    CHECK -->|"ProtocolError"| FAIL
+    PROC -->|"exception"| FAIL
+    FAIL -->|"pass"| ERR["the line as it came in<br/>+ an entry in errors"] --> WRITE
+    FAIL -->|"drop"| REL
+    FAIL -->|"raise"| CRASH["exit 1 with the traceback"]
 ```
 
 ### Why `stdout` is redirected
@@ -44,6 +50,27 @@ A stray `printf("Loading model...")` from a C++ library, or a `print()` from you
 From then on, any output from any library ends up in the terminal logs, and only valid JSON lines reach the pipe.
 
 Each line is flushed as soon as it is written, so the next stage gets it without delay.
+
+### Stopping
+
+### When a line fails
+
+A line fails when it isn't valid JSON, when `check_line()` rejects it, or when `process_frame` raises. The class attribute `on_error` decides what happens next:
+
+| `on_error` | The line | Its slot |
+| :--- | :--- | :--- |
+| `"pass"` *(default)* | Passed on **as it came in**, without the changes `process_frame` made before raising, plus an entry in its `errors` list: `{"stage": "MyPlugin", "error": "RuntimeError: ..."}` | Released by the sink, as usual |
+| `"drop"` | Dropped | Released by the SDK |
+| `"raise"` | The plugin stops with the traceback, exit status 1 | Released by the source's drain timeout |
+
+```python
+class StrictPlugin(VPipePlugin):
+    on_error = "raise"
+```
+
+Each failure is logged on `stderr` with its line number, plus the traceback when `process_frame` raised. A line that isn't a JSON object is always dropped, since it can't be passed on. At the end of `stdin`, the plugin prints `N line(s) failed` and exits with status 1, like `vpipe-sink`.
+
+With `"pass"`, one bad frame or a model error doesn't stop the pipeline, and the next stages can see what went wrong: `jq 'select(.errors)'` lists the failed frames.
 
 ### Stopping
 
