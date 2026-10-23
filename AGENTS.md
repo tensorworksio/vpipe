@@ -13,6 +13,7 @@ This file defines the architecture rules, tooling, formatting, typing and testin
 | `crates/vpipe-cli/` | Rust | CLI binaries (`src/bin/`): `vpipe-source`, `vpipe-stats`, `vpipe-sink`, later `vpipe-tee`, `vpipe-join` | [README](./crates/vpipe-cli/README.md) |
 | `python/vpipe/` | Python | Plugin SDK (`VPipePlugin`, `tensor_bridge`), type stub `_core.pyi` | [README](./python/vpipe/README.md) |
 | `python/vpipe/plugins/` | Python | Official Tinygrad ONNX plugins (`vpipe-detect`), one console script each | [README](./python/vpipe/plugins/README.md) |
+| `examples/plugin-template/` | Python | A plugin as a project of its own, which users copy out of the repository. Formatted and type-checked with the rest; `tests/integration/` installs a copy with `uv tool install` | [README](./examples/plugin-template/README.md) |
 | `tests/` | Python | `pytest` tests: `unit/` (fast, no binary needed) and `integration/` (whole pipelines). `conftest.py` provides the `shm_name` / `arena` fixtures to both | — |
 | `install.sh` | Bash | Installs the requirements (after asking) and the `vpipe-*` tools into `<prefix>/bin`; `--dev` sets up a development environment, `--check` only reports. Must run on macOS's bash 3.2 | [README](./README.md#install-script) |
 | `tasks/` | Python | invoke tasks: `dev.py` (format, lint, type-check, build, test), `shm.py` (`shm-status`) | [§4](#4-task-runner-tasks) |
@@ -88,7 +89,7 @@ uv run invoke                  # default task: fmt, lint, typecheck, build, test
 | `uv run invoke fmt` | `isort` + `black` on Python, `cargo fmt --all` on Rust | ✅ |
 | `uv run invoke fmt --check` | The same, in check mode (prints a diff, fails if anything would change) | — |
 | `uv run invoke lint` | `cargo clippy --workspace --all-targets -- -D warnings`, then `shellcheck install.sh` | — |
-| `uv run invoke typecheck` | `mypy python tests tasks` (strict) | — |
+| `uv run invoke typecheck` | `mypy python tests tasks examples` (strict) | — |
 | `uv run invoke build [--debug]` | `maturin develop --release` (→ `vpipe._core`) + `cargo build --workspace --release` | build outputs |
 | `uv run invoke test` | `cargo test --workspace` + `pytest tests/unit` | — |
 | `uv run invoke integration` | `build`, then `pytest tests/integration`: whole pipelines with the release binaries (needs `ffmpeg`) | build outputs |

@@ -48,7 +48,7 @@ known_first_party = ["vpipe"]
 python_version = "3.12"
 strict = true
 ignore_missing_imports = true
-mypy_path = "python"
+mypy_path = "python:examples/plugin-template/src"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

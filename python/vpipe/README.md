@@ -4,7 +4,8 @@ This package is what plugin authors import. It provides **`VPipePlugin`**, a bas
 
 | File | Content |
 | :--- | :--- |
-| `__init__.py` | Public API: `PyShmArena`, `VPipePlugin`, `ProtocolError`, `VPIPE_VERSION`, `shm_dir`, `shm_path` |
+| `__init__.py` | Public API: `PyShmArena`, `VPipePlugin`, `Frame`, `Meta`, `ProtocolError`, `VPIPE_VERSION`, `shm_dir`, `shm_path` |
+| `py.typed` | Tells type checkers that the package has type annotations |
 | `plugin.py` | `VPipePlugin`: stdio loop, `stdout` protection, zero-copy frame view |
 | `protocol.py` | `check_line()`: checks that a JSONL line points at a frame the SDK can read |
 | `tensor_bridge.py` | `frame_tensor()`, `crop()`, `to_nchw()`, `letterbox()`: frames → `tinygrad.Tensor` model inputs |
@@ -257,6 +258,8 @@ Tinygrad's CPU device needs `clang` to compile its kernels (`apt install clang` 
 
 ### Publishing a plugin from another repository
 
+A plugin is a Python package that depends on `vpipe` and declares its command. [`examples/plugin-template`](../../examples/plugin-template/README.md) is one, ready to copy out of this repository: a `pyproject.toml`, the plugin, and a test.
+
 ```toml
 [project]
 name = "vpipe-plugin-brightness"
@@ -264,9 +267,14 @@ dependencies = ["vpipe"]
 
 [project.scripts]
 vpipe-brightness = "vpipe_plugin_brightness:BrightnessPlugin.main"
+
+[tool.uv.sources]   # vpipe isn't on PyPI yet
+vpipe = { git = "https://github.com/tensorworksio/vpipe" }
 ```
 
-After `uv tool install .` (or `pip install`), the `vpipe-brightness` command can go anywhere in a pipeline:
+`Frame` (the read-only `(H, W, C)` uint8 array) and `Meta` (the line, a `dict`) are exported by `vpipe` for type annotations, and the package ships a `py.typed` marker, so `mypy --strict` checks plugins against the SDK.
+
+After `uv tool install .`, the `vpipe-brightness` command can go anywhere in a pipeline:
 
 ```bash
 vpipe-source --video test.mp4 | vpipe-brightness | vpipe-sink
