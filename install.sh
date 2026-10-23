@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Installs the vpipe command-line tools (vpipe-source, vpipe-sink, ...) from this
-# checkout into <prefix>/bin, and optionally a development environment.
+# checkout into <prefix>/bin, and optionally the Python plugins (vpipe-detect, ...)
+# and a development environment.
 #
 # Missing requirements are installed after asking: system packages with apt
 # (Linux) or Homebrew (macOS), Rust with rustup, uv with its official installer.
@@ -21,6 +22,7 @@ TARGET_DIR="${CARGO_TARGET_DIR:-$REPO/target}"
 
 PREFIX="${HOME}/.local"
 DEV=0
+PLUGINS=0
 YES=0
 NO_DEPS=0
 CHECK=0
@@ -34,15 +36,16 @@ Builds the vpipe command-line tools and installs them into <prefix>/bin.
 
 Options:
   --prefix DIR   install into DIR/bin (default: ~/.local)
+  --plugins      also install the Python plugins (vpipe-detect, ...) with uv
   --dev          also set up a development environment (uv sync --dev, invoke build)
   -y, --yes      install missing requirements without asking
   --no-deps      never install requirements: stop if one is missing
   --check        only report which requirements are installed, change nothing
-  --uninstall    remove the tools installed in <prefix>/bin
+  --uninstall    remove the tools installed in <prefix>/bin, and the plugins
   -h, --help     show this help
 
 Requirements: a C compiler, Rust $RUST_MIN+ and ffmpeg (with ffprobe).
-With --dev, also uv, and optionally clang for Tinygrad's CPU device.
+With --plugins or --dev, also uv, and optionally clang for Tinygrad's CPU device.
 EOF
 }
 
@@ -59,6 +62,7 @@ while (($#)); do
         shift
         ;;
     --prefix=*) PREFIX="${1#--prefix=}" ;;
+    --plugins) PLUGINS=1 ;;
     --dev) DEV=1 ;;
     -y | --yes) YES=1 ;;
     --no-deps) NO_DEPS=1 ;;
@@ -125,6 +129,12 @@ cli_binaries() {
     for entry in "$REPO"/crates/vpipe-cli/src/bin/*; do
         basename "$entry" .rs
     done
+}
+
+# The commands of the Python plugins: the [project.scripts] of pyproject.toml
+plugin_scripts() {
+    awk '/^\[/ { in_scripts = ($0 == "[project.scripts]"); next }
+         in_scripts && /=/ { print $1 }' "$REPO/pyproject.toml"
 }
 
 # --- Platform ---------------------------------------------------------------
@@ -283,9 +293,9 @@ REQUIREMENTS=(
     "rust|Rust|builds the vpipe tools|1"
     "ffmpeg|ffmpeg|decodes videos for vpipe-source|1"
 )
-if ((DEV)); then
+if ((PLUGINS || DEV)); then
     REQUIREMENTS+=(
-        "uv|uv|Python environment and dev tools|1"
+        "uv|uv|Python plugins and dev environment|1"
         "clang|clang|Tinygrad's CPU device (the GPUs don't need it)|0"
     )
 fi
@@ -324,6 +334,10 @@ uninstall() {
         fi
     done
     echo "Removed $removed tool(s) from $BIN_DIR."
+    # uv knows where it linked the plugins' commands
+    if has uv && uv tool list 2>/dev/null | awk '$1 == "vpipe" { found = 1 } END { exit !found }'; then
+        run uv tool uninstall vpipe
+    fi
 }
 
 install_requirements() {
@@ -370,6 +384,16 @@ install_tools() {
     esac
 }
 
+# The plugins go into their own environment, managed by uv (uv tool dir), and
+# their commands are linked into BIN_DIR next to the tools
+install_plugins() {
+    echo "Installing the Python plugins..."
+    [[ -w "$BIN_DIR" ]] || die "$BIN_DIR isn't writable, which the plugins need: choose another --prefix"
+    # uv caches the build of a local package: rebuild it, the sources may have changed
+    run env UV_TOOL_BIN_DIR="$BIN_DIR" uv tool install --force --reinstall-package vpipe "$REPO"
+    echo "Installed $(plugin_scripts | tr '\n' ' ')into $BIN_DIR."
+}
+
 setup_dev() {
     echo "Setting up the development environment..."
     (cd "$REPO" && run uv sync --dev && run uv run invoke build)
@@ -390,5 +414,6 @@ fi
 
 install_requirements
 install_tools
+((PLUGINS)) && install_plugins
 ((DEV)) && setup_dev
 exit 0
