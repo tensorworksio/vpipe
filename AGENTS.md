@@ -13,6 +13,7 @@ This file defines the architecture rules, tooling, formatting, typing and testin
 | `crates/vpipe-cli/` | Rust | CLI binaries (`src/bin/`): `vpipe-source`, `vpipe-sink`, later `vpipe-tee`, `vpipe-join` | [README](./crates/vpipe-cli/README.md) |
 | `python/vpipe/` | Python | Plugin SDK (`VPipePlugin`), type stub `_core.pyi`, later the official plugins | [README](./python/vpipe/README.md) |
 | `tests/` | Python | `pytest` tests: `unit/` (fast, no binary needed) and `integration/` (whole pipelines). `conftest.py` provides the `shm_name` / `arena` fixtures to both | — |
+| `install.sh` | Bash | Installs the requirements (after asking) and the `vpipe-*` tools into `<prefix>/bin`; `--dev` sets up a development environment, `--check` only reports. Must run on macOS's bash 3.2 | [README](./README.md#install-script) |
 | `tasks/` | Python | invoke tasks: `dev.py` (format, lint, type-check, build, test), `shm.py` (`shm-status`) | [§4](#4-task-runner-tasks) |
 | `Cargo.toml` | — | Rust workspace and shared dependency versions | — |
 | `pyproject.toml` | — | Python package (maturin backend) and the black / isort / mypy / pytest configs | — |
@@ -65,6 +66,8 @@ Never run `pip install` by hand. Python dependencies go through **`uv`**, Rust d
 | Add a Rust dependency to one crate | `cargo add <crate> --package <libvpipe-shm \| vpipe-cli \| vpipe-py>` |
 | Sync the environment after a pull | `uv sync --dev` |
 
+When a change adds or raises a requirement outside `uv.lock` and `Cargo.lock` (a system tool, the Rust or Python minimum), update `install.sh` (`RUST_MIN`, its requirement list), the requirements table of the root `README.md`, and `rust-version` / `requires-python` in the same change.
+
 When several crates need the same Rust dependency, declare its version once in `[workspace.dependencies]` of the root `Cargo.toml` and reference it with `<crate>.workspace = true`.
 
 ---
@@ -83,7 +86,7 @@ uv run invoke                  # default task: fmt, lint, typecheck, build, test
 | :--- | :--- | :---: |
 | `uv run invoke fmt` | `isort` + `black` on Python, `cargo fmt --all` on Rust | ✅ |
 | `uv run invoke fmt --check` | The same, in check mode (prints a diff, fails if anything would change) | — |
-| `uv run invoke lint` | `cargo clippy --workspace --all-targets -- -D warnings` | — |
+| `uv run invoke lint` | `cargo clippy --workspace --all-targets -- -D warnings`, then `shellcheck install.sh` | — |
 | `uv run invoke typecheck` | `mypy python tests tasks` (strict) | — |
 | `uv run invoke build [--debug]` | `maturin develop --release` (→ `vpipe._core`) + `cargo build --workspace --release` | build outputs |
 | `uv run invoke test` | `cargo test --workspace` + `pytest tests/unit` | — |
