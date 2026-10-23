@@ -9,6 +9,8 @@ members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
+# AtomicU32::try_update is stable since 1.95
+rust-version = "1.95"
 license = "MIT"
 
 [workspace.dependencies]
