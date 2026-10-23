@@ -1,0 +1,23 @@
+[project]
+name = "vpipe-plugin-brightness"
+version = "0.1.0"
+description = "A vpipe plugin that adds the mean brightness of each frame"
+requires-python = ">=3.12"
+dependencies = ["vpipe"]
+
+# The commands this package installs: each one is a pipeline stage
+[project.scripts]
+vpipe-brightness = "vpipe_plugin_brightness:BrightnessPlugin.main"
+
+[dependency-groups]
+dev = ["pytest>=8.0"]
+
+[build-system]
+requires = ["uv_build>=0.10,<0.11"]
+build-backend = "uv_build"
+
+# vpipe isn't on PyPI yet: uv builds it from its Git repository (which needs Rust,
+# like ./install.sh). To use a local checkout instead:
+#   vpipe = { path = "../vpipe" }
+[tool.uv.sources]
+vpipe = { git = "https://github.com/tensorworksio/vpipe" }

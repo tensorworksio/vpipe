@@ -490,7 +490,7 @@ if __name__ == "__main__":
 
 `main()` parses the command line (`--help`, `--on-error`, and your own options), then `run()` handles reading `stdin`, checking and parsing each line, mapping the arena, and protecting `stdout` so that a stray `print()` can't corrupt the stream. Return `None` from `process_frame` to drop a frame. An exception doesn't stop the pipeline: by default the line goes on with an `errors` entry. See [`python/vpipe/README.md`](./python/vpipe/README.md) for the internals and a Tinygrad/ONNX example.
 
-To ship a plugin from **your own repository**, depend on `vpipe` and declare a console script. The command is then available on the `PATH` like any other stage:
+A plugin doesn't need to live in this repository: start from [`examples/plugin-template`](./examples/plugin-template/README.md), a project of its own that depends on `vpipe` and declares its command. `uv tool install .` then puts the command on the `PATH`, like any other stage:
 
 ```toml
 [project]
@@ -498,6 +498,14 @@ dependencies = ["vpipe"]
 
 [project.scripts]
 vpipe-depth = "my_plugin:MyPlugin.main"
+
+[tool.uv.sources]   # until vpipe is on PyPI
+vpipe = { git = "https://github.com/tensorworksio/vpipe" }
+```
+
+```bash
+uv tool install .   # vpipe-depth goes into ~/.local/bin
+vpipe-source --video clip.mp4 | vpipe-depth | vpipe-sink
 ```
 
 ---
@@ -526,6 +534,8 @@ vpipe/
 │   ├── libvpipe-shm/     # Shared-memory ring buffer + atomic ref counting
 │   ├── vpipe-py/         # PyO3 binding, compiled into vpipe._core
 │   └── vpipe-cli/        # Unix CLI binaries (vpipe-source, vpipe-stats, vpipe-sink, ...)
+├── examples/
+│   └── plugin-template/  # A plugin in a project of its own, to copy out of the repository
 ├── python/vpipe/         # Python SDK (VPipePlugin, tensor bridge)
 │   └── plugins/          # Official plugins (vpipe-detect)
 └── tests/
@@ -540,6 +550,7 @@ vpipe/
 | `crates/vpipe-cli/` | [CLI tools and MIMO routing](./crates/vpipe-cli/README.md) |
 | `python/vpipe/` | [Plugin SDK and execution loop](./python/vpipe/README.md) |
 | `python/vpipe/plugins/` | [Official plugins: `vpipe-detect`](./python/vpipe/plugins/README.md) |
+| `examples/plugin-template/` | [Writing a plugin outside this repository](./examples/plugin-template/README.md) |
 
 ---
 
