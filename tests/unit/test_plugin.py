@@ -250,7 +250,7 @@ def test_on_error_pass_forwards_failed_lines_with_their_error(arena: Arena) -> N
     assert out[2]["errors"] == [
         {
             "stage": "FailingPlugin",
-            "error": "ProtocolError: vpipe_version '1.0' is not supported "
+            "error": 'ProtocolError: vpipe_version "1.0" is not supported '
             "(this build speaks 1.1)",
         }
     ]

@@ -12,7 +12,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::io::{self, BufRead, ErrorKind, Write};
 use std::process::ExitCode;
-use vpipe_cli::protocol;
+use vpipe_cli::protocol::{self, Memory};
 
 #[derive(Parser, Debug)]
 #[command(
@@ -79,23 +79,6 @@ impl Invalid {
     }
 }
 
-/// `memory.shape`, which must be an RGB `[height, width, 3]`
-fn rgb_shape(memory: &Value) -> Result<[usize; 3]> {
-    let shape = memory
-        .get("shape")
-        .and_then(Value::as_array)
-        .and_then(|shape| {
-            shape
-                .iter()
-                .map(|n| n.as_u64().and_then(|n| usize::try_from(n).ok()))
-                .collect::<Option<Vec<_>>>()
-        })
-        .and_then(|shape| <[usize; 3]>::try_from(shape).ok())
-        .context("memory.shape must be [height, width, channels]")?;
-    ensure!(shape[2] == 3, "memory.shape {shape:?} isn't RGB");
-    Ok(shape)
-}
-
 fn start(name: &str, shape: [usize; 3], mode: &Mode, views: &Views) -> Result<View> {
     if matches!(mode, Mode::Record { .. }) && views.values().any(Option::is_some) {
         bail!("--out records one arena only");
@@ -129,18 +112,11 @@ fn capture(
     line: &[u8],
 ) -> Result<Option<(String, Frame)>> {
     let meta: Value = serde_json::from_slice(line).context("invalid JSON")?;
-    let Some(memory) = meta.get("memory") else {
+    if meta.get("memory").is_none() {
         return Ok(None);
-    };
-    let name = memory
-        .get("shm_name")
-        .and_then(Value::as_str)
-        .context("memory.shm_name is missing or not a string")?;
-    let slot_id = memory
-        .get("slot_id")
-        .and_then(Value::as_u64)
-        .context("memory.slot_id is missing or not an unsigned integer")?;
-    let shape = rgb_shape(memory)?;
+    }
+    let Memory { slot, shape } = Memory::from_line(&meta)?;
+    let name = slot.shm_name.as_str();
 
     if !views.contains_key(name) {
         let view = match start(name, shape, mode, views) {
@@ -164,10 +140,10 @@ fn capture(
         view.shape
     );
 
-    let slot = view.arena.payload_ptr(usize::try_from(slot_id)?)?;
+    let payload = view.arena.payload_ptr(slot.slot_id)?;
     // SAFETY: the line holds a reference to the slot, which the source doesn't write
     // to until the sink releases it, and the sink only sees the line after this copy
-    let pixels = unsafe { std::slice::from_raw_parts(slot, view.arena.frame_bytes()) };
+    let pixels = unsafe { std::slice::from_raw_parts(payload, view.arena.frame_bytes()) };
     let mut copy = view.output.buffer();
     copy.clear();
     copy.extend_from_slice(pixels);
@@ -185,7 +161,7 @@ fn capture(
         Err(e) => invalid.report(line_no, format!("{e:#}")),
     }
     Ok(Some((
-        name.to_string(),
+        slot.shm_name,
         Frame {
             pixels: copy,
             detections,
@@ -281,7 +257,6 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
     fn fps_must_be_positive() {
@@ -290,22 +265,6 @@ mod tests {
         assert!(parse_fps("-1").is_err());
         assert!(parse_fps("inf").is_err());
         assert!(parse_fps("fast").is_err());
-    }
-
-    #[test]
-    fn frames_must_be_rgb() {
-        assert_eq!(
-            rgb_shape(&json!({"shape": [48, 64, 3]})).unwrap(),
-            [48, 64, 3]
-        );
-        for shape in [
-            json!([48, 64, 4]),
-            json!([48, 64]),
-            json!("48x64x3"),
-            json!(null),
-        ] {
-            assert!(rgb_shape(&json!({ "shape": shape })).is_err(), "{shape}");
-        }
     }
 
     #[test]

@@ -161,7 +161,7 @@ Run the unit tests with `uv run invoke test` and the integration tests with `uv 
 1. Both headers must stay exactly **64 bytes**. Adjust `_padding` to compensate, and bump `LAYOUT_VERSION` in `crates/libvpipe-shm` on any binary layout change.
 2. Update the layout table and the diagrams in `crates/libvpipe-shm/README.md`, and the schema in the root `README.md`.
 3. On a breaking change (any binary layout change, or a JSONL field that changes meaning or disappears), bump `vpipe_version` in the protocol, then rebuild both Python and the CLI (`uv run invoke build`). Mixing old and new layouts corrupts memory. A new **optional** JSONL field keeps the version, since stages pass unknown fields through: add it when the first stage that writes it lands.
-4. A field read by both languages is checked by both: `python/vpipe/protocol.py` and `crates/vpipe-cli/src/protocol.rs` (e.g. `check_detection` / `Detection::from_value`). Give them the same error messages, and add cases to `tests/fixtures/`, which both test suites read.
+4. A field read by both languages is checked by both: `python/vpipe/protocol.py` and `crates/vpipe-cli/src/protocol.rs` (`check_line` / `Memory::from_line`, `check_detection` / `Detection::from_value`). Give them the same error messages, and add cases to `tests/fixtures/`, which both test suites read.
 
 ### Changing the Python binding
 

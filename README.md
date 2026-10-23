@@ -460,7 +460,7 @@ One line = one frame = one JSON object, ending with `\n`.
 | :--- | :---: | :--- |
 | `memory.shm_name` | ✅ | Arena name, mapped to `<shm_dir>/<name>` (`/dev/shm/<name>` on Linux) |
 | `memory.slot_id` | ✅ | Slot that holds this frame. Stages reject an id outside the arena |
-| `memory.shape` | ✅ | `[height, width, channels]`. H × W × C must equal the slot size stored in the arena header |
+| `memory.shape` | ✅ | `[height, width, channels]`, with 3 channels (RGB). H × W × C must equal the slot size stored in the arena header |
 | `memory.num_slots` | — | Informational. Stages read the layout from the arena header, not from this field |
 | `frame_id` | Recommended | Monotonic frame counter per source. `vpipe-join` uses it as the merge key |
 | `timestamp_ns` | Recommended | Capture time in nanoseconds |
@@ -473,7 +473,7 @@ Stages must **pass through every field they don't know**, so that plugins from d
 
 The schema grows with the stages that produce its fields: a field is added when the first stage that writes it is, such as `track_id` with a tracker or `attributes.text` with OCR. A new optional field keeps `vpipe_version`, since older stages pass it through. Only a breaking change (a new binary layout, or a field that changes meaning or disappears) bumps it.
 
-Python plugins check each line before reading its frame: a missing `memory` field, another `vpipe_version`, or a pixel format other than `posix_shm` / `uint8` / `HWC` / `RGB` raises `vpipe.ProtocolError`. See the [SDK README](./python/vpipe/README.md#which-lines-are-accepted).
+Stages that read pixels (Python plugins, `vpipe-view`) check each line before reading its frame: a missing `memory` field, another `vpipe_version`, or a pixel format other than `posix_shm` / `uint8` / `HWC` / `RGB` is an error (`vpipe.ProtocolError` in Python). Python and Rust apply the same rules with the same messages. See the [SDK README](./python/vpipe/README.md#which-lines-are-accepted). Stages that only release slots read `memory.shm_name` and `memory.slot_id` alone, so that a line no stage could read is still released.
 
 ---
 

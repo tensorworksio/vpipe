@@ -4,7 +4,101 @@
 //! binary reads: the others are kept because the line itself is never rewritten.
 
 use anyhow::{bail, ensure, Context, Result};
-use serde_json::Value;
+use libvpipe_shm::VPIPE_VERSION;
+use serde_json::{json, Value};
+
+/// Accepted values of the `memory` fields that describe the pixel buffer. A missing
+/// field means this value.
+const PIXEL_FORMAT: [(&str, &str); 4] = [
+    ("type", "posix_shm"),
+    ("dtype", "uint8"),
+    ("layout", "HWC"),
+    ("color", "RGB"),
+];
+
+/// The slot a line holds: all a stage needs to release (or retain) it
+#[derive(Debug, Clone, PartialEq)]
+pub struct SlotRef {
+    pub shm_name: String,
+    pub slot_id: usize,
+}
+
+impl SlotRef {
+    /// Reads a line's `memory` object. Only these two fields are read, so the slot of
+    /// a line whose frame can't be read (another version, a bad shape) can still be
+    /// released.
+    pub fn from_memory(memory: &Value) -> Result<Self> {
+        let shm_name = memory
+            .get("shm_name")
+            .and_then(Value::as_str)
+            .context("memory.shm_name is missing or not a string")?;
+        let slot_id = memory
+            .get("slot_id")
+            .and_then(Value::as_u64)
+            .and_then(|id| usize::try_from(id).ok())
+            .context("memory.slot_id is missing or not an unsigned integer")?;
+        Ok(Self {
+            shm_name: shm_name.to_string(),
+            slot_id,
+        })
+    }
+}
+
+/// The frame a line points at
+#[derive(Debug, Clone, PartialEq)]
+pub struct Memory {
+    pub slot: SlotRef,
+    /// `[height, width, 3]`: the pixels are `uint8`, `HWC`, `RGB`
+    pub shape: [usize; 3],
+}
+
+impl Memory {
+    /// Checks that a line points at a frame a stage can read. The messages are the
+    /// ones of `vpipe.check_line` in Python: both are tested on
+    /// `tests/fixtures/lines.json`.
+    pub fn from_line(meta: &Value) -> Result<Self> {
+        if let Some(version) = meta.get("vpipe_version") {
+            ensure!(
+                version.as_str() == Some(VPIPE_VERSION),
+                "vpipe_version {version} is not supported (this build speaks {VPIPE_VERSION})"
+            );
+        }
+        let memory = meta
+            .get("memory")
+            .filter(|memory| memory.is_object())
+            .context("memory is missing or not an object")?;
+        let slot = SlotRef::from_memory(memory)?;
+
+        let shape_value = memory.get("shape").unwrap_or(&Value::Null);
+        let shape = shape_value
+            .as_array()
+            .and_then(|shape| {
+                shape
+                    .iter()
+                    .map(|n| n.as_u64().filter(|&n| n > 0))
+                    .map(|n| n.and_then(|n| usize::try_from(n).ok()))
+                    .collect::<Option<Vec<_>>>()
+            })
+            .and_then(|shape| <[usize; 3]>::try_from(shape).ok())
+            .context("memory.shape must be [height, width, channels], all positive integers")?;
+        ensure!(
+            shape[2] == 3,
+            "memory.shape {shape_value} has {} channels, RGB has 3",
+            shape[2]
+        );
+
+        for (field, accepted) in PIXEL_FORMAT {
+            if let Some(value) = memory.get(field) {
+                ensure!(
+                    value.as_str() == Some(accepted),
+                    "memory.{field} {value} is not supported (expected {})",
+                    json!(accepted)
+                );
+            }
+        }
+        Ok(Self { slot, shape })
+    }
+}
 
 /// One entry of a line's `detections` list
 #[derive(Debug, Clone, PartialEq)]
@@ -71,11 +165,55 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// Shared with the Python tests (`tests/unit/test_protocol.py`)
-    const FIXTURES: &str = include_str!("../../../tests/fixtures/detections.json");
+    // Shared with the Python tests (`tests/unit/test_protocol.py`)
+    const DETECTIONS: &str = include_str!("../../../tests/fixtures/detections.json");
+    const LINES: &str = include_str!("../../../tests/fixtures/lines.json");
 
     fn fixtures() -> Value {
-        serde_json::from_str(FIXTURES).unwrap()
+        serde_json::from_str(DETECTIONS).unwrap()
+    }
+
+    #[test]
+    fn valid_lines_are_read() {
+        let lines: Value = serde_json::from_str(LINES).unwrap();
+        for line in lines["valid"].as_array().unwrap() {
+            let memory =
+                Memory::from_line(line).unwrap_or_else(|e| panic!("{line} was rejected: {e:#}"));
+            assert_eq!(memory.slot.shm_name, line["memory"]["shm_name"]);
+            assert_eq!(json!(memory.slot.slot_id), line["memory"]["slot_id"]);
+            assert_eq!(json!(memory.shape), line["memory"]["shape"]);
+        }
+    }
+
+    #[test]
+    fn invalid_lines_are_rejected_with_the_python_message() {
+        let lines: Value = serde_json::from_str(LINES).unwrap();
+        for case in lines["invalid"].as_array().unwrap() {
+            let error = Memory::from_line(&case["line"])
+                .expect_err(&format!("{} was accepted", case["line"]));
+            assert_eq!(error.to_string(), case["error"].as_str().unwrap());
+        }
+    }
+
+    #[test]
+    fn a_slot_is_found_even_when_its_frame_cant_be_read() {
+        let line = json!({
+            "vpipe_version": "0.9",
+            "memory": {"shm_name": "/a", "slot_id": 3, "shape": "?", "dtype": "f16"},
+        });
+        assert!(Memory::from_line(&line).is_err());
+        assert_eq!(
+            SlotRef::from_memory(&line["memory"]).unwrap(),
+            SlotRef {
+                shm_name: "/a".to_string(),
+                slot_id: 3
+            }
+        );
+        let error = SlotRef::from_memory(&json!({"shm_name": "/a"})).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "memory.slot_id is missing or not an unsigned integer"
+        );
     }
 
     #[test]
