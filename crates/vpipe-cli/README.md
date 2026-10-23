@@ -175,7 +175,7 @@ Before writing a line to its N outputs (files or FIFOs), it calls `retain_slot(s
 
 ```bash
 mkfifo /tmp/vp_a /tmp/vp_b
-... | vpipe-detect --onnx yolov8n.onnx | vpipe-tee /tmp/vp_a /tmp/vp_b
+... | vpipe-detect --onnx yolo26n.onnx | vpipe-tee /tmp/vp_a /tmp/vp_b
 ```
 
 ## `vpipe-join` *(planned)*

@@ -1,9 +1,10 @@
-"""vpipe-detect: object detection with a YOLO ONNX model, run by Tinygrad.
+"""vpipe-detect: object detection with an end-to-end ONNX model, run by Tinygrad.
 
-Each frame is copied once to the device as uint8, then letterboxed, run through the
-model and reduced to one candidate per anchor there, in a single JIT-compiled
-function. Only those candidates (a few hundred KB) come back to the host, for the
-confidence threshold and the NMS.
+The model does its own post-processing: it outputs its final detections, like
+YOLO26, with no NMS left to run. Each frame is copied once to the device as uint8,
+then letterboxed to the model's input and run through the model, in two
+JIT-compiled functions. Only the detections (a few KB) come back to the host, to be
+filtered and mapped to frame pixels.
 """
 
 import argparse
@@ -22,12 +23,7 @@ from tinygrad.tensor import Tensor
 from ..plugin import Frame, Meta, VPipePlugin
 from ..tensor_bridge import Letterbox, frame_tensor, letterbox
 
-# The input size of models whose ONNX file doesn't fix it
-DEFAULT_IMGSZ = 640
-# Candidates kept for the NMS, by score (as Ultralytics does)
-MAX_NMS = 30000
-
-Candidates = npt.NDArray[np.float32]  # (N, 6): x1, y1, x2, y2, score, class
+Detections = npt.NDArray[np.float32]  # (N, 6): x1, y1, x2, y2, score, class
 
 
 def read_metadata(model_path: str) -> dict[str, str]:
@@ -63,37 +59,14 @@ def class_names(metadata: dict[str, str]) -> dict[int, str]:
     return {int(k): str(v) for k, v in names.items()}
 
 
-def nms(
-    boxes: npt.NDArray[np.float32], scores: npt.NDArray[np.float32], iou: float
-) -> npt.NDArray[np.intp]:
-    """Indices of the boxes greedy NMS keeps, by decreasing score."""
-    x1, y1, x2, y2 = boxes.T
-    areas = (x2 - x1).clip(0) * (y2 - y1).clip(0)
-    order = np.argsort(-scores, kind="stable")
-    keep = []
-    while order.size:
-        best, rest = order[0], order[1:]
-        keep.append(best)
-        width = (np.minimum(x2[best], x2[rest]) - np.maximum(x1[best], x1[rest])).clip(
-            0
-        )
-        height = (np.minimum(y2[best], y2[rest]) - np.maximum(y1[best], y1[rest])).clip(
-            0
-        )
-        inter = width * height
-        overlap = inter / np.maximum(areas[best] + areas[rest] - inter, 1e-9)
-        order = rest[overlap <= iou]
-    return np.array(keep, dtype=np.intp)
+class DetectionModel:
+    """An end-to-end detector in ONNX, such as YOLO26 exported by Ultralytics.
 
-
-class YoloModel:
-    """A YOLOv8 / YOLO11 detector exported to ONNX by Ultralytics (without NMS).
-
-    Its output is (1, 4 + classes, anchors): a box (cx, cy, w, h) in input pixels,
-    then one score per class, for each anchor.
+    It takes one (1, 3, height, width) RGB batch in [0, 1], letterboxed, and outputs
+    its final detections as (1, N, 6): x1, y1, x2, y2 in input pixels, score, class.
     """
 
-    def __init__(self, model_path: str, imgsz: int | None = None) -> None:
+    def __init__(self, model_path: str) -> None:
         self.runner = OnnxRunner(model_path)
         if len(self.runner.graph_inputs) != 1:
             raise ValueError(
@@ -102,128 +75,106 @@ class YoloModel:
             )
         ((self.input_name, spec),) = self.runner.graph_inputs.items()
         self.input_dtype = spec.dtype
-        self.size = self._input_size(model_path, spec.shape, imgsz)
+        self.size = self._input_size(model_path, spec.shape)
         self.output_name = self.runner.graph_outputs[0]
         self.names = class_names(read_metadata(model_path))
-        # One compiled function per frame shape: TinyJit replays fixed shapes only
-        self._jits: dict[tuple[int, ...], Callable[[Tensor], Tensor]] = {}
+        # TinyJit replays fixed shapes only. The model always sees the input size,
+        # so it is compiled once. Only the cheap letterbox is compiled per frame
+        # shape: a camera of a new size doesn't recompile the model.
+        self._infer = TinyJit(self._detections)
+        self._letterboxes: dict[tuple[int, ...], Callable[[Tensor], Tensor]] = {}
 
     @staticmethod
-    def _input_size(
-        model_path: str, shape: tuple[str | int, ...], imgsz: int | None
-    ) -> tuple[int, int]:
+    def _input_size(model_path: str, shape: tuple[str | int, ...]) -> tuple[int, int]:
         if len(shape) != 4 or shape[1] != 3:
             raise ValueError(
                 f"{model_path}: expected a (batch, 3, height, width) input, "
                 f"found {shape}"
             )
         height, width = shape[2], shape[3]
-        if isinstance(height, int) and isinstance(width, int):
-            if imgsz is not None and (imgsz, imgsz) != (height, width):
-                raise ValueError(
-                    f"{model_path} takes {height}x{width} images, not {imgsz}: "
-                    "--imgsz only applies to models with a dynamic input size"
-                )
-            return height, width
-        size = imgsz or DEFAULT_IMGSZ
-        return (
-            height if isinstance(height, int) else size,
-            width if isinstance(width, int) else size,
-        )
+        if not (isinstance(height, int) and isinstance(width, int)):
+            raise ValueError(
+                f"{model_path}: the input size isn't fixed ({shape}): export the "
+                "model with a fixed size (imgsz)"
+            )
+        return height, width
 
     def warmup(self) -> None:
         """Compiles the model on a gray image of the input size.
 
-        The first frames through a model take seconds, while Tinygrad schedules and
-        compiles its kernels and TinyJit captures them (twice). Doing it before
-        reading stdin keeps those seconds out of the pipeline: later frames of
-        another size only add their resize, about 2 s in all.
+        The first runs of a model take seconds (half a minute for YOLO26), while
+        Tinygrad schedules and compiles its kernels and TinyJit captures them, on
+        the second run. Doing it before reading stdin keeps that out of the
+        pipeline: the first frame of each size then only compiles its letterbox.
         """
         gray = Tensor(np.full((*self.size, 3), 114, dtype=np.uint8)).realize()
         for _ in range(2):
-            self.candidates(gray)
+            self._run(gray)
 
     def class_name(self, class_id: int) -> str:
         return self.names.get(class_id, str(class_id))
 
-    def _candidates(self, image: Tensor) -> Tensor:
-        """(anchors, 6) rows of x1, y1, x2, y2, best score, its class, on the device."""
+    def _letterbox(self, image: Tensor) -> Tensor:
         batch, _ = letterbox(image, self.size)
-        outputs = self.runner({self.input_name: batch.cast(self.input_dtype)})
+        return batch.cast(self.input_dtype).realize()
+
+    def _detections(self, batch: Tensor) -> Tensor:
+        """The model's (N, 6) detections for an input batch, on the device."""
+        outputs = self.runner({self.input_name: batch})
         output: Tensor = outputs[self.output_name]
-        if output.ndim != 3 or output.shape[0] != 1 or output.shape[1] <= 4:
+        if output.ndim != 3 or output.shape[0] != 1 or output.shape[2] != 6:
             raise ValueError(
-                f"expected a (1, 4 + classes, anchors) output (YOLOv8 / YOLO11 "
-                f"without NMS), found {output.shape}"
+                f"expected an end-to-end detector, with a (1, N, 6) output of "
+                f"x1, y1, x2, y2, score, class (YOLO26 exported with nms=False), "
+                f"found {output.shape}: other models need their own plugin"
             )
-        pred = output[0].float().transpose()  # (anchors, 4 + classes)
-        center, half = pred[:, 0:2], pred[:, 2:4] / 2
-        scores = pred[:, 4:]
-        rows: Tensor = Tensor.cat(
-            center - half,
-            center + half,
-            scores.max(axis=1, keepdim=True),
-            scores.argmax(axis=1, keepdim=True).float(),
-            dim=1,
-        )
-        return rows.realize()
+        rows: Tensor = output[0].float().realize()
+        return rows
 
-    def candidates(self, image: Tensor) -> tuple[Candidates, Letterbox]:
-        """Runs the model on an (H, W, 3) uint8 image (see `frame_tensor`).
-
-        Returns one candidate per anchor, in model-input pixels, and the letterbox
-        that maps them back to the image.
-        """
+    def _run(self, image: Tensor) -> Detections:
         shape = tuple(int(n) for n in image.shape)
-        if shape not in self._jits:
-            self._jits[shape] = TinyJit(self._candidates)
-        rows: Candidates = self._jits[shape](image).numpy()
-        return rows, Letterbox.fit((shape[0], shape[1]), self.size)
+        if shape not in self._letterboxes:
+            self._letterboxes[shape] = TinyJit(self._letterbox)
+        rows: Detections = self._infer(self._letterboxes[shape](image)).numpy()
+        return rows
 
     def detect(
-        self,
-        image: Tensor,
-        conf: float = 0.25,
-        iou: float = 0.7,
-        classes: set[int] | None = None,
-        max_det: int = 300,
-    ) -> Candidates:
-        """The detections in an image: (N, 6) rows in image pixels, best first."""
-        rows, box = self.candidates(image)
+        self, image: Tensor, conf: float = 0.25, classes: set[int] | None = None
+    ) -> Detections:
+        """Runs the model on an (H, W, 3) uint8 image (see `frame_tensor`).
+
+        Returns the detections scored at least `conf`, of `classes` (default: all),
+        as (N, 6) rows in image pixels, in the model's order (best first for YOLO).
+        """
+        rows = self._run(image)
         keep = rows[:, 4] >= conf
         if classes is not None:
             keep &= np.isin(rows[:, 5].astype(np.int64), list(classes))
         rows = rows[keep]
-        if len(rows) > MAX_NMS:
-            rows = rows[np.argsort(-rows[:, 4], kind="stable")[:MAX_NMS]]
-        # Shifting each class to its own area makes the NMS per class
-        offsets = rows[:, 5:6] * (max(self.size) + 1)
-        kept = nms(rows[:, :4] + offsets, rows[:, 4], iou)[:max_det]
-        rows = rows[kept]
+        box = Letterbox.fit((int(image.shape[0]), int(image.shape[1])), self.size)
         rows[:, :4] = box.to_frame(rows[:, :4])
         return rows
 
 
 class DetectPlugin(VPipePlugin):
-    """Detects objects with a YOLOv8 / YOLO11 ONNX model (Ultralytics export).
+    """Detects objects with an end-to-end ONNX model, such as YOLO26.
 
-    Adds one entry per object to `detections`, with its class, score and bbox in
-    pixels of the frame. The frame is resized on the device (DEV=CUDA, METAL,
-    CPU, ...) to the model's input size, keeping its aspect ratio.
+    The model must output its final detections, (1, N, 6) rows of x1, y1, x2, y2,
+    score, class: export YOLO26 with `yolo export model=yolo26n.pt format=onnx
+    nms=False`. Adds one entry per object to `detections`, with its class, score
+    and bbox in pixels of the frame. The frame is resized on the device (DEV=CUDA,
+    METAL, CPU, ...) to the model's input size, keeping its aspect ratio.
     """
 
     def __init__(
         self,
         model_path: str,
         conf: float = 0.25,
-        iou: float = 0.7,
         classes: Sequence[str] | None = None,
-        max_det: int = 300,
-        imgsz: int | None = None,
     ) -> None:
         super().__init__()
-        self.model = YoloModel(model_path, imgsz)
-        self.conf, self.iou, self.max_det = conf, iou, max_det
+        self.model = DetectionModel(model_path)
+        self.conf = conf
         self.classes = None if classes is None else self._class_ids(classes)
         start = time.monotonic()
         self.model.warmup()
@@ -248,7 +199,9 @@ class DetectPlugin(VPipePlugin):
 
     @classmethod
     def add_arguments(cls, parser: argparse.ArgumentParser) -> None:
-        parser.add_argument("--onnx", required=True, help="YOLO model (.onnx)")
+        parser.add_argument(
+            "--onnx", required=True, help="end-to-end detection model (.onnx)"
+        )
         parser.add_argument(
             "--conf",
             type=float,
@@ -256,40 +209,17 @@ class DetectPlugin(VPipePlugin):
             help="minimum score of a detection (default: %(default)s)",
         )
         parser.add_argument(
-            "--iou",
-            type=float,
-            default=0.7,
-            help="overlap above which NMS removes the weaker of two boxes of the "
-            "same class (default: %(default)s)",
-        )
-        parser.add_argument(
             "--classes",
             type=lambda s: [c.strip() for c in s.split(",") if c.strip()],
-            help="comma-separated classes to keep, by name or number " "(default: all)",
-        )
-        parser.add_argument(
-            "--max-det",
-            type=int,
-            default=300,
-            help="maximum detections per frame (default: %(default)s)",
-        )
-        parser.add_argument(
-            "--imgsz",
-            type=int,
-            help="input size of a model whose ONNX file doesn't fix it "
-            f"(default: {DEFAULT_IMGSZ})",
+            help="comma-separated classes to keep, by name or number (default: all)",
         )
 
     @classmethod
     def from_args(cls, args: argparse.Namespace) -> "DetectPlugin":
-        return cls(
-            args.onnx, args.conf, args.iou, args.classes, args.max_det, args.imgsz
-        )
+        return cls(args.onnx, args.conf, args.classes)
 
     def process_frame(self, frame: Frame, meta: Meta) -> Meta:
-        rows = self.model.detect(
-            frame_tensor(frame), self.conf, self.iou, self.classes, self.max_det
-        )
+        rows = self.model.detect(frame_tensor(frame), self.conf, self.classes)
         detections: list[Any] = meta.setdefault("detections", [])
         for x1, y1, x2, y2, score, class_id in rows.tolist():
             detections.append(
