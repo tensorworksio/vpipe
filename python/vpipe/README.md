@@ -4,9 +4,10 @@ This package is what plugin authors import. It provides **`VPipePlugin`**, a bas
 
 | File | Content |
 | :--- | :--- |
-| `__init__.py` | Public API: `PyShmArena`, `VPipePlugin`, `Frame`, `Meta`, `Detection`, `check_detection`, `ProtocolError`, `VPIPE_VERSION`, `shm_dir`, `shm_path` |
+| `__init__.py` | Public API: `PyShmArena`, `VPipePlugin`, `Frame`, `Meta`, `Detection`, `check_detection`, `ProtocolError`, `find_model`, `model_arg`, `models_dir`, `VPIPE_VERSION`, `shm_dir`, `shm_path` |
 | `py.typed` | Tells type checkers that the package has type annotations |
 | `plugin.py` | `VPipePlugin`: stdio loop, `stdout` protection, zero-copy frame view |
+| `models.py` | `models_dir()`, `find_model()`, `model_arg()`: where plugins find their models |
 | `protocol.py` | `check_line()`: checks that a JSONL line points at a frame the SDK can read. `Detection` and `check_detection()`: one entry of `detections` |
 | `tensor_bridge.py` | `frame_tensor()`, `crop()`, `to_nchw()`, `letterbox()`: frames → `tinygrad.Tensor` model inputs |
 | `_core.pyi` | Type stub for the compiled Rust module |
@@ -203,8 +204,18 @@ class ThresholdPlugin(VPipePlugin):
 
 Conventions, so that every plugin takes the same flags:
 
-- A model plugin takes its model as `--onnx PATH`.
+- A model plugin takes its model as `--onnx PATH`, with `type=vpipe.model_arg` (see [Models](#models)).
 - The Tinygrad device isn't a flag: Tinygrad reads it from the `DEV` environment variable (`DEV=CUDA`, `DEV=METAL`, `DEV=CPU`, …), and picks the best available one when it's unset.
+
+### Models
+
+vpipe hosts and downloads no model: users export or copy their ONNX files themselves. To spare them a path on every command line, the models live in one folder, `vpipe.models_dir()`: `$VPIPE_MODELS`, or `vpipe/models` in the user's data directory (`$XDG_DATA_HOME`, `~/.local/share` by default, on macOS too).
+
+```python
+parser.add_argument("--onnx", required=True, type=model_arg, help="Re-ID model")
+```
+
+With `type=vpipe.model_arg`, `--onnx` takes a path, or a bare file name looked up in that folder (`--onnx osnet.onnx`), and passes the plugin the file's path. A path to an existing file always wins. A missing model is a usage error (exit status 2) that says where it was looked for, instead of a traceback from the model loader. `vpipe.find_model(name)` does the lookup outside `argparse`.
 
 ### Running a model with Tinygrad (sketch)
 
@@ -230,7 +241,7 @@ class ReIDPlugin(VPipePlugin):
 
     @classmethod
     def add_arguments(cls, parser: argparse.ArgumentParser) -> None:
-        parser.add_argument("--onnx", required=True, help="Re-ID model")
+        parser.add_argument("--onnx", required=True, type=model_arg, help="Re-ID model")
 
     @classmethod
     def from_args(cls, args: argparse.Namespace) -> "ReIDPlugin":

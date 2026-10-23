@@ -238,7 +238,14 @@ vpipe-source --device /dev/video0 --width 1280 --height 720 --fps 15 | vpipe-sin
 
 On macOS, use `--device 0` (the first AVFoundation camera). The terminal may ask for camera access the first time. Press Ctrl+C to stop: `vpipe-source` releases the camera and removes its arena.
 
-**4. Detect objects.** Put a YOLO26 model between the source and the sink, exported to ONNX by Ultralytics with its post-processing built in: `yolo export model=yolo26n.pt format=onnx nms=False`. `vpipe-detect` runs it on the GPU (Tinygrad picks it; set `DEV=CPU` to force the CPU) and adds a `detections` list to each line, with boxes in the camera's pixels:
+**4. Detect objects.** Put a YOLO26 model between the source and the sink, exported to ONNX by Ultralytics with its post-processing built in, into vpipe's models folder, where `--onnx yolo26n.onnx` finds it from any directory (see [Models](./python/vpipe/plugins/README.md#models)):
+
+```bash
+mkdir -p ~/.local/share/vpipe/models && cd ~/.local/share/vpipe/models
+uvx --from ultralytics yolo export model=yolo26n.pt format=onnx nms=False
+```
+
+Then `vpipe-detect` runs it on the GPU (Tinygrad picks it; set `DEV=CPU` to force the CPU) and adds a `detections` list to each line, with boxes in the camera's pixels:
 
 ```bash
 vpipe-source --device /dev/video0 --width 1280 --height 720 --fps 15 \
