@@ -1,6 +1,6 @@
 # `python/vpipe` — Python Plugin SDK
 
-This package is what plugin authors import. It provides **`VPipePlugin`**, a base class that turns a single `process_frame()` method into a complete pipeline stage, and re-exports the native **`PyShmArena`** from [`vpipe._core`](../../crates/vpipe-py/README.md). Official ONNX plugins (`vpipe-detect`, `vpipe-reid`, `vpipe-ocr`) running on **Tinygrad** will also live here.
+This package is what plugin authors import. It provides **`VPipePlugin`**, a base class that turns a single `process_frame()` method into a complete pipeline stage, and re-exports the native **`PyShmArena`** from [`vpipe._core`](../../crates/vpipe-py/README.md). The official ONNX plugins running on **Tinygrad** live in [`plugins/`](./plugins/README.md): `vpipe-detect` today, `vpipe-reid` and `vpipe-ocr` later.
 
 | File | Content |
 | :--- | :--- |
@@ -10,7 +10,7 @@ This package is what plugin authors import. It provides **`VPipePlugin`**, a bas
 | `tensor_bridge.py` | `frame_tensor()`, `crop()`, `to_nchw()`, `letterbox()`: frames → `tinygrad.Tensor` model inputs |
 | `_core.pyi` | Type stub for the compiled Rust module |
 | `_core.*.so` | Compiled Rust module (build output, not committed) |
-| `plugins/` | 🚧 Planned: official Tinygrad ONNX plugins |
+| `plugins/` | Official Tinygrad ONNX plugins: [`vpipe-detect`](./plugins/README.md#vpipe-detect) |
 
 ---
 

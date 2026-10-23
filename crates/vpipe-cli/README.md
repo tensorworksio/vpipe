@@ -110,7 +110,7 @@ flowchart TD
 | Option | Default | Description |
 | :--- | :--- | :--- |
 | `--video PATH` / `--rtsp URL` / `--device DEV` / `--lavfi GRAPH` | — | The input, exactly one. RTSP is pulled over TCP. `--device` is a V4L2 path on Linux (`/dev/video0`) and an AVFoundation camera index or name on macOS (`0`). `--lavfi` takes any ffmpeg filter graph, e.g. `testsrc2=size=640x480:rate=30` |
-| `--width W --height H` | input size | Scale frames to W × H. Without them, the size is probed with `ffprobe` |
+| `--width W --height H` | input size | Scale frames to W × H. Without them, the size is probed with `ffprobe`. Models don't need it: plugins such as `vpipe-detect` resize on the GPU and report boxes in the frame's pixels, so keep the camera's resolution for the stages that crop or draw. Scale down only when no stage needs the full resolution (a 4K camera, say): the arena and each copy to the GPU shrink with it |
 | `--fps F` | input rate | Resample to F frames per second |
 | `--frames N` | all | Stop after N frames |
 | `--loop` | off | Restart the video file when it ends (`--video` only) |
