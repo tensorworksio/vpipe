@@ -1,0 +1,343 @@
+//! End-to-end tests: pipe JSONL into `vpipe-view` and check stdout, stderr, the
+//! slots, and the frames its child gets. Fake `ffplay` scripts, put first on the
+//! `PATH`, stand in for a window. The tests that need ffmpeg or ffplay skip themselves
+//! when it isn't installed.
+
+mod common;
+
+use common::ShmGuard;
+use libvpipe_shm::ShmArena;
+use serde_json::{json, Value};
+use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use vpipe_cli::draw::class_color;
+
+/// [height, width, channels]
+const SMALL: [usize; 3] = [48, 64, 3];
+/// Larger than a pipe's buffer (64 KiB on Linux, 16 KiB on macOS): writing one frame
+/// to a child that doesn't read blocks, or fails once the child is gone
+const LARGE: [usize; 3] = [256, 256, 3];
+
+fn available(program: &str) -> bool {
+    Command::new(program)
+        .arg("-version")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+macro_rules! require {
+    ($program:literal) => {
+        if !available($program) {
+            eprintln!("{} not found, skipping", $program);
+            return;
+        }
+    };
+}
+
+/// A directory removed when dropped
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(test: &str) -> Self {
+        let path =
+            std::env::temp_dir().join(format!("vpipe_test_view_{}_{}", test, std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+
+    /// An `ffplay` in this directory that runs `script`, with `$DIR` set to it
+    fn fake_ffplay(&self, script: &str) {
+        let path = self.0.join("ffplay");
+        let dir = self.0.display();
+        std::fs::write(&path, format!("#!/bin/sh\nDIR='{dir}'\n{script}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// `PATH`, with this directory first
+    fn path_env(&self) -> String {
+        format!("{}:{}", self.0.display(), std::env::var("PATH").unwrap())
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// An arena whose slots are all acquired, slot `i` filled with the gray level `10 * i`
+fn arena(shm: &ShmGuard, num_slots: usize, shape: [usize; 3]) -> ShmArena {
+    let arena = ShmArena::create(&shm.0, num_slots, shape.iter().product()).unwrap();
+    for i in 0..num_slots {
+        let slot = arena.acquire_free_slot(0).unwrap();
+        // SAFETY: the slot was just acquired, and nothing else views it
+        unsafe { arena.payload_mut(slot).unwrap() }.fill(10 * i as u8);
+    }
+    arena
+}
+
+/// A frame line for `slot_id`, with a "person" box over pixels 8..=23 x 4..=19
+fn frame_line(shm: &ShmGuard, slot_id: usize, shape: [usize; 3]) -> Value {
+    json!({
+        "vpipe_version": "1.1",
+        "frame_id": slot_id,
+        "memory": {"shm_name": shm.0, "slot_id": slot_id, "shape": shape},
+        "detections": [{"class": "person", "score": 0.9, "bbox": [8, 4, 24, 20]}],
+        "custom_field": {"kept": true},
+    })
+}
+
+fn lines_of(lines: &[Value]) -> String {
+    lines.iter().map(|l| format!("{l}\n")).collect()
+}
+
+fn run_view(args: &[&str], path: &str, input: impl AsRef<[u8]>) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_vpipe-view"))
+        .args(args)
+        .env("PATH", path)
+        .env("SDL_VIDEODRIVER", "dummy")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("failed to start vpipe-view");
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_ref())
+        .unwrap();
+    child.wait_with_output().unwrap()
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+fn pixel(frame: &[u8], width: usize, (x, y): (usize, usize)) -> [u8; 3] {
+    let i = (y * width + x) * 3;
+    [frame[i], frame[i + 1], frame[i + 2]]
+}
+
+/// Frames written to `path` by a child: each one has its gray level and its box
+fn check_frames(path: &Path, gray_levels: &[u8]) {
+    let [height, width, _] = SMALL;
+    let frame_bytes = SMALL.iter().product();
+    let frames = std::fs::read(path).unwrap();
+    assert_eq!(frames.len(), gray_levels.len() * frame_bytes);
+    for (frame, &gray) in frames.chunks(frame_bytes).zip(gray_levels) {
+        for corner in [(8, 4), (23, 4), (8, 19), (23, 19)] {
+            assert_eq!(pixel(frame, width, corner), class_color("person"));
+        }
+        // (16, 17) is inside the box, under its label
+        for outside in [(16, 17), (24, 20), (0, height - 1)] {
+            assert_eq!(pixel(frame, width, outside), [gray; 3], "{outside:?}");
+        }
+    }
+}
+
+#[test]
+fn lines_pass_through_unchanged_and_slots_are_kept() {
+    let (shm, dir) = (ShmGuard::new("view_pass"), TempDir::new("pass"));
+    let arena = arena(&shm, 3, SMALL);
+    dir.fake_ffplay("cat > /dev/null");
+
+    let mut input = lines_of(
+        &(0..3)
+            .map(|i| frame_line(&shm, i, SMALL))
+            .collect::<Vec<_>>(),
+    );
+    // Lines without a frame, or that can't be read, go through too
+    input += "{\"event\":\"eos\"}\nnot json\n\n";
+    let output = run_view(&[], &dir.path_env(), &input);
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(String::from_utf8_lossy(&output.stdout), input);
+    assert!(stderr(&output).contains("line 5: invalid JSON"));
+    for slot in 0..3 {
+        assert_eq!(
+            arena.ref_count(slot).unwrap(),
+            1,
+            "the sink releases, not the view"
+        );
+    }
+}
+
+#[test]
+fn the_window_gets_the_newest_frame_with_its_detections_drawn() {
+    let (shm, dir) = (ShmGuard::new("view_show"), TempDir::new("show"));
+    let _arena = arena(&shm, 4, SMALL);
+    dir.fake_ffplay(r#"echo "$@" > "$DIR/args"; cat > "$DIR/frames""#);
+
+    let lines: Vec<Value> = (0..4).map(|i| frame_line(&shm, i, SMALL)).collect();
+    let output = run_view(&[], &dir.path_env(), lines_of(&lines));
+    assert!(output.status.success(), "{}", stderr(&output));
+
+    let args = std::fs::read_to_string(dir.0.join("args")).unwrap();
+    assert!(args.contains("-video_size 64x48"), "{args}");
+    assert!(
+        args.contains(&format!("-window_title vpipe-view {}", shm.0)),
+        "{args}"
+    );
+    // Frames may be skipped when the window is behind, but never the last one
+    let frames = std::fs::read(dir.0.join("frames")).unwrap();
+    let frame_bytes: usize = SMALL.iter().product();
+    let last = frames.len() / frame_bytes - 1;
+    std::fs::write(dir.0.join("last"), &frames[last * frame_bytes..]).unwrap();
+    check_frames(&dir.0.join("last"), &[30]);
+}
+
+#[test]
+fn a_recording_keeps_every_frame() {
+    require!("ffmpeg");
+    let (shm, dir) = (ShmGuard::new("view_record"), TempDir::new("record"));
+    let _arena = arena(&shm, 4, SMALL);
+    let out = dir.0.join("frames.rgb");
+
+    let lines: Vec<Value> = (0..4).map(|i| frame_line(&shm, i, SMALL)).collect();
+    let output = run_view(
+        &["--out", out.to_str().unwrap(), "--", "-f", "rawvideo"],
+        &std::env::var("PATH").unwrap(),
+        lines_of(&lines),
+    );
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(stderr(&output), "");
+    check_frames(&out, &[0, 10, 20, 30]);
+}
+
+#[test]
+fn a_recording_takes_one_arena() {
+    require!("ffmpeg");
+    let (shm_a, shm_b) = (ShmGuard::new("view_one_a"), ShmGuard::new("view_one_b"));
+    let dir = TempDir::new("one");
+    let (_a, _b) = (arena(&shm_a, 1, SMALL), arena(&shm_b, 1, SMALL));
+    let out = dir.0.join("frames.rgb");
+
+    let lines = [frame_line(&shm_a, 0, SMALL), frame_line(&shm_b, 0, SMALL)];
+    let output = run_view(
+        &["--out", out.to_str().unwrap(), "--", "-f", "rawvideo"],
+        &std::env::var("PATH").unwrap(),
+        lines_of(&lines),
+    );
+
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(String::from_utf8_lossy(&output.stdout), lines_of(&lines));
+    assert!(stderr(&output).contains("--out records one arena only"));
+    check_frames(&out, &[0]);
+}
+
+#[test]
+fn a_closed_window_lets_the_lines_through() {
+    let (shm, dir) = (ShmGuard::new("view_closed"), TempDir::new("closed"));
+    let _arena = arena(&shm, 4, LARGE);
+    // Like a window closed right away: ffplay exits with status 0
+    dir.fake_ffplay("exit 0");
+
+    let lines: Vec<Value> = (0..4).map(|i| frame_line(&shm, i, LARGE)).collect();
+    let output = run_view(&[], &dir.path_env(), lines_of(&lines));
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(String::from_utf8_lossy(&output.stdout), lines_of(&lines));
+    assert!(stderr(&output).contains("closed, the lines only pass through now"));
+}
+
+#[test]
+fn a_failing_window_is_reported_and_the_lines_go_through() {
+    let (shm, dir) = (ShmGuard::new("view_fail"), TempDir::new("fail"));
+    let _arena = arena(&shm, 4, LARGE);
+    dir.fake_ffplay("exit 3");
+
+    let lines: Vec<Value> = (0..4).map(|i| frame_line(&shm, i, LARGE)).collect();
+    let output = run_view(&[], &dir.path_env(), lines_of(&lines));
+
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(String::from_utf8_lossy(&output.stdout), lines_of(&lines));
+    assert!(
+        stderr(&output).contains("exit status: 3"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn without_ffplay_the_lines_still_go_through() {
+    let (shm, dir) = (ShmGuard::new("view_no_ffplay"), TempDir::new("no_ffplay"));
+    let _arena = arena(&shm, 2, SMALL);
+
+    let lines: Vec<Value> = (0..2).map(|i| frame_line(&shm, i, SMALL)).collect();
+    let output = run_view(&[], dir.0.to_str().unwrap(), lines_of(&lines));
+
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(String::from_utf8_lossy(&output.stdout), lines_of(&lines));
+    assert!(stderr(&output).contains("failed to start ffplay"));
+}
+
+#[test]
+fn a_slow_window_skips_frames_but_never_slows_the_lines() {
+    let (shm, dir) = (ShmGuard::new("view_slow"), TempDir::new("slow"));
+    let _arena = arena(&shm, 10, LARGE);
+    // Busy with the first frame for a second: the others pile up behind it
+    dir.fake_ffplay("sleep 1; cat > /dev/null");
+
+    let lines: Vec<Value> = (0..10).map(|i| frame_line(&shm, i, LARGE)).collect();
+    let output = run_view(&[], &dir.path_env(), lines_of(&lines));
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(String::from_utf8_lossy(&output.stdout), lines_of(&lines));
+    // The first frame and the last one are shown
+    assert!(
+        stderr(&output).contains("8 frame(s) skipped, the window was behind"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn bad_frames_and_detections_are_reported_once() {
+    let (shm, dir) = (ShmGuard::new("view_bad"), TempDir::new("bad"));
+    let _arena = arena(&shm, 4, SMALL);
+    dir.fake_ffplay("cat > /dev/null");
+
+    let mut lines: Vec<Value> = (0..4).map(|i| frame_line(&shm, i, SMALL)).collect();
+    lines[1]["memory"]["shape"] = json!([64, 48, 3]);
+    lines[2]["detections"] = json!([{"class": "person"}, {"class": 3}]);
+    lines[3]["detections"] = json!({"class": "person"});
+    let output = run_view(&[], &dir.path_env(), lines_of(&lines));
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(String::from_utf8_lossy(&output.stdout), lines_of(&lines));
+    let stderr = stderr(&output);
+    assert!(
+        stderr.contains("line 2: memory.shape [64, 48, 3] differs"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("line 3: detections[0]: score is missing"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("line 4:"), "{stderr}");
+    assert!(
+        stderr.contains("3 invalid detection(s) not drawn"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn ffplay_shows_the_frames() {
+    require!("ffplay");
+    let shm = ShmGuard::new("view_ffplay");
+    let _arena = arena(&shm, 4, SMALL);
+
+    // SDL's dummy video driver: no window opens
+    let lines: Vec<Value> = (0..4).map(|i| frame_line(&shm, i, SMALL)).collect();
+    let output = run_view(&[], &std::env::var("PATH").unwrap(), lines_of(&lines));
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(String::from_utf8_lossy(&output.stdout), lines_of(&lines));
+}

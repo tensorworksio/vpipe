@@ -10,7 +10,7 @@ This file defines the architecture rules, tooling, formatting, typing and testin
 | :--- | :--- | :--- | :--- |
 | `crates/libvpipe-shm/` | Rust | Ring buffer in shared memory (`shm_dir()`), `SlotHeader`, atomic `ref_count` | [README](./crates/libvpipe-shm/README.md) |
 | `crates/vpipe-py/` | Rust (PyO3) | Native Python module `vpipe._core` | [README](./crates/vpipe-py/README.md) |
-| `crates/vpipe-cli/` | Rust | CLI binaries (`src/bin/`): `vpipe-source`, `vpipe-stats`, `vpipe-sink`, later `vpipe-tee`, `vpipe-join` | [README](./crates/vpipe-cli/README.md) |
+| `crates/vpipe-cli/` | Rust | CLI binaries (`src/bin/`): `vpipe-source`, `vpipe-stats`, `vpipe-view`, `vpipe-sink`, later `vpipe-tee`, `vpipe-join` | [README](./crates/vpipe-cli/README.md) |
 | `python/vpipe/` | Python | Plugin SDK (`VPipePlugin`, `tensor_bridge`), type stub `_core.pyi` | [README](./python/vpipe/README.md) |
 | `python/vpipe/plugins/` | Python | Official Tinygrad ONNX plugins (`vpipe-detect`), one console script each | [README](./python/vpipe/plugins/README.md) |
 | `examples/plugin-template/` | Python | A plugin as a project of its own, which users copy out of the repository. Formatted and type-checked with the rest; `tests/integration/` installs a copy with `uv tool install` | [README](./examples/plugin-template/README.md) |

@@ -16,7 +16,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 INSTALL = ROOT / "install.sh"
-TOOLS = ["vpipe-sink", "vpipe-source", "vpipe-stats"]
+TOOLS = ["vpipe-sink", "vpipe-source", "vpipe-stats", "vpipe-view"]
 
 # Real tools the script uses, linked into the sandbox
 REAL = ["bash", "env", "dirname", "basename", "head", "awk", "id", "mkdir"]
@@ -85,6 +85,7 @@ def sandbox(tmp_path: Path) -> Sandbox:
     )
     box.stub("ffmpeg", "echo 'ffmpeg version 6.1.1 Copyright'")
     box.stub("ffprobe")
+    box.stub("ffplay", "echo 'ffplay version 6.1.1 Copyright'")
     box.stub("uv", "echo 'uv 0.10.2'")
     box.stub("clang", "echo 'clang version 18.1.3'")
     box.stub("apt-get")
@@ -178,7 +179,7 @@ def test_install_builds_and_copies_the_tools(sandbox: Sandbox, tmp_path: Path) -
     for tool in TOOLS:
         assert os.access(prefix / "bin" / tool, os.X_OK)
     assert (
-        f"Installed vpipe-sink vpipe-source vpipe-stats into {prefix}/bin."
+        f"Installed vpipe-sink vpipe-source vpipe-stats vpipe-view into {prefix}/bin."
         in result.stdout
     )
     assert f'export PATH="{prefix}/bin:$PATH"' in result.stdout

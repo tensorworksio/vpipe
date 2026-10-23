@@ -7,6 +7,7 @@ This crate holds the native binaries that do the **plumbing** of a pipeline: the
 | [`vpipe-sink`](#vpipe-sink) | ✅ Available | End of the pipeline: releases the slot, passes the line through | −1 |
 | [`vpipe-source`](#vpipe-source) | ✅ Available | Decodes a video, an RTSP stream or a webcam into the ring buffer | 0 → 1 |
 | [`vpipe-stats`](#vpipe-stats) | ✅ Available | Passes lines through and reports frame rate, latency, drops and pool occupancy | none |
+| [`vpipe-view`](#vpipe-view) | ✅ Available | Passes lines through and shows their frames with the detections drawn (ffplay), or records them (ffmpeg) | none |
 | [`vpipe-tee`](#vpipe-tee-planned) | 🚧 Planned | Copies each line to N outputs | +(N − 1) |
 | [`vpipe-join`](#vpipe-join-planned) | 🚧 Planned | Merges the N copies of a frame back into one line | −(N − 1) |
 
@@ -168,6 +169,41 @@ It stays quiet until the first line arrives (while a plugin loads its model, say
 It maps each arena once, the first time it reports on it, and only reads its `ref_count` values: it never retains or releases a slot, so it doesn't change the slot accounting of the pipeline.
 
 **Exit.** At the end of `stdin` it prints a summary (lines, average rate since the first line, frames dropped, mean and max latency) and exits with status 0. Lines it can't read (invalid JSON, not an object) are still passed through, since a later stage may have to release their slot: they are only reported on `stderr`. Ctrl+C (`SIGINT`, `SIGTERM`, `SIGHUP`) prints the summary and exits with status 130. When the next stage exits, it prints the summary and exits with status 1.
+
+## `vpipe-view`
+
+Shows the frames going past it, with their detections drawn, in an `ffplay` window: one per arena, titled `vpipe-view <shm_name>`. Like `vpipe-stats`, it only watches. It passes every line on byte for byte and never retains or releases a slot, so it can go anywhere in a pipeline, as many times as you like:
+
+```bash
+vpipe-source --rtsp rtsp://cam1/stream | vpipe-detect --onnx yolo26n.onnx | vpipe-view | vpipe-sink > events.jsonl
+
+# Record instead of showing: every frame, at --fps, through ffmpeg
+... | vpipe-view --out run.mp4 --fps 15 -- -c:v libx264 -pix_fmt yuv420p | vpipe-sink
+```
+
+It draws a box per entry of `detections`, with a `class score` label, in a color that depends on the class only. It reads detections in the [protocol's format](../../README.md#the-message-format-jsonl), so it draws those of any plugin. An entry that doesn't follow it (no `score`, say) isn't drawn: the first one is reported on `stderr`, and the total at the end.
+
+```mermaid
+flowchart TD
+    IN["read a line from stdin"] --> MEM{"has memory?"}
+    MEM -->|"no"| OUT
+    MEM -->|"yes"| OPEN["first line of an arena: open it,<br/>start ffplay (or ffmpeg for --out)"]
+    OPEN --> COPY["copy the slot's pixels and parse the detections"]
+    COPY --> OUT["write the line to stdout"]
+    OUT --> SEND["put the frame in the arena's mailbox<br/>(replaces a frame still waiting)"]
+    SEND --> IN
+    SEND -.-> THREAD["writer thread: draw the boxes,<br/>write rgb24 to the child's stdin"]
+```
+
+**Never slower than the pipeline.** The frame is copied before its line goes on, because once the sink has released the slot the source refills it. A thread per arena then draws and writes it to `ffplay`, through a one-frame mailbox: when the window is behind, the newest frame replaces the one waiting (latest wins), so a slow window never slows the pipeline. At the end, the number of frames skipped this way is printed. `ffplay` gets a frame rate of 1000 with `-sync video -framedrop`, so it shows each frame as soon as it arrives and keeps no backlog.
+
+| Option | Default | Description |
+| :--- | :--- | :--- |
+| `--out OUTPUT` | — | Record to this file or URL with `ffmpeg` instead of showing a window. A recording keeps **every** frame: when the encoder is behind, the pipeline waits for it. One arena only: the lines of other arenas just pass through |
+| `--fps F` | 25 | Frame rate written in the recording (use the source's) |
+| `-- OPTIONS…` | — | `ffmpeg` output options, placed before `OUTPUT`: a codec, `-y` to overwrite, … For an MP4 that every player reads, add `-c:v libx264 -pix_fmt yuv420p` |
+
+**Exit.** At the end of `stdin` it lets each child finish (`ffplay -autoexit` closes its window after the last frame) and exits with status 0. Closing the window is not an error: the lines keep going through, without a window. It exits with status 1 if `ffplay` or `ffmpeg` can't start or fails (no display, a bad option, ...): the lines go through anyway, since later stages must release their slots. When the next stage exits, it stops with status 1.
 
 ## `vpipe-tee` *(planned)*
 
