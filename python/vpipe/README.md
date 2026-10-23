@@ -4,8 +4,9 @@ This package is what plugin authors import. It provides **`VPipePlugin`**, a bas
 
 | File | Content |
 | :--- | :--- |
-| `__init__.py` | Public API: `PyShmArena`, `VPipePlugin` |
+| `__init__.py` | Public API: `PyShmArena`, `VPipePlugin`, `ProtocolError`, `VPIPE_VERSION`, `shm_dir`, `shm_path` |
 | `plugin.py` | `VPipePlugin`: stdio loop, `stdout` protection, zero-copy frame view |
+| `protocol.py` | `check_line()`: checks that a JSONL line points at a frame the SDK can read |
 | `_core.pyi` | Type stub for the compiled Rust module |
 | `_core.*.so` | Compiled Rust module (build output, not committed) |
 | `plugins/` | 🚧 Planned: official Tinygrad ONNX plugins |
@@ -22,7 +23,8 @@ flowchart TD
     READ --> BLANK{"blank line?"}
     BLANK -->|"yes"| READ
     BLANK -->|"no"| PARSE["orjson.loads(line)"]
-    PARSE --> VIEW["_get_zero_copy_array(meta['memory'])<br/>opens the arena on first use, then wraps the slot as an np.ndarray"]
+    PARSE --> CHECK["check_line(meta)<br/>version, memory fields, pixel format"]
+    CHECK --> VIEW["_get_zero_copy_array(meta['memory'])<br/>opens the arena on first use, then wraps the slot as an np.ndarray"]
     VIEW --> PROC["process_frame(frame, meta)<br/>your code: inference, enrich meta"]
     PROC --> WRITE["real_out.write(orjson.dumps(meta) + newline)"]
     WRITE --> READ
@@ -50,6 +52,17 @@ Each line is flushed as soon as it is written, so the next stage gets it without
 | The next stage exited, so writing to `stdout` fails | 1, with `stdout closed by the next stage, stopping` on `stderr` |
 
 Lines the plugin read but didn't pass on still hold their slots. The source gives up on them after its `--drain-timeout`.
+
+### Which lines are accepted
+
+Before building the frame, `check_line()` (in `vpipe.protocol`) checks the line and raises `vpipe.ProtocolError` when:
+
+- the line isn't a JSON object, or has no `memory` object,
+- `memory.shm_name` isn't a string, `memory.slot_id` isn't an unsigned integer, or `memory.shape` isn't `[height, width, channels]`,
+- `vpipe_version` is present and differs from `vpipe.VPIPE_VERSION`, the version of this build (stages of different versions may disagree on the arena layout),
+- `memory.type`, `dtype`, `layout` or `color` is present with a value other than `posix_shm`, `uint8`, `HWC` or `RGB`, the only pixel format that exists today.
+
+Fields the SDK doesn't know are passed through untouched.
 
 ### How the frame view is built
 

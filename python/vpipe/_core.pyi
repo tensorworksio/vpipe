@@ -1,5 +1,7 @@
 from pathlib import Path
-from typing import Optional
+from typing import Final, Optional
+
+VPIPE_VERSION: Final[str]
 
 def shm_dir() -> Path: ...
 def shm_path(name: str) -> Path: ...
