@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO, Any
 
+import numpy as np
 import orjson
 import pytest
 from tiny_detector import tiny_detector_onnx
@@ -29,6 +30,7 @@ BIN_DIR = Path(os.environ.get("VPIPE_BIN_DIR", ROOT / "target" / "release"))
 SOURCE = str(BIN_DIR / "vpipe-source")
 SINK = str(BIN_DIR / "vpipe-sink")
 STATS = str(BIN_DIR / "vpipe-stats")
+VIEW = str(BIN_DIR / "vpipe-view")
 # The console script of the Python plugin, next to the interpreter
 DETECT = str(Path(sys.executable).parent / "vpipe-detect")
 
@@ -38,7 +40,7 @@ pytestmark = [
         shutil.which("ffmpeg") is None, reason="ffmpeg is not installed"
     ),
     pytest.mark.skipif(
-        not all(Path(b).exists() for b in (SOURCE, SINK, STATS)),
+        not all(Path(b).exists() for b in (SOURCE, SINK, STATS, VIEW)),
         reason=f"binaries not built in {BIN_DIR}: run `uv run invoke integration`",
     ),
 ]
@@ -442,3 +444,39 @@ def test_detections_flow_from_source_to_sink(tmp_path: Path, shm_name: str) -> N
         assert line["memory"]["shape"] == [48, 64, 3]
     assert "32x32 input, 2 class names" in pipeline.stderr(1)
     assert not shm_path(shm_name).exists()
+
+
+def test_vpipe_view_records_the_detections_drawn_on_the_frames(
+    tmp_path: Path, shm_name: str
+) -> None:
+    model = tiny_detector_onnx(tmp_path / "tiny.onnx")
+    video = tmp_path / "view.mkv"
+    src = source(shm_name, "--lavfi", GRAY_RAMP, "--frames", "30", "--pool-size", "4")
+    detect = [DETECT, "--onnx", model, "--classes", "car"]
+    # Lossless, to compare pixels
+    view = [VIEW, "--out", str(video), "--", "-c:v", "ffv1"]
+    lines, codes, pipeline = run_pipeline(tmp_path, [src], [detect, view, [SINK]])
+
+    assert codes == [0, 0, 0, 0], [pipeline.stderr(i) for i in range(4)]
+    assert [line["frame_id"] for line in lines] == list(range(30))
+    assert all(line["detections"][0]["class"] == "car" for line in lines)
+    assert not shm_path(shm_name).exists()
+
+    decoded = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-loglevel", "error", "-i", str(video)]
+        + ["-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"],
+        check=True,
+        capture_output=True,
+    ).stdout
+    frames = np.frombuffer(decoded, dtype=np.uint8).reshape(-1, 48, 64, 3)
+    # A recording keeps every frame
+    assert len(frames) == 30
+    # The car's box covers pixels 16..47 x 8..39, with a 1-pixel outline
+    box_color = frames[0, 39, 30]
+    for n, frame in enumerate(frames):
+        assert (frame[39, 16:48] == box_color).all(), f"bottom edge of frame {n}"
+        assert (frame[20:39, 16] == box_color).all(), f"left edge of frame {n}"
+        # Inside and outside the box, the frame's own pixels: gray level n
+        assert (frame[20:39, 17:47] == n).all(), f"inside of frame {n}"
+        assert (frame[40:, :] == n).all(), f"below frame {n}"
+    assert not (box_color == frames[0, 45, 0]).all()
