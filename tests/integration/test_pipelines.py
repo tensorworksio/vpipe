@@ -20,7 +20,7 @@ from typing import IO, Any
 
 import orjson
 import pytest
-from tiny_yolo import tiny_yolo_onnx
+from tiny_detector import tiny_detector_onnx
 
 from vpipe import PyShmArena, shm_path
 
@@ -426,7 +426,7 @@ def test_a_camera_like_stream_scaled_and_resampled(
 
 def test_detections_flow_from_source_to_sink(tmp_path: Path, shm_name: str) -> None:
     # 64x48 frames into a 32x32 model: scale 0.5, 4-row gray bands
-    model = tiny_yolo_onnx(tmp_path / "tiny.onnx")
+    model = tiny_detector_onnx(tmp_path / "tiny.onnx")
     src = source(shm_name, "--lavfi", GRAY_RAMP, "--frames", "30", "--pool-size", "4")
     detect = [DETECT, "--onnx", model, "--classes", "person,car"]
     lines, codes, pipeline = run_pipeline(tmp_path, [src], [detect, [SINK]])
@@ -434,11 +434,10 @@ def test_detections_flow_from_source_to_sink(tmp_path: Path, shm_name: str) -> N
     assert codes == [0, 0, 0], [pipeline.stderr(i) for i in range(3)]
     assert [line["frame_id"] for line in lines] == list(range(30))
     for line in lines:
-        # Dark frames score anchor 0 under anchor 1, which wins the NMS. In the
-        # model's input, anchor 1 is (9, 8, 25, 24) and anchor 2 (8, 8, 24, 24)
+        # Dark frames score the person under the threshold. The car's box is
+        # (8, 8, 24, 24) in the model's input
         assert line["detections"] == [
-            {"id": "det_0", "class": "person", "score": 0.6, "bbox": [18, 8, 50, 40]},
-            {"id": "det_1", "class": "car", "score": 0.4, "bbox": [16, 8, 48, 40]},
+            {"id": "det_0", "class": "car", "score": 0.4, "bbox": [16, 8, 48, 40]},
         ]
         assert line["memory"]["shape"] == [48, 64, 3]
     assert "32x32 input, 2 class names" in pipeline.stderr(1)

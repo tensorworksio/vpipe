@@ -4,7 +4,7 @@
 
 ```bash
 vpipe-source --rtsp rtsp://cam1 --pool-size 32 \
-  | vpipe-detect --onnx yolov8n.onnx \
+  | vpipe-detect --onnx yolo26n.onnx \
   | jq -c 'select(.detections | length > 0)' \
   | vpipe-reid --onnx osnet_x0_25.onnx --target person \
   | vpipe-sink > events.jsonl
@@ -83,7 +83,7 @@ Since slots are never freed and re-allocated, the kernel does no per-frame work 
 | [`vpipe-source`](./crates/vpipe-cli/README.md#vpipe-source) | Rust | ✅ Available | Decodes video/RTSP/webcam (through ffmpeg) into shared memory |
 | [`vpipe-stats`](./crates/vpipe-cli/README.md#vpipe-stats) | Rust | ✅ Available | Pass-through probe: frame rate, latency, dropped frames and pool occupancy on `stderr` |
 | `vpipe-tee` / `vpipe-join` | Rust | 🚧 Planned | Fan-out and merge for parallel branches (MIMO) |
-| [`vpipe-detect`](./python/vpipe/plugins/README.md#vpipe-detect) | Python / Tinygrad | ✅ Available | Object detection with a YOLOv8 / YOLO11 ONNX model, resized on the GPU |
+| [`vpipe-detect`](./python/vpipe/plugins/README.md#vpipe-detect) | Python / Tinygrad | ✅ Available | Object detection with an end-to-end ONNX model (YOLO26), resized on the GPU |
 | `vpipe-reid` / `vpipe-ocr` | Python / Tinygrad | 🚧 Planned | Re-ID embeddings and text, per detection |
 | [Tinygrad tensor bridge](./python/vpipe/README.md#from-frames-to-tinygrad-tensors-vpipetensor_bridge) | Python | ✅ Available | Shared memory → `tinygrad.Tensor`, plus ROI crops and model-input helpers |
 
@@ -234,16 +234,16 @@ vpipe-source --device /dev/video0 --width 1280 --height 720 --fps 15 | vpipe-sin
 
 On macOS, use `--device 0` (the first AVFoundation camera). The terminal may ask for camera access the first time. Press Ctrl+C to stop: `vpipe-source` releases the camera and removes its arena.
 
-**4. Detect objects.** Put a YOLO model between the source and the sink: an Ultralytics ONNX export, e.g. `yolo export model=yolo11n.pt format=onnx`. `vpipe-detect` runs it on the GPU (Tinygrad picks it; set `DEV=CPU` to force the CPU) and adds a `detections` list to each line, with boxes in the camera's pixels:
+**4. Detect objects.** Put a YOLO26 model between the source and the sink, exported to ONNX by Ultralytics with its post-processing built in: `yolo export model=yolo26n.pt format=onnx nms=False`. `vpipe-detect` runs it on the GPU (Tinygrad picks it; set `DEV=CPU` to force the CPU) and adds a `detections` list to each line, with boxes in the camera's pixels:
 
 ```bash
 vpipe-source --device /dev/video0 --width 1280 --height 720 --fps 15 \
-  | uv run vpipe-detect --onnx yolo11n.onnx --classes person \
+  | uv run vpipe-detect --onnx yolo26n.onnx --classes person \
   | vpipe-stats --name det \
   | vpipe-sink | jq -c '[.detections[] | {class, score, bbox}]'
 ```
 
-It takes a few seconds to compile the model before the first frame. See [`vpipe-detect`](./python/vpipe/plugins/README.md#vpipe-detect) for its options and the supported models.
+It takes about half a minute to compile the model before the first frame. See [`vpipe-detect`](./python/vpipe/plugins/README.md#vpipe-detect) for its options and the supported models.
 
 **5. Use a real video.** Replace the `--lavfi ...` input with `--video your_video.mp4` (add `--realtime` to play it at its native frame rate) or `--rtsp rtsp://...`. See [`vpipe-source`](./crates/vpipe-cli/README.md#vpipe-source) for every option.
 
@@ -260,7 +260,7 @@ One source, a chain of plugins, one sink. `ref_count` stays at 1 from start to e
 
 ```bash
 vpipe-source --video test.mp4 \
-  | vpipe-detect --onnx yolov8n.onnx \
+  | vpipe-detect --onnx yolo26n.onnx \
   | vpipe-reid --onnx osnet_x0_25.onnx --target person \
   | vpipe-ocr --onnx ppocr_v4.onnx --target license_plate \
   | vpipe-sink > events.jsonl
@@ -272,7 +272,7 @@ The control plane is plain JSONL, so standard tools just work:
 
 ```bash
 # Drop frames with no detection before running the expensive Re-ID model
-... | vpipe-detect --onnx yolov8n.onnx \
+... | vpipe-detect --onnx yolo26n.onnx \
     | jq -c 'select(.detections | length > 0)' \
     | vpipe-reid --onnx osnet.onnx | vpipe-sink
 
@@ -311,7 +311,7 @@ vpipe-join /tmp/vp_a_out /tmp/vp_b_out | vpipe-sink > events.jsonl &
 
 # Then feed the tee
 vpipe-source --rtsp rtsp://cam1 \
-  | vpipe-detect --onnx yolov8n.onnx \
+  | vpipe-detect --onnx yolo26n.onnx \
   | vpipe-tee /tmp/vp_a /tmp/vp_b
 ```
 
@@ -327,7 +327,7 @@ The kernel guarantees that a `write()` of at most `PIPE_BUF` bytes to a pipe is 
 ```bash
 ( vpipe-source --rtsp rtsp://cam1 --shm /vpipe_cam1 &
   vpipe-source --rtsp rtsp://cam2 --shm /vpipe_cam2 ) \
-  | vpipe-detect --onnx yolov8n.onnx \
+  | vpipe-detect --onnx yolo26n.onnx \
   | vpipe-sink
 ```
 
@@ -555,7 +555,7 @@ uv run invoke integration     # build, then run whole pipelines (needs ffmpeg)
 uv run invoke check           # what CI runs: formatting check, clippy, mypy, build, all tests
 ```
 
-The **unit tests** (`tests/unit/`) need no binary and run in under a second. The **integration tests** (`tests/integration/`) run real pipelines made of the release binaries and a real `VPipePlugin` script: ffmpeg generates every input on the fly (synthetic `lavfi` streams and a small video file), so no test media is needed. The frames go through `vpipe-source | plugin | vpipe-sink`, with checks on the pixels the plugin reads. They also cover a slow plugin (blocking and drop modes), two sources feeding one plugin, a plugin that crashes, Ctrl+C on a live pipeline, the latency measured by `vpipe-stats` in front of and behind a slow plugin, `vpipe-detect` with a tiny YOLO-shaped model generated by the test, and the [webcam pipeline](#quick-start-works-today) on a camera-like stream (paced, scaled to 1280×720 and resampled to 15 fps). Every test also checks that no arena file is left behind.
+The **unit tests** (`tests/unit/`) need no binary and run in under a second. The **integration tests** (`tests/integration/`) run real pipelines made of the release binaries and a real `VPipePlugin` script: ffmpeg generates every input on the fly (synthetic `lavfi` streams and a small video file), so no test media is needed. The frames go through `vpipe-source | plugin | vpipe-sink`, with checks on the pixels the plugin reads. They also cover a slow plugin (blocking and drop modes), two sources feeding one plugin, a plugin that crashes, Ctrl+C on a live pipeline, the latency measured by `vpipe-stats` in front of and behind a slow plugin, `vpipe-detect` with a tiny end-to-end model generated by the test, and the [webcam pipeline](#quick-start-works-today) on a camera-like stream (paced, scaled to 1280×720 and resampled to 15 fps). Every test also checks that no arena file is left behind.
 
 ## License
 
