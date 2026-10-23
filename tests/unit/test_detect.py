@@ -7,10 +7,9 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-import onnx
 import pytest
-from onnx import TensorProto, helper, numpy_helper
 from test_tensor_bridge import DEVICES
+from tiny_yolo import NAMES, tiny_yolo_onnx
 from tinygrad.helpers import Context
 
 from vpipe import PyShmArena, VPipePlugin
@@ -19,56 +18,14 @@ from vpipe.plugins.detect import DetectPlugin, YoloModel, class_names, nms
 
 # Frames twice as wide as high, into a 32x32 model: scale 0.5, 8-row gray bands
 FRAME_SHAPE = (32, 64, 3)
-NAMES = "{0: 'person', 1: 'car'}"
-# Each anchor's box (cx, cy, w, h) in input pixels, and scores for (person, car).
-# Anchor 0's person score is the mean of the model input: about 0.72 for a white
-# frame, 0.22 for a black one (the bands are gray 114).
-BOXES = [[16, 16, 16, 16], [17, 16, 16, 16], [16, 16, 16, 16]]
-SCORES = [[0.0, 0.0], [0.6, 0.0], [0.0, 0.4]]
+# Anchor 0's person score for a white frame: half the input is white, half the
+# gray 114 of the bands
 WHITE_SCORE = (0.5 * 255 + 0.5 * 114) / 255
-BLACK_SCORE = 0.5 * 114 / 255
-
-
-def _yolo_onnx(
-    path: Path,
-    input_shape: list[int | str] = [1, 3, 32, 32],
-    names: str | None = NAMES,
-    output: np.ndarray | None = None,
-) -> str:
-    """A (1, 4 + 2, 3) YOLOv8-like model whose anchor 0 scores the input's mean."""
-    if output is None:
-        rows = np.concatenate([np.array(BOXES), np.array(SCORES)], axis=1)
-        output = rows.T[None].astype(np.float32)  # (1, 6, 3)
-    mask = np.zeros_like(output)
-    if output.ndim == 3 and output.shape[1] > 4:
-        mask[0, 4, 0] = 1
-    nodes = [
-        helper.make_node("ReduceMean", ["images"], ["mean"], keepdims=1),
-        helper.make_node("Reshape", ["mean", "flat"], ["mean_flat"]),
-        helper.make_node("Mul", ["mean_flat", "mask"], ["scaled"]),
-        helper.make_node("Add", ["base", "scaled"], ["output0"]),
-    ]
-    graph = helper.make_graph(
-        nodes,
-        "tiny_yolo",
-        [helper.make_tensor_value_info("images", TensorProto.FLOAT, input_shape)],
-        [helper.make_tensor_value_info("output0", TensorProto.FLOAT, output.shape)],
-        [
-            numpy_helper.from_array(output, "base"),
-            numpy_helper.from_array(mask, "mask"),
-            numpy_helper.from_array(np.ones(output.ndim, dtype=np.int64), "flat"),
-        ],
-    )
-    model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 17)])
-    if names is not None:
-        helper.set_model_props(model, {"names": names, "task": "detect"})
-    onnx.save(model, path)
-    return str(path)
 
 
 @pytest.fixture
 def model_path(tmp_path: Path) -> str:
-    return _yolo_onnx(tmp_path / "tiny.onnx")
+    return tiny_yolo_onnx(tmp_path / "tiny.onnx")
 
 
 class Frames:
@@ -184,7 +141,7 @@ def test_an_unknown_class_is_rejected(model_path: str) -> None:
 
 
 def test_without_names_classes_are_numbers(frames: Frames, tmp_path: Path) -> None:
-    plugin = DetectPlugin(_yolo_onnx(tmp_path / "anon.onnx", names=None))
+    plugin = DetectPlugin(tiny_yolo_onnx(tmp_path / "anon.onnx", names=None))
 
     assert [d["class"] for d in _detect(plugin, frames.filled(0, 255))] == ["0", "1"]
 
@@ -205,7 +162,7 @@ def test_detections_are_added_after_the_existing_ones(
 
 
 def test_a_dynamic_input_size_comes_from_imgsz(tmp_path: Path) -> None:
-    path = _yolo_onnx(tmp_path / "dyn.onnx", input_shape=["batch", 3, "h", "w"])
+    path = tiny_yolo_onnx(tmp_path / "dyn.onnx", input_shape=["batch", 3, "h", "w"])
 
     assert YoloModel(path).size == (640, 640)
     assert YoloModel(path, imgsz=64).size == (64, 64)
@@ -217,11 +174,11 @@ def test_imgsz_must_match_a_fixed_input_size(model_path: str) -> None:
 
 
 def test_other_inputs_and_outputs_are_rejected(tmp_path: Path) -> None:
-    gray = _yolo_onnx(tmp_path / "gray.onnx", input_shape=[1, 1, 32, 32])
+    gray = tiny_yolo_onnx(tmp_path / "gray.onnx", input_shape=[1, 1, 32, 32])
     with pytest.raises(ValueError, match=r"expected a \(batch, 3, height, width\)"):
         YoloModel(gray)
 
-    flat = _yolo_onnx(tmp_path / "flat.onnx", output=np.zeros((1, 8), np.float32))
+    flat = tiny_yolo_onnx(tmp_path / "flat.onnx", output=np.zeros((1, 8), np.float32))
     with pytest.raises(ValueError, match=r"expected a \(1, 4 \+ classes, anchors\)"):
         DetectPlugin(flat)
 
