@@ -22,8 +22,9 @@ def fmt(c: Context, check: bool = False) -> None:
 
 @task
 def lint(c: Context) -> None:
-    """Lint Rust code with clippy (warnings are errors)."""
+    """Lint Rust code with clippy (warnings are errors) and install.sh with shellcheck."""
     c.run("cargo clippy --workspace --all-targets -- -D warnings", echo=True)
+    c.run("shellcheck install.sh", echo=True)
 
 
 @task

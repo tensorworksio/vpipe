@@ -101,7 +101,47 @@ Since slots are never freed and re-allocated, the kernel does no per-frame work 
 
 ```bash
 git clone <repo-url> vpipe && cd vpipe
+./install.sh          # builds the vpipe-* tools and installs them into ~/.local/bin
+./install.sh --dev    # the same, plus the development environment (Python SDK, dev tools)
+./install.sh --check  # only reports which requirements are installed
+```
 
+The script checks the [requirements](#requirements) first. For each one that is missing, it shows the command it would run and asks before running it: `apt-get` on Linux, Homebrew on macOS, [`rustup`](https://rustup.rs/) for Rust (distribution packages of Rust are too old), and the official installer for `uv`. Then it builds the tools from `Cargo.lock` (`cargo build --release --locked`) and copies them into `<prefix>/bin`.
+
+| Option | Effect |
+| :--- | :--- |
+| `--prefix DIR` | Install into `DIR/bin` instead of `~/.local/bin`. A prefix you can't write to, like `/usr/local`, is installed with `sudo` after asking |
+| `--dev` | Also check `uv` (and offer `clang`), then run `uv sync --dev` and `uv run invoke build` |
+| `-y`, `--yes` | Install missing requirements without asking |
+| `--no-deps` | Never install a requirement: stop if one is missing |
+| `--check` | Report the requirements and exit: status 0 when nothing required is missing |
+| `--uninstall` | Remove the `vpipe-*` tools from `<prefix>/bin` (requirements stay installed) |
+
+Debian and Ubuntu are supported through `apt-get`. On other distributions, the script still checks everything and tells you what to install with your package manager.
+
+> [!NOTE]
+> apt and Homebrew packages of the vpipe tools are planned. They will install the same files at the same place (`<prefix>/bin/vpipe-*`), and replace this script for users.
+
+### Requirements
+
+| Software | Version | Needed for | Debian / Ubuntu | macOS |
+| :--- | :--- | :--- | :--- | :--- |
+| Linux with `/dev/shm`, or macOS | — | Shared memory, see [Linux and macOS](#linux-and-macos) | — | — |
+| C compiler | any | Linking the Rust code | `apt install build-essential` | `xcode-select --install` |
+| Rust (`rustc`, `cargo`) | **1.95+** (tested 1.99) | Building the tools and the Python module | [`rustup`](https://rustup.rs/), then `rustup update stable` | same |
+| `ffmpeg` and `ffprobe` | tested 6.1 | `vpipe-source`, integration tests | `apt install ffmpeg` | `brew install ffmpeg` |
+| [`uv`](https://docs.astral.sh/uv/) | tested 0.10 | Python environment, plugins, dev tools | [installer](https://docs.astral.sh/uv/getting-started/installation/) | `brew install uv` |
+| Python | **3.12+** | The `vpipe` package and plugins. The dev environment uses 3.14 (`.python-version`), which `uv` installs | installed by `uv` | same |
+| `clang` | any | *Optional*: Tinygrad's CPU device | `apt install clang` | `xcode-select --install` |
+| GPU driver | — | *Optional*: Tinygrad on a GPU. NVIDIA needs the driver and CUDA's `nvrtc` library; Metal is built into macOS | NVIDIA driver + CUDA toolkit | built in |
+
+Python packages are pinned in `uv.lock` (Tinygrad 0.14, NumPy, orjson, and the dev tools) and Rust crates in `Cargo.lock`: `uv` and `cargo` install them, nothing else needs to be installed by hand.
+
+### Manual build
+
+What `./install.sh --dev` runs, once the requirements are installed:
+
+```bash
 # 1. Create the virtual environment and install the dev tools (invoke, maturin, black, isort, mypy, pytest)
 uv sync --dev
 
@@ -459,6 +499,7 @@ vpipe/
 ├── Cargo.toml            # Rust workspace
 ├── pyproject.toml        # Python package (built by maturin) + tool configs
 ├── AGENTS.md             # Conventions for contributors and AI agents
+├── install.sh            # Installs the requirements and the vpipe-* tools (./install.sh --help)
 ├── tasks/                # invoke tasks: format, lint, type-check, build, test, shm-status
 ├── crates/
 │   ├── libvpipe-shm/     # Shared-memory ring buffer + atomic ref counting
