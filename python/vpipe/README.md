@@ -89,11 +89,13 @@ Lines the plugin read but didn't pass on still hold their slots. The source give
 Before building the frame, `check_line()` (in `vpipe.protocol`) checks the line and raises `vpipe.ProtocolError` when:
 
 - the line isn't a JSON object, or has no `memory` object,
-- `memory.shm_name` isn't a string, `memory.slot_id` isn't an unsigned integer, or `memory.shape` isn't `[height, width, channels]`,
+- `memory.shm_name` isn't a string, `memory.slot_id` isn't an unsigned integer, or `memory.shape` isn't `[height, width, channels]` with 3 channels (RGB),
 - `vpipe_version` is present and differs from `vpipe.VPIPE_VERSION`, the version of this build (stages of different versions may disagree on the arena layout),
 - `memory.type`, `dtype`, `layout` or `color` is present with a value other than `posix_shm`, `uint8`, `HWC` or `RGB`, the only pixel format that exists today.
 
 Fields the SDK doesn't know are passed through untouched.
+
+`vpipe-view` checks lines with the same rules and messages, in Rust (`Memory::from_line` in `vpipe_cli::protocol`). Both are tested on the cases of `tests/fixtures/lines.json`.
 
 ### How the frame view is built
 

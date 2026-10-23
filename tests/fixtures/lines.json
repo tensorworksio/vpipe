@@ -1,0 +1,32 @@
+{
+  "_comment": "Lines checked by vpipe.check_line (Python) and Memory::from_line (Rust), with the error each one gets. The version is the one of this build.",
+  "valid": [
+    {"vpipe_version": "1.1", "frame_id": 3, "memory": {"shm_name": "/vpipe_cam1", "slot_id": 2, "shape": [48, 64, 3], "type": "posix_shm", "num_slots": 4, "dtype": "uint8", "layout": "HWC", "color": "RGB"}},
+    {"frame_id": 3, "memory": {"shm_name": "/vpipe_cam1", "slot_id": 2, "shape": [48, 64, 3]}},
+    {"vpipe_version": "1.1", "frame_id": 3, "memory": {"shm_name": "/vpipe_cam1", "slot_id": 2, "shape": [48, 64, 3]}, "detections": [], "custom_field": {"kept": true}}
+  ],
+  "invalid": [
+    {"line": {"vpipe_version": "1.0", "frame_id": 3, "memory": {"shm_name": "/vpipe_cam1", "slot_id": 2, "shape": [48, 64, 3]}}, "error": "vpipe_version \"1.0\" is not supported (this build speaks 1.1)"},
+    {"line": {"vpipe_version": "1.1.0", "frame_id": 3, "memory": {"shm_name": "/vpipe_cam1", "slot_id": 2, "shape": [48, 64, 3]}}, "error": "vpipe_version \"1.1.0\" is not supported (this build speaks 1.1)"},
+    {"line": {"vpipe_version": 1.1, "frame_id": 3, "memory": {"shm_name": "/vpipe_cam1", "slot_id": 2, "shape": [48, 64, 3]}}, "error": "vpipe_version 1.1 is not supported (this build speaks 1.1)"},
+    {"line": {"vpipe_version": "1.1", "frame_id": 1}, "error": "memory is missing or not an object"},
+    {"line": {"memory": [1, 2]}, "error": "memory is missing or not an object"},
+    {"line": {"vpipe_version": "1.1", "frame_id": 3, "memory": {"shm_name": null, "slot_id": 2, "shape": [48, 64, 3]}}, "error": "memory.shm_name is missing or not a string"},
+    {"line": {"vpipe_version": "1.1", "frame_id": 3, "memory": {"slot_id": 2, "shape": [48, 64, 3]}}, "error": "memory.shm_name is missing or not a string"},
+    {"line": {"vpipe_version": "1.1", "frame_id": 3, "memory": {"shm_name": "/vpipe_cam1", "slot_id": -1, "shape": [48, 64, 3]}}, "error": "memory.slot_id is missing or not an unsigned integer"},
+    {"line": {"vpipe_version": "1.1", "frame_id": 3, "memory": {"shm_name": "/vpipe_cam1", "slot_id": "2", "shape": [48, 64, 3]}}, "error": "memory.slot_id is missing or not an unsigned integer"},
+    {"line": {"vpipe_version": "1.1", "frame_id": 3, "memory": {"shm_name": "/vpipe_cam1", "slot_id": true, "shape": [48, 64, 3]}}, "error": "memory.slot_id is missing or not an unsigned integer"},
+    {"line": {"vpipe_version": "1.1", "frame_id": 3, "memory": {"shm_name": "/vpipe_cam1", "slot_id": 2.0, "shape": [48, 64, 3]}}, "error": "memory.slot_id is missing or not an unsigned integer"},
+    {"line": {"vpipe_version": "1.1", "frame_id": 3, "memory": {"shm_name": "/vpipe_cam1", "slot_id": 2}}, "error": "memory.shape must be [height, width, channels], all positive integers"},
+    {"line": {"vpipe_version": "1.1", "frame_id": 3, "memory": {"shm_name": "/vpipe_cam1", "slot_id": 2, "shape": [48, 64]}}, "error": "memory.shape must be [height, width, channels], all positive integers"},
+    {"line": {"vpipe_version": "1.1", "frame_id": 3, "memory": {"shm_name": "/vpipe_cam1", "slot_id": 2, "shape": [48, 0, 3]}}, "error": "memory.shape must be [height, width, channels], all positive integers"},
+    {"line": {"vpipe_version": "1.1", "frame_id": 3, "memory": {"shm_name": "/vpipe_cam1", "slot_id": 2, "shape": [48, 64.0, 3]}}, "error": "memory.shape must be [height, width, channels], all positive integers"},
+    {"line": {"vpipe_version": "1.1", "frame_id": 3, "memory": {"shm_name": "/vpipe_cam1", "slot_id": 2, "shape": "48x64x3"}}, "error": "memory.shape must be [height, width, channels], all positive integers"},
+    {"line": {"vpipe_version": "1.1", "frame_id": 3, "memory": {"shm_name": "/vpipe_cam1", "slot_id": 2, "shape": [48, 64, 4]}}, "error": "memory.shape [48,64,4] has 4 channels, RGB has 3"},
+    {"line": {"vpipe_version": "1.1", "frame_id": 3, "memory": {"shm_name": "/vpipe_cam1", "slot_id": 2, "shape": [48, 64, 3], "type": "cuda_ipc"}}, "error": "memory.type \"cuda_ipc\" is not supported (expected \"posix_shm\")"},
+    {"line": {"vpipe_version": "1.1", "frame_id": 3, "memory": {"shm_name": "/vpipe_cam1", "slot_id": 2, "shape": [48, 64, 3], "dtype": "float32"}}, "error": "memory.dtype \"float32\" is not supported (expected \"uint8\")"},
+    {"line": {"vpipe_version": "1.1", "frame_id": 3, "memory": {"shm_name": "/vpipe_cam1", "slot_id": 2, "shape": [48, 64, 3], "layout": "CHW"}}, "error": "memory.layout \"CHW\" is not supported (expected \"HWC\")"},
+    {"line": {"vpipe_version": "1.1", "frame_id": 3, "memory": {"shm_name": "/vpipe_cam1", "slot_id": 2, "shape": [48, 64, 3], "color": "NV12"}}, "error": "memory.color \"NV12\" is not supported (expected \"RGB\")"},
+    {"line": {"vpipe_version": "1.1", "frame_id": 3, "memory": {"shm_name": "/vpipe_cam1", "slot_id": 2, "shape": [48, 64, 3], "color": null}}, "error": "memory.color null is not supported (expected \"RGB\")"}
+  ]
+}

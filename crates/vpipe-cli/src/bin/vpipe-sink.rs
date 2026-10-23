@@ -4,25 +4,22 @@ use serde_json::Value;
 use std::collections::hash_map::{Entry, HashMap};
 use std::io::{self, BufRead, Write};
 use std::process::ExitCode;
+use vpipe_cli::protocol::SlotRef;
 
 /// Releases the slot described by a line's `memory` object
 fn release(arenas: &mut HashMap<String, ShmArena>, mem: &Value) -> Result<()> {
-    let name = mem
-        .get("shm_name")
-        .and_then(Value::as_str)
-        .context("memory.shm_name is missing or not a string")?;
-    let slot_id = mem
-        .get("slot_id")
-        .and_then(Value::as_u64)
-        .context("memory.slot_id is missing or not an unsigned integer")?;
+    let SlotRef { shm_name, slot_id } = SlotRef::from_memory(mem)?;
 
     // Opens each arena once; a failed open isn't cached, so a later line can retry
-    let arena = match arenas.entry(name.to_string()) {
+    let arena = match arenas.entry(shm_name) {
         Entry::Occupied(e) => e.into_mut(),
-        Entry::Vacant(e) => e.insert(ShmArena::open(name)?),
+        Entry::Vacant(e) => {
+            let arena = ShmArena::open(e.key())?;
+            e.insert(arena)
+        }
     };
     // Atomically decrements ref_count in the shared arena
-    arena.release_slot(usize::try_from(slot_id)?)?;
+    arena.release_slot(slot_id)?;
     Ok(())
 }
 

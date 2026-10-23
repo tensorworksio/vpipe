@@ -3,6 +3,8 @@
 import math
 from typing import Any, NotRequired, TypedDict, TypeGuard, cast
 
+import orjson
+
 from ._core import VPIPE_VERSION
 
 # Accepted values of the `memory` fields that describe the pixel buffer. A missing
@@ -33,6 +35,11 @@ Detection = TypedDict(
         "attributes": NotRequired[dict[str, Any]],
     },
 )
+
+
+def _json(value: object) -> str:
+    """`value` as in a JSON line: error messages quote values the same way as Rust."""
+    return orjson.dumps(value).decode()
 
 
 def _is_uint(value: object) -> bool:
@@ -84,12 +91,14 @@ def check_line(meta: dict[str, Any]) -> None:
     """Raises ProtocolError unless `meta` points at a frame this SDK can read.
 
     `vpipe_version` is optional, but when present it must be the version of this
-    build: stages from another version may disagree on the arena layout.
+    build: stages from another version may disagree on the arena layout. The
+    messages are the ones of `Memory::from_line` in `vpipe_cli::protocol` (Rust):
+    both are tested on `tests/fixtures/lines.json`.
     """
     version = meta.get("vpipe_version", VPIPE_VERSION)
     if version != VPIPE_VERSION:
         raise ProtocolError(
-            f"vpipe_version {version!r} is not supported "
+            f"vpipe_version {_json(version)} is not supported "
             f"(this build speaks {VPIPE_VERSION})"
         )
 
@@ -109,11 +118,15 @@ def check_line(meta: dict[str, Any]) -> None:
         raise ProtocolError(
             "memory.shape must be [height, width, channels], all positive integers"
         )
+    if shape[2] != 3:
+        raise ProtocolError(
+            f"memory.shape {_json(shape)} has {shape[2]} channels, RGB has 3"
+        )
 
     for field, accepted in PIXEL_FORMAT.items():
         value = memory.get(field, accepted[0])
         if value not in accepted:
             raise ProtocolError(
-                f"memory.{field} {value!r} is not supported "
-                f"(expected {' or '.join(map(repr, accepted))})"
+                f"memory.{field} {_json(value)} is not supported "
+                f"(expected {' or '.join(map(_json, accepted))})"
             )

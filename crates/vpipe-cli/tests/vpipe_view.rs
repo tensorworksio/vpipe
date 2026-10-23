@@ -308,6 +308,10 @@ fn bad_frames_and_detections_are_reported_once() {
     lines[1]["memory"]["shape"] = json!([64, 48, 3]);
     lines[2]["detections"] = json!([{"class": "person"}, {"class": 3}]);
     lines[3]["detections"] = json!({"class": "person"});
+    // Checked like Python plugins do: a frame of another format isn't read
+    let mut other_format = frame_line(&shm, 0, SMALL);
+    other_format["memory"]["dtype"] = json!("float32");
+    lines.push(other_format);
     let output = run_view(&[], &dir.path_env(), lines_of(&lines));
 
     assert!(output.status.success(), "{}", stderr(&output));
@@ -322,6 +326,10 @@ fn bad_frames_and_detections_are_reported_once() {
         "{stderr}"
     );
     assert!(!stderr.contains("line 4:"), "{stderr}");
+    assert!(
+        stderr.contains(r#"line 5: memory.dtype "float32" is not supported"#),
+        "{stderr}"
+    );
     assert!(
         stderr.contains("3 invalid detection(s) not drawn"),
         "{stderr}"
