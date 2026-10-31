@@ -266,6 +266,8 @@ fn blocks_when_the_pool_is_full_without_dropping_frames() {
     while let Some(frame) = downstream.next() {
         std::thread::sleep(Duration::from_millis(5)); // a slow stage
         ids.push(frame.line["frame_id"].as_u64().unwrap());
+        // Not leaky by default for --lavfi, like a file
+        assert_eq!(frame.line["leaky"], "no");
         downstream.release(&frame);
     }
     assert!(source.wait().unwrap().success());
@@ -273,9 +275,19 @@ fn blocks_when_the_pool_is_full_without_dropping_frames() {
 }
 
 #[test]
-fn drops_frames_when_the_pool_is_full_in_drop_mode() {
+fn drops_new_frames_when_the_pool_is_full_upstream() {
+    drops_new_frames_when_the_pool_is_full("upstream");
+}
+
+#[test]
+fn drops_new_frames_when_the_pool_is_full_downstream() {
+    // The stages skip old frames themselves: the source can only drop new ones
+    drops_new_frames_when_the_pool_is_full("downstream");
+}
+
+fn drops_new_frames_when_the_pool_is_full(leaky: &str) {
     require_ffmpeg!();
-    let shm = ShmGuard::new("source_drop");
+    let shm = ShmGuard::new(&format!("source_leaky_{leaky}"));
     let mut source = spawn_source(
         &shm,
         &[
@@ -285,8 +297,8 @@ fn drops_frames_when_the_pool_is_full_in_drop_mode() {
             "60",
             "--pool-size",
             "2",
-            "--on-full",
-            "drop",
+            "--leaky",
+            leaky,
         ],
     );
     let mut downstream = Downstream::new(&mut source);
@@ -295,6 +307,7 @@ fn drops_frames_when_the_pool_is_full_in_drop_mode() {
     while let Some(frame) = downstream.next() {
         std::thread::sleep(Duration::from_millis(20)); // much slower than ffmpeg
         ids.push(frame.line["frame_id"].as_u64().unwrap());
+        assert_eq!(frame.line["leaky"], leaky);
         downstream.release(&frame);
     }
     let stderr = stderr_of(&mut source);

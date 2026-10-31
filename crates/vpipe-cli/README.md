@@ -63,6 +63,7 @@ One line = one frame = one JSON object, ending with `\n`.
   "vpipe_version": "1.1",
   "frame_id": 1042,
   "timestamp_ns": 1729248000123456,
+  "leaky": "downstream",
   "memory": {
     "type": "posix_shm",
     "shm_name": "/vpipe_cam1",
@@ -93,6 +94,7 @@ One line = one frame = one JSON object, ending with `\n`.
 | `memory.num_slots` | — | Informational. Stages read the layout from the arena header, not from this field |
 | `frame_id` | Recommended | Monotonic frame counter per source. `vpipe-join` uses it as the merge key |
 | `timestamp_ns` | Recommended | Capture time in nanoseconds |
+| `leaky` | Optional | Which frames give way when the pipeline is slower than the source (`vpipe-source --leaky`): `no`, `upstream` or `downstream`. With `downstream`, a stage may skip this frame, and release its slot, when a newer frame of the same arena is already waiting. Stages that never skip frames ignore it. Rewrite it with `jq` to change the mode of one part of a pipeline |
 | `vpipe_version` | Recommended | Protocol version. `1.1` added the arena header (`LAYOUT_VERSION` 1): 1.0 and 1.1 stages can't share an arena |
 | `memory.type`, `dtype`, `layout`, `color` | Recommended | Describe the pixel buffer. Only `posix_shm` / `uint8` / `HWC` / `RGB` exist today |
 | `detections[]` | Optional | Results added by plugins. Each one has a `class` (string), a `score` in [0, 1] and a `bbox` as `[x1, y1, x2, y2]` with `x1 <= x2` and `y1 <= y2`, plus an optional `id` (string, unique in the line) and optional free-form `attributes` (an object). A `bbox` is always in **pixels of the frame in shared memory** (`memory.shape`), whatever size a model resized it to: a plugin maps its boxes back (`Letterbox.to_frame`), so the next stages can crop and draw without knowing what another stage did. `vpipe.check_detection` (Python) and `vpipe_cli::protocol::Detection` (Rust) check an entry, with the same rules |
@@ -183,8 +185,8 @@ flowchart TD
     READ --> META["write_frame_meta(slot)"]
     META --> EMIT["print the JSON line"]
     EMIT --> ACQ
-    ACQ -->|"pool full, --on-full block"| WAIT["wait for a release"] --> ACQ
-    ACQ -->|"pool full, --on-full drop"| SKIP["read the frame into a scratch buffer<br/>and discard it"] --> ACQ
+    ACQ -->|"pool full, --leaky no"| WAIT["wait for a release"] --> ACQ
+    ACQ -->|"pool full, --leaky upstream / downstream"| SKIP["read the frame into a scratch buffer<br/>and discard it"] --> ACQ
     READ -->|"ffmpeg EOF"| CLOSE["close stdout (EOF downstream)"]
     ACQ -->|"downstream exited"| CLOSE
     SIG["SIGINT / SIGTERM / SIGHUP"] -.->|"SIGTERM to ffmpeg"| READ
@@ -202,15 +204,20 @@ flowchart TD
 | `--realtime` | off | Read at the native frame rate (`ffmpeg -re`), like a camera (`--video` and `--lavfi`) |
 | `--shm NAME` | `/vpipe_src_<pid>` | Arena name. The source refuses to start if the arena file (`/dev/shm/NAME` on Linux) already exists |
 | `--pool-size N` | 16 | Number of slots. RAM used: about N × W × H × 3 bytes |
-| `--on-full block\|drop` | `drop` for `--rtsp` / `--device`, `block` otherwise | What to do when every slot is busy, see *Backpressure* below |
+| `--leaky no\|upstream\|downstream` | `downstream` for `--rtsp` / `--device`, `no` otherwise | Which frames give way when the pipeline is slower than the input, see *Backpressure* below |
 | `--drain-timeout S` | 2 | See *Shutdown* below |
 
 **Frames.** `frame_id` counts decoded frames from 0, dropped ones included. `timestamp_ns` is the wall-clock time at which the frame was read from ffmpeg. Both are also written to the slot header. Frames are read in the coded orientation (`-noautorotate`), the one `ffprobe` reports.
 
-**Backpressure.** Linux pipes buffer 64 KiB (macOS starts at 16 KiB and grows up to 64 KiB). When a stage is slower than the input, its `stdin` fills up, the `write()` before it blocks, and the pressure travels back to the source, until every slot is busy and `acquire_free_slot()` finds none. Two modes:
+**Backpressure.** Linux pipes buffer 64 KiB (macOS starts at 16 KiB and grows up to 64 KiB). When a stage is slower than the input, its `stdin` fills up, the `write()` before it blocks, and the pressure travels back to the source, until every slot is busy and `acquire_free_slot()` finds none. `--leaky` decides which frames give way. Its values are those of GStreamer's `queue leaky=`:
 
-- **`block`** (default for files and `--lavfi`): wait for a slot to be released. ffmpeg then blocks on its pipe, so no frame is lost and the pipeline runs at the speed of its slowest stage.
-- **`drop`** (default for `--rtsp` and `--device`): a camera can't be paused, so the source still reads the frame from ffmpeg, discards it, and moves on. Downstream sees gaps in `frame_id`. The first drop is logged, and the total is printed on exit (`N frame(s), D dropped`).
+| `--leaky` | Frames processed | Default for | Use it when |
+| :--- | :--- | :--- | :--- |
+| `no` | All, in order: the source waits for a slot to be released. ffmpeg then blocks on its pipe, and the pipeline runs at the speed of its slowest stage | `--video`, `--lavfi` | Every frame matters, and the input can wait: files |
+| `upstream` | The oldest first: the frames already waiting are kept, the new ones are dropped while every slot is busy. A frame can wait up to `--pool-size` frames of the slowest stage | — | A live input whose stages keep up on average but stall at times (a slow frame, a busy GPU): the queue absorbs the bursts without losing frames, at the cost of latency meanwhile |
+| `downstream` | The freshest: a stage skips a waiting frame when a newer frame of this source is already waiting behind it, and releases its slot | `--rtsp`, `--device` | A live input, where a recent frame matters more than every frame |
+
+A camera can't be paused, so when every slot is still busy, a leaky source reads the frame from ffmpeg, discards it, and moves on. Each line carries the mode in its `leaky` field, for the stages. Downstream sees gaps in `frame_id`. The first drop is logged, and the total is printed on exit (`N frame(s), D dropped`).
 
 **Shutdown.** When the input ends, the source closes its `stdout` so the next stages see EOF and finish. It then waits for the pipeline to **drain** (every `ref_count` back to 0) and removes the arena. If downstream exits early, the source notices (a write fails, or the pipe reports that its reader is gone), stops ffmpeg and does the same. Slots held by a stage that crashed are never released: the source gives up after `--drain-timeout` seconds without any slot being released, and removes the arena anyway.
 
@@ -226,7 +233,7 @@ A probe you can put anywhere in a pipeline, as many times as you like. It copies
 | :--- | :--- |
 | `fps` | Lines per second |
 | `latency` | Age of each frame when it reached this point: now − `timestamp_ns` (median and max). `timestamp_ns` is the wall-clock time at which `vpipe-source` wrote the frame, so this only works on the machine that runs the source |
-| `dropped` | Gaps in `frame_id`, per arena: frames that never reached this point, dropped by the source (`--on-full drop`) or by a stage before it (a plugin returning `None`) |
+| `dropped` | Gaps in `frame_id`, per arena: frames that never reached this point, dropped by the source (`--leaky`), skipped by a stage before it (`--leaky downstream`), or dropped by a plugin returning `None` |
 | `pool` | Busy slots (`ref_count` > 0) of each arena, out of its size. With several arenas, each one is listed by name |
 
 Comparing two `vpipe-stats` shows where frames wait. Here is a camera at 25 fps feeding a plugin that manages 10 fps:
