@@ -61,7 +61,7 @@ Python packages are pinned in `uv.lock` and Rust crates in `Cargo.lock`: `uv` an
 ## Install
 
 ```bash
-git clone <repo-url> vpipe && cd vpipe
+git clone https://github.com/tensorworksio/vpipe.git vpipe && cd vpipe
 ./install.sh --plugins  # the vpipe-* tools and the official plugins (vpipe-detect, ...) into ~/.local/bin
 ./install.sh            # the vpipe-* tools only
 ./install.sh --check    # only report which requirements are installed
