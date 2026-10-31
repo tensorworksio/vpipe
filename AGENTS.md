@@ -10,13 +10,13 @@ This file defines the architecture rules, tooling, formatting, typing and testin
 | :--- | :--- | :--- | :--- |
 | `crates/libvpipe-shm/` | Rust | Ring buffer in shared memory (`shm_dir()`), `SlotHeader`, atomic `ref_count` | [README](./crates/libvpipe-shm/README.md) |
 | `crates/vpipe-py/` | Rust (PyO3) | Native Python module `vpipe._core` | [README](./crates/vpipe-py/README.md) |
-| `crates/vpipe-cli/` | Rust | CLI binaries (`src/bin/`): `vpipe-source`, `vpipe-stats`, `vpipe-view`, `vpipe-sink`, later `vpipe-tee`, `vpipe-join` | [README](./crates/vpipe-cli/README.md) |
+| `crates/vpipe-cli/` | Rust | CLI binaries (`src/bin/`): `vpipe-source`, `vpipe-stats`, `vpipe-view`, `vpipe-sink`, `vpipe-top`, later `vpipe-tee`, `vpipe-join` | [README](./crates/vpipe-cli/README.md) |
 | `python/vpipe/` | Python | Plugin SDK (`VPipePlugin`, `tensor_bridge`), type stub `_core.pyi` | [README](./python/vpipe/README.md) |
 | `python/vpipe/plugins/` | Python | Official Tinygrad ONNX plugins (`vpipe-detect`), one console script each | [README](./python/vpipe/plugins/README.md) |
 | `examples/plugin-template/` | Python | A plugin as a project of its own, which users copy out of the repository. Formatted and type-checked with the rest; `tests/integration/` installs a copy with `uv tool install` | [README](./examples/plugin-template/README.md) |
 | `tests/` | Python | `pytest` tests: `unit/` (fast, no binary needed) and `integration/` (whole pipelines). `fixtures/` holds protocol cases that the Rust tests read too. `conftest.py` provides the `shm_name` / `arena` fixtures to both | — |
 | `install.sh` | Bash | Installs the requirements (after asking) and the `vpipe-*` tools into `<prefix>/bin`; `--dev` sets up a development environment, `--check` only reports. Must run on macOS's bash 3.2 | [README](./README.md#install) |
-| `tasks/` | Python | invoke tasks: `dev.py` (format, lint, type-check, build, test), `shm.py` (`shm-status`) | [§4](#4-task-runner-tasks) |
+| `tasks/` | Python | invoke tasks: `dev.py` (format, lint, type-check, build, test) | [§4](#4-task-runner-tasks) |
 | `Cargo.toml` | — | Rust workspace and shared dependency versions | — |
 | `pyproject.toml` | — | Python package (maturin backend) and the black / isort / mypy / pytest configs | — |
 | `.python-version` | — | Python version used by `uv` for the dev environment (3.14) | — |
@@ -94,7 +94,6 @@ uv run invoke                  # default task: fmt, lint, typecheck, build, test
 | `uv run invoke test` | `cargo test --workspace` + `pytest tests/unit` | — |
 | `uv run invoke integration` | `build`, then `pytest tests/integration`: whole pipelines with the release binaries (needs `ffmpeg`) | build outputs |
 | `uv run invoke check` | `fmt --check`, `lint`, `typecheck`, `build`, `test`, integration tests. Use it in CI and before every commit | — |
-| `uv run invoke shm-status [--watch]` | Lists the vpipe arenas in `shm_dir()`: size, busy slots, processes mapping them | — |
 
 When you add a new routine command (a new linter, a benchmark, …), add it as a task rather than documenting a raw command. Put it in the module of `tasks/` it belongs to (or a new module, listed in `tasks/__init__.py`): every task is registered at the top level, so it runs as `uv run invoke <name>`.
 
@@ -206,6 +205,6 @@ Run the unit tests with `uv run invoke test` and the integration tests with `uv 
 - [ ] The work is on a `features/<name>` or `bugfix/<name>` branch, one commit per sub-phase
 - [ ] `uv run invoke fmt` has been run
 - [ ] `uv run invoke check` passes (formatting, clippy, mypy, build, tests)
-- [ ] No `vpipe_test_*` file is left in `shm_dir()` (`/dev/shm` on Linux, `$TMPDIR` on macOS)
+- [ ] No `vpipe_test_*` file is left in `shm_dir()` (`/dev/shm` on Linux, `$TMPDIR` on macOS): `vpipe-top --once` lists them
 - [ ] `_core.pyi` matches `crates/vpipe-py/src/lib.rs`
 - [ ] The relevant `README.md` files are updated

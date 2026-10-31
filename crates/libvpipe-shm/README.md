@@ -125,7 +125,7 @@ An arena is a plain file that every stage maps with `mmap(MAP_SHARED)`, on both 
 | Pre-allocation | `posix_fallocate` | `fcntl(F_PREALLOCATE)` |
 | `vpipe-source --device` | V4L2 path, e.g. `/dev/video0` | AVFoundation camera index or name, e.g. `0` |
 | `PIPE_BUF` (atomic pipe write) | 4096 bytes | **512 bytes**, see [several cameras into one model](../vpipe-cli/README.md#several-cameras-into-one-model-miso) |
-| `shm-status` finds processes with | `/proc/<pid>/maps` | `lsof` |
+| `vpipe-top` finds processes with | `/proc/<pid>/maps` | `lsof` |
 | Tinygrad default device | CUDA, AMD, OpenCL or CPU | Metal |
 
 On macOS the frames still live in RAM (the page cache), but the system writes modified pages back to the disk from time to time. That's fine for development. For throughput measurements, put the arenas on a RAM disk:

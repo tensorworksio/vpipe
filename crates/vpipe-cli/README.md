@@ -10,6 +10,7 @@ This README also explains [how a pipeline works](#how-a-pipeline-works), the [me
 | [`vpipe-source`](#vpipe-source) | ✅ Available | Decodes a video, an RTSP stream or a webcam into the ring buffer | 0 → 1 |
 | [`vpipe-stats`](#vpipe-stats) | ✅ Available | Passes lines through and reports frame rate, latency, drops and pool occupancy | none |
 | [`vpipe-view`](#vpipe-view) | ✅ Available | Passes lines through and shows their frames with the detections drawn (ffplay), or records them (ffmpeg) | none |
+| [`vpipe-top`](#vpipe-top) | ✅ Available | Shows every arena from outside the pipelines: busy slots, frame rate, processes | none |
 | [`vpipe-tee`](#vpipe-tee-planned) | 🚧 Planned | Copies each line to N outputs | +(N − 1) |
 | [`vpipe-join`](#vpipe-join-planned) | 🚧 Planned | Merges the N copies of a frame back into one line | −(N − 1) |
 
@@ -289,6 +290,50 @@ flowchart TD
 | `-- OPTIONS…` | — | `ffmpeg` output options, placed before `OUTPUT`: a codec, `-y` to overwrite, … For an MP4 that every player reads, add `-c:v libx264 -pix_fmt yuv420p` |
 
 **Exit.** At the end of `stdin` it lets each child finish (`ffplay -autoexit` closes its window after the last frame) and exits with status 0. Closing the window is not an error: the lines keep going through, without a window. It exits with status 1 if `ffplay` or `ffmpeg` can't start or fails (no display, a bad option, ...): the lines go through anyway, since later stages must release their slots. When the next stage exits, it stops with status 1.
+
+## `vpipe-top`
+
+Shows every arena of the [arena directory](../libvpipe-shm/README.md#where-arenas-live) (`/dev/shm` on Linux), like `top` does for processes. It isn't a stage: it runs on its own, next to any number of pipelines, and redraws its view every second until Ctrl+C.
+
+```bash
+vpipe-top                 # live, on the terminal's alternate screen
+vpipe-top --once          # print once and exit (also when stdout isn't a terminal)
+```
+
+```text
+vpipe-top  /dev/shm  74.7 MiB of 7.8 GiB used  ░░░░░░░░░░░░░░░░░░░░  1%
+
+/vpipe_cam1  1280×720 · 16 slots · 42.2 MiB · 25.5 fps · newest frame #101, 12 ms old
+  slots  ░░░░░█░░░░░░░░░░  1/16 busy
+    69973  vpipe-source --lavfi testsrc2=size=1280x720:rate=25 --realtime --shm /vpipe_cam1
+    69974  vpipe-stats --name det
+    69977  vpipe-sink
+
+/vpipe_cam2  640×480 · 8 slots · 7.0 MiB · 10.0 fps · newest frame #44, 17 ms old
+  slots  ░░░█░░░░  1/8 busy
+    69975  vpipe-source --lavfi testsrc2=size=640x480:rate=10 --realtime --shm /vpipe_cam2
+    69978  vpipe-sink
+```
+
+Each source has its own arena, so each pipeline gets one block. A stage that reads several arenas (one plugin fed by two cameras) is listed in the block of each.
+
+| Shown | Read from |
+| :--- | :--- |
+| First line | The file system of the arena directory: used and total size |
+| Size, slots | The arena's header and file. `W×H` comes from the newest frame's slot header |
+| `fps` | How fast the newest `frame_id` grows between two refreshes: the frames the source decodes, dropped ones included. Not shown with `--once`, which reads only once |
+| `newest frame` | Its `frame_id`, and its age (now − `timestamp_ns`). An age over a second, in yellow, means the source stopped writing |
+| `slots` | One cell per slot (64 per row): free `░`, busy `█` (green: one reference, yellow: more, after a `vpipe-tee`) |
+| Processes | One line per process that maps the arena, with its command line: `/proc/<pid>/maps` on Linux, `lsof` and `ps` on macOS. None means the arena is **stale** (its source was killed with `SIGKILL`), and the `rm` command that removes it is shown |
+
+It maps each arena once and only reads it: like `vpipe-stats`, it never retains or releases a slot. It leaves itself out of the processes, and drops its mapping as soon as the arena's file is gone, so the memory is given back. Files that aren't vpipe arenas, or belong to another user, are skipped.
+
+| Option | Default | Description |
+| :--- | :--- | :--- |
+| `--once` | off | Print the view once and exit. Without a terminal on `stdout`, it always does |
+| `--interval S` | 1 | Seconds between two refreshes (at least 0.1) |
+
+Colors are used on a terminal only, and not with `NO_COLOR` set. Lines longer than the terminal are cut.
 
 ## `vpipe-tee` *(planned)*
 
