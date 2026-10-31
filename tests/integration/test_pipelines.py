@@ -300,6 +300,50 @@ def test_stats_show_where_frames_wait(
     assert not shm_path(shm_name).exists()
 
 
+def _latency_behind_a_slow_plugin(
+    tmp_path: Path, shm_name: str, plugin: list[str], leaky: str
+) -> tuple[re.Match[str], re.Match[str], str]:
+    """A camera at 25 fps, a plugin at 10 fps and a pool of 8 slots: the vpipe-stats
+    summaries in front of and behind the plugin, and the plugin's stderr."""
+    camera = ["--lavfi", TESTSRC, "--realtime", "--frames", "50"]
+    src = source(shm_name, *camera, "--pool-size", "8", "--leaky", leaky)
+    stats = [STATS, "--interval", "0.2", "--name"]
+    _, codes, pipeline = run_pipeline(
+        tmp_path / leaky,
+        [src],
+        [stats + ["src"], plugin, stats + ["det"], [SINK]],
+        env={"PLUGIN_DELAY": "0.1"},
+    )
+    assert codes == [0, 0, 0, 0, 0], [pipeline.stderr(i) for i in range(5)]
+    assert not shm_path(shm_name).exists()
+    return (
+        _stats_summary(pipeline.stderr(1), "src"),
+        _stats_summary(pipeline.stderr(3), "det"),
+        pipeline.stderr(2),
+    )
+
+
+def test_leaky_downstream_keeps_a_slow_plugin_on_fresh_frames(
+    tmp_path: Path, shm_name: str, plugin: list[str]
+) -> None:
+    (tmp_path / "upstream").mkdir()
+    (tmp_path / "downstream").mkdir()
+    _, queued, _ = _latency_behind_a_slow_plugin(tmp_path, shm_name, plugin, "upstream")
+    at_src, fresh, plugin_stderr = _latency_behind_a_slow_plugin(
+        tmp_path, shm_name, plugin, "downstream"
+    )
+
+    # Upstream: each frame waits for the whole pool in front of the plugin (8
+    # frames at 10 fps). Downstream: at most for the frame being processed
+    queued_ms, fresh_ms = float(queued.group(3)), float(fresh.group(3))
+    assert queued_ms > 500, queued_ms
+    assert fresh_ms < 300, fresh_ms
+    # The plugin skipped the stale frames itself: they reached the first
+    # vpipe-stats, and count as dropped at the second one
+    assert int(fresh.group(2)) > int(at_src.group(2))
+    assert "frame(s) skipped for newer ones (leaky downstream)" in plugin_stderr
+
+
 def test_two_sources_share_one_plugin(
     tmp_path: Path, shm_name: str, plugin: list[str]
 ) -> None:
