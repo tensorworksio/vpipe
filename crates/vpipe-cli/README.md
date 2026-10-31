@@ -215,7 +215,7 @@ flowchart TD
 | :--- | :--- | :--- | :--- |
 | `no` | All, in order: the source waits for a slot to be released. ffmpeg then blocks on its pipe, and the pipeline runs at the speed of its slowest stage | `--video`, `--lavfi` | Every frame matters, and the input can wait: files |
 | `upstream` | The oldest first: the frames already waiting are kept, the new ones are dropped while every slot is busy. A frame can wait up to `--pool-size` frames of the slowest stage | — | A live input whose stages keep up on average but stall at times (a slow frame, a busy GPU): the queue absorbs the bursts without losing frames, at the cost of latency meanwhile |
-| `downstream` | The freshest: a stage skips a waiting frame when a newer frame of this source is already waiting behind it, and releases its slot | `--rtsp`, `--device` | A live input, where a recent frame matters more than every frame |
+| `downstream` | The freshest: a stage skips a waiting frame when a newer frame of this source is already waiting behind it, and releases its slot. The Python SDK does it for every plugin | `--rtsp`, `--device` | A live input, where a recent frame matters more than every frame |
 
 A camera can't be paused, so when every slot is still busy, a leaky source reads the frame from ffmpeg, discards it, and moves on. Each line carries the mode in its `leaky` field, for the stages. Downstream sees gaps in `frame_id`. The first drop is logged, and the total is printed on exit (`N frame(s), D dropped`).
 
