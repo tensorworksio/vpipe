@@ -9,6 +9,7 @@ filtered and mapped to frame pixels.
 
 import argparse
 import ast
+import sys
 import time
 from collections.abc import Callable, Sequence
 from typing import Any
@@ -17,6 +18,7 @@ import numpy as np
 import numpy.typing as npt
 from tinygrad.device import Device
 from tinygrad.engine.jit import TinyJit
+from tinygrad.helpers import DEBUG, Context
 from tinygrad.nn.onnx import OnnxPBParser, OnnxRunner
 from tinygrad.tensor import Tensor
 
@@ -179,12 +181,24 @@ class DetectPlugin(VPipePlugin):
         self.conf = conf
         self.classes = None if classes is None else self._class_ids(classes)
         start = time.monotonic()
-        self.model.warmup()
+        with Context(DEBUG=self._warmup_debug()):  # type: ignore[no-untyped-call]
+            self.model.warmup()
         height, width = self.model.size
         self._log(
             f"{model_path}: {height}x{width} input, {len(self.model.names)} class "
             f"names, on {Device.DEFAULT}, ready in {time.monotonic() - start:.1f}s"
         )
+
+    @staticmethod
+    def _warmup_debug() -> int:
+        """Tinygrad's DEBUG level for the warm-up.
+
+        At DEBUG >= 1, Tinygrad shows its progress while it compiles a model (the
+        kernels it schedules, a "compiling" bar), which otherwise looks stuck for
+        half a minute. It is turned on for the warm-up only, since it then prints
+        on every frame, and only on a terminal, where the bar can redraw itself.
+        """
+        return max(DEBUG.value, 1) if sys.stderr.isatty() else DEBUG.value
 
     def _class_ids(self, classes: Sequence[str]) -> set[int]:
         ids = {name: class_id for class_id, name in self.model.names.items()}
