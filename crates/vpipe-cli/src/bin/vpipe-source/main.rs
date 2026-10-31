@@ -159,7 +159,7 @@ impl InputArgs {
     }
 }
 
-/// One JSON line (see the message format in the root README)
+/// One JSON line (see the message format in crates/vpipe-cli/README.md)
 #[derive(Serialize)]
 struct Line<'a> {
     vpipe_version: &'static str,

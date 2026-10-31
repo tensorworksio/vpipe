@@ -53,8 +53,6 @@ From then on, any output from any library ends up in the terminal logs, and only
 
 Each line is flushed as soon as it is written, so the next stage gets it without delay.
 
-### Stopping
-
 ### When a line fails
 
 A line fails when it isn't valid JSON, when `check_line()` rejects it, or when `process_frame` raises. The class attribute `on_error` decides what happens next:
@@ -153,7 +151,7 @@ if __name__ == "__main__":
 
 ### Detections
 
-Results about objects go in `meta["detections"]`, in the format of the [protocol](../../README.md#the-message-format-jsonl), so any later stage can use them without knowing your plugin: `vpipe-view` draws them, Re-ID crops them. `vpipe.Detection` types one entry for mypy:
+Results about objects go in `meta["detections"]`, in the format of the [protocol](../../crates/vpipe-cli/README.md#the-message-format-jsonl), so any later stage can use them without knowing your plugin: `vpipe-view` draws them, Re-ID crops them. `vpipe.Detection` types one entry for mypy:
 
 ```python
 from vpipe import Detection

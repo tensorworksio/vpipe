@@ -115,6 +115,28 @@ The whole file is allocated when the arena is created (`posix_fallocate` on Linu
 
 Common resolutions (640×480×3, 1280×720×3, 1920×1080×3) are already multiples of 64, so they need no padding. Other sizes get up to 63 padding bytes after the pixels. This keeps the atomics of every slot aligned, which they must be. `slot_stride(frame_bytes)` is the only place that computes the stride.
 
+### Linux and macOS
+
+An arena is a plain file that every stage maps with `mmap(MAP_SHARED)`, on both systems. Only its directory and a few system details differ:
+
+| | Linux | macOS |
+| :--- | :--- | :--- |
+| Arena directory (`shm_dir()`) | `/dev/shm` (`tmpfs`, in RAM) | `$TMPDIR` (per user, on disk) |
+| Pre-allocation | `posix_fallocate` | `fcntl(F_PREALLOCATE)` |
+| `vpipe-source --device` | V4L2 path, e.g. `/dev/video0` | AVFoundation camera index or name, e.g. `0` |
+| `PIPE_BUF` (atomic pipe write) | 4096 bytes | **512 bytes**, see [several cameras into one model](../vpipe-cli/README.md#several-cameras-into-one-model-miso) |
+| `shm-status` finds processes with | `/proc/<pid>/maps` | `lsof` |
+| Tinygrad default device | CUDA, AMD, OpenCL or CPU | Metal |
+
+On macOS the frames still live in RAM (the page cache), but the system writes modified pages back to the disk from time to time. That's fine for development. For throughput measurements, put the arenas on a RAM disk:
+
+```bash
+# 2 GiB RAM disk (4194304 sectors of 512 bytes), mounted on /Volumes/vpipe
+diskutil erasevolume HFS+ vpipe $(hdiutil attach -nomount ram://4194304)
+export VPIPE_SHM_DIR=/Volumes/vpipe
+# Remove it with: hdiutil detach /Volumes/vpipe
+```
+
 ---
 
 ## `ref_count` lifecycle
