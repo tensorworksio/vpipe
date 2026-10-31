@@ -247,6 +247,8 @@ vpipe-stats[det]: 1400 line(s) in 140.2 s (10.0 fps), 2100 dropped, latency mean
 
 The source can only send a frame when a slot is free, so it runs at the plugin's pace and drops 15 frames out of 25. Each frame then waits about 350 ms in the full pool before the plugin gets to it: the plugin works on old frames.
 
+**Colors.** On a terminal, the lines of each `--name` get their own color, the same in every run, so the reports of several `vpipe-stats` are easy to tell apart. Lines written to a file or a pipe, or with `NO_COLOR` set, stay plain text.
+
 It stays quiet until the first line arrives (while a plugin loads its model, say), then reports every interval even when nothing flows, so a stalled pipeline shows up as `0.0 fps | latency -` with a full pool.
 
 It maps each arena once, the first time it reports on it, and only reads its `ref_count` values: it never retains or releases a slot, so it doesn't change the slot accounting of the pipeline.
