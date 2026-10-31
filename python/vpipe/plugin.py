@@ -1,4 +1,5 @@
 import argparse
+import io
 import os
 import sys
 import traceback
@@ -16,6 +17,27 @@ Frame = npt.NDArray[np.uint8]
 Meta = dict[str, Any]
 OnError = Literal["pass", "drop", "raise"]
 P = TypeVar("P", bound="VPipePlugin")
+
+# The pipe, once _protect_stdout() has moved it off fd 1
+_pipe_fd: int | None = None
+
+
+def _protect_stdout() -> int:
+    """Protects the JSONL pipe: moves it to a private descriptor, and points fd 1
+    at stderr, so that every print() and every library's output goes to stderr.
+
+    Returns the pipe's descriptor. Calling it again returns the same one.
+    """
+    global _pipe_fd
+    if _pipe_fd is None:
+        sys.stdout.flush()
+        _pipe_fd = os.dup(1)
+        os.dup2(2, 1)
+        # Python buffered stdout for a pipe: flush each line, like stderr, so that
+        # what's printed shows up in order with the logs
+        if isinstance(sys.stdout, io.TextIOWrapper):
+            sys.stdout.reconfigure(line_buffering=True)
+    return _pipe_fd
 
 
 class VPipePlugin:
@@ -51,6 +73,10 @@ class VPipePlugin:
         Every plugin gets `--on-error`, plus the options of `add_arguments`. The
         class docstring is the description shown by `--help`.
         """
+        return cls._build(cls._parse_args(argv))
+
+    @classmethod
+    def _parse_args(cls, argv: Sequence[str] | None) -> argparse.Namespace:
         parser = argparse.ArgumentParser(description=cls.__doc__)
         parser.add_argument(
             "--on-error",
@@ -60,7 +86,10 @@ class VPipePlugin:
             "drop it, or stop (default: %(default)s)",
         )
         cls.add_arguments(parser)
-        args = parser.parse_args(argv)
+        return parser.parse_args(argv)
+
+    @classmethod
+    def _build(cls: type[P], args: argparse.Namespace) -> P:
         plugin = cls.from_args(args)
         plugin.on_error = args.on_error
         return plugin
@@ -72,7 +101,16 @@ class VPipePlugin:
         The entry point of a plugin: call `MyPlugin.main()` at the end of a script,
         or point a console script at it (`vpipe-my = "my_module:MyPlugin.main"`).
         """
-        cls.from_argv(argv).run()
+        # --help and usage errors still print to stdout. From here on, stdout is
+        # protected, so that what the plugin prints while it builds (a library
+        # loading or compiling a model, say) can't reach the pipe
+        args = cls._parse_args(argv)
+        _protect_stdout()
+        try:
+            plugin = cls._build(args)
+        except KeyboardInterrupt:
+            sys.exit(130)
+        plugin.run()
 
     def _arena(self, shm_name: str) -> PyShmArena:
         # Opens and mmaps the arena only once, on the first frame
@@ -115,9 +153,7 @@ class VPipePlugin:
         status 130, and a closed stdout (the next stage exited) with status 1, both
         without a traceback.
         """
-        # Protects the JSONL pipe: redirects every standard print() to stderr
-        real_stdout_fd = os.dup(1)
-        os.dup2(2, 1)
+        real_stdout_fd = _protect_stdout()
         pipe_out = os.fdopen(real_stdout_fd, "wb")
 
         try:
