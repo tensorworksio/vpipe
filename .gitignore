@@ -42,3 +42,6 @@ htmlcov/
 !.vscode/extensions.json
 .idea/
 *.swp
+
+# test data
+data/
