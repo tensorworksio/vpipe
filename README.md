@@ -35,6 +35,7 @@ The frames stay in shared memory, and only one small JSON line per frame goes th
 | [`vpipe-view`](./crates/vpipe-cli/README.md#vpipe-view) | Shows the frames with their detections drawn (`ffplay`), or records them (`--out`) |
 | [`vpipe-stats`](./crates/vpipe-cli/README.md#vpipe-stats) | Reports frame rate, latency, dropped frames and busy slots on `stderr` |
 | [`vpipe-sink`](./crates/vpipe-cli/README.md#vpipe-sink) | Ends every pipeline: frees each frame's slot and prints its line |
+| [`vpipe-top`](./crates/vpipe-cli/README.md#vpipe-top) | Shows the running pipelines from outside: their arenas, busy slots, frame rate and processes |
 
 To write your own stage, see [Writing a plugin](./python/vpipe/plugins/README.md#writing-a-plugin).
 
@@ -138,7 +139,29 @@ Tinygrad picks the GPU; set `DEV=CPU` (or `CUDA`, `METAL`, …) to choose. See [
 
 ## Monitoring
 
-**Throughput and latency.** Put [`vpipe-stats`](./crates/vpipe-cli/README.md#vpipe-stats) anywhere in the pipe, as many times as you like. It reports every second on `stderr`; two of them around a plugin show whether frames wait in front of it:
+**The running pipelines.** `vpipe-top` shows every arena from outside the pipelines, refreshed every second until Ctrl+C: one block per source, with its busy slots, frame rate, and one line per process that maps it. An arena that no process maps was left by a source killed with `SIGKILL`: it shows the `rm` command that removes it.
+
+```bash
+vpipe-top            # live, Ctrl+C to quit
+vpipe-top --once     # print once (also when the output isn't a terminal)
+```
+
+```text
+vpipe-top  /dev/shm  74.7 MiB of 7.8 GiB used  ░░░░░░░░░░░░░░░░░░░░  1%
+
+/vpipe_cam1  1280×720 · 16 slots · 42.2 MiB · 25.0 fps · newest frame #116, 16 ms old
+  slots  ░░░░░█░░░░░░░░░░  1/16 busy
+    69973  vpipe-source --device /dev/video0 --shm /vpipe_cam1 --pool-size 16
+    69974  vpipe-detect --onnx yolo26n.onnx
+    69977  vpipe-sink
+
+/vpipe_cam2  640×480 · 8 slots · 7.0 MiB · 10.0 fps · newest frame #50, 20 ms old
+  slots  ░░░█░░░░  1/8 busy
+    69975  vpipe-source --rtsp rtsp://cam2/stream --shm /vpipe_cam2 --pool-size 8
+    69978  vpipe-sink
+```
+
+**Throughput and latency at one point of a pipeline.** Put [`vpipe-stats`](./crates/vpipe-cli/README.md#vpipe-stats) anywhere in the pipe, as many times as you like. It reports every second on `stderr`, one color per `--name`. Two of them around a plugin show whether frames wait in front of it:
 
 ```bash
 vpipe-source --device /dev/video0 --fps 25 --pool-size 4 \
@@ -151,37 +174,14 @@ vpipe-stats[src]: 10.0 fps | latency p50 0.1 ms, max 0.2 ms | 15 dropped | pool 
 vpipe-stats[det]: 10.0 fps | latency p50 348 ms, max 349 ms | 15 dropped | pool 4/4
 ```
 
-**The arenas.** Each source allocates about `pool_size × W × H × 3` bytes of shared memory when it starts (16 slots of 1080p take 95 MiB). `shm-status` lists the arenas, their busy slots and the processes that map them. An arena that no process maps was left by a source killed with `SIGKILL`: remove it with `rm`.
+**Shared memory.** Each source allocates about `pool_size × W × H × 3` bytes when it starts (16 slots of 1080p take 95 MiB). On Linux, `/dev/shm` is a `tmpfs` in RAM, limited to half the RAM by default:
 
 ```bash
-uv run invoke shm-status            # once
-uv run invoke shm-status --watch    # refresh every second, Ctrl+C to quit
-```
-
-```text
-/dev/shm: 150.8 MiB used of 7.7 GiB (2%)
-
-ARENA                              SIZE SLOTS BUSY       FRAME  PROCESSES
-/vpipe_cam1                    42.2 MiB    16    2     2.6 MiB  92251 vpipe-source, 92253 vpipe-sink, 92258 python3
-```
-
-**Shared memory on Linux** (`/dev/shm`, a `tmpfs` in RAM):
-
-```bash
-df -h /dev/shm                                   # used / total (50% of RAM by default)
-ls -lh /dev/shm/vpipe_*                          # one file per arena
-fuser -v /dev/shm/vpipe_cam1                     # processes that map an arena
+df -h /dev/shm                                   # used / total
 sudo mount -o remount,size=16G /dev/shm          # raise the limit until the next reboot
 ```
 
-**On macOS** the arenas are files in `$TMPDIR`:
-
-```bash
-ls -lh "$TMPDIR"/vpipe_*                         # one file per arena
-lsof "$TMPDIR"/vpipe_cam1                        # processes that map an arena
-```
-
-Set `VPIPE_SHM_DIR` to put the arenas somewhere else (a RAM disk on macOS, say: see [Linux and macOS](./crates/libvpipe-shm/README.md#linux-and-macos)). Every stage of a pipeline must see the same value.
+On macOS the arenas are files in `$TMPDIR`. Set `VPIPE_SHM_DIR` to put them somewhere else (a RAM disk on macOS, say: see [Linux and macOS](./crates/libvpipe-shm/README.md#linux-and-macos)). Every stage of a pipeline must see the same value.
 
 ---
 

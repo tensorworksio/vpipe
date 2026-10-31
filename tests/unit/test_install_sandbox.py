@@ -16,7 +16,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 INSTALL = ROOT / "install.sh"
-TOOLS = ["vpipe-sink", "vpipe-source", "vpipe-stats", "vpipe-view"]
+TOOLS = ["vpipe-sink", "vpipe-source", "vpipe-stats", "vpipe-top", "vpipe-view"]
 
 # Real tools the script uses, linked into the sandbox
 REAL = ["bash", "env", "dirname", "basename", "head", "awk", "id", "mkdir"]
@@ -179,7 +179,7 @@ def test_install_builds_and_copies_the_tools(sandbox: Sandbox, tmp_path: Path) -
     for tool in TOOLS:
         assert os.access(prefix / "bin" / tool, os.X_OK)
     assert (
-        f"Installed vpipe-sink vpipe-source vpipe-stats vpipe-view into {prefix}/bin."
+        f"Installed vpipe-sink vpipe-source vpipe-stats vpipe-top vpipe-view into {prefix}/bin."
         in result.stdout
     )
     assert f'export PATH="{prefix}/bin:$PATH"' in result.stdout
