@@ -21,10 +21,10 @@ This package is what plugin authors import. It provides **`VPipePlugin`**, a bas
 ```mermaid
 flowchart TD
     START["plugin.run()"] --> DUP["Protect stdout:<br/>real_out = os.dup(1)<br/>os.dup2(2, 1), so print() goes to stderr"]
-    DUP --> READ["read a line from sys.stdin.buffer"]
-    READ --> BLANK{"blank line?"}
-    BLANK -->|"yes"| READ
-    BLANK -->|"no"| PARSE["orjson.loads(line)"]
+    DUP --> READ["read the lines waiting on stdin<br/>(blocks only when none waits)"]
+    READ --> SKIP["leaky downstream: skip the frames that have<br/>a newer one of their arena waiting, release their slots"]
+    SKIP --> NEXT["take the next waiting line (blank lines are ignored)"]
+    NEXT --> PARSE["orjson.loads(line)"]
     PARSE --> CHECK["check_line(meta)<br/>version, memory fields, pixel format"]
     CHECK --> VIEW["_get_zero_copy_array(meta['memory'])<br/>opens the arena on first use, then wraps the slot as an np.ndarray"]
     VIEW --> PROC["process_frame(frame, meta)<br/>your code: inference, enrich meta"]
@@ -54,6 +54,16 @@ From then on, any output from any library ends up in the terminal logs, and only
 `main()` does this right after parsing the command line (so `--help` still prints to `stdout`), **before** it builds the plugin: what the plugin's `__init__` prints, while a library loads or compiles a model, can't reach the pipe either. `run()` does it too, for plugins started without `main()`. Ctrl+C while the plugin builds exits with status 130, without a traceback.
 
 Each line is flushed as soon as it is written, so the next stage gets it without delay.
+
+### Skipping stale frames (`leaky` downstream)
+
+A live source can't wait for a slow plugin, so frames queue up in front of it: a plugin at 10 fps behind a pool of 16 slots works on frames up to 1.6 s old. When a line has `"leaky": "downstream"` (the default of `vpipe-source` for cameras, see [`--leaky`](../../crates/vpipe-cli/README.md#vpipe-source)), the SDK keeps the plugin on the freshest frame instead:
+
+1. Before each frame, it reads every line already waiting on `stdin`, without blocking.
+2. Of the waiting lines of one arena, it only keeps the newest. It releases the slots of the others, since no later stage will see their lines.
+3. It processes the next waiting line.
+
+Lines of other arenas (several cameras into one plugin), and lines of another `leaky` mode, are never skipped, and keep their order. So a frame waits at most for the frame being processed, instead of the whole pool. Plugins need no code for it. At the end of `stdin`, the plugin prints the number of frames it skipped, and a `vpipe-stats` after it counts them as dropped.
 
 ### When a line fails
 

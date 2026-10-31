@@ -1,10 +1,12 @@
 import argparse
 import io
 import os
+import select
 import sys
 import traceback
+from collections import deque
 from collections.abc import Sequence
-from typing import Any, BinaryIO, Literal, TypeVar, get_args
+from typing import Any, BinaryIO, Literal, NamedTuple, TypeVar, get_args
 
 import numpy as np
 import numpy.typing as npt
@@ -52,6 +54,7 @@ class VPipePlugin:
     def __init__(self) -> None:
         self._arenas: dict[str, PyShmArena] = {}
         self._failed_lines = 0
+        self._skipped_lines = 0
 
     @classmethod
     def add_arguments(cls, parser: argparse.ArgumentParser) -> None:
@@ -159,6 +162,11 @@ class VPipePlugin:
         try:
             self._process_lines(pipe_out)
             pipe_out.close()
+            if self._skipped_lines:
+                self._log(
+                    f"{self._skipped_lines} frame(s) skipped for newer ones "
+                    "(leaky downstream)"
+                )
             if self._failed_lines:
                 self._log(f"{self._failed_lines} line(s) failed")
                 sys.exit(1)
@@ -172,16 +180,49 @@ class VPipePlugin:
             sys.exit(1)
 
     def _process_lines(self, pipe_out: BinaryIO) -> None:
-        for line_no, raw_line in enumerate(sys.stdin.buffer, start=1):
-            if not raw_line.strip():
+        reader = _LineReader(sys.stdin.fileno())
+        waiting: deque[_Waiting] = deque()
+        line_no = 0
+        while True:
+            # Blocks only when no line waits: the lines that arrived while the
+            # previous frame was processed are all read before the next one starts
+            for raw_line in reader.waiting() if waiting else reader.wait():
+                line_no += 1
+                if raw_line.strip():
+                    waiting.append(_Waiting(line_no, raw_line, _leaky_arena(raw_line)))
+            if not waiting:
+                if reader.ended:
+                    return
                 continue
-            updated_meta = self._process_line(line_no, raw_line)
+            self._skip_stale(waiting)
+
+            line = waiting.popleft()
+            updated_meta = self._process_line(line.line_no, line.raw)
             if updated_meta is None:
                 continue
             # A buffered write sends the whole line, even a long one, then the flush
             # passes it on at once
             pipe_out.write(orjson.dumps(updated_meta) + b"\n")
             pipe_out.flush()
+
+    def _skip_stale(self, waiting: "deque[_Waiting]") -> None:
+        """Leaky downstream: skips the waiting frames of an arena that has a newer
+        frame waiting too, and releases their slots, so the plugin works on the
+        freshest frame. The lines of other arenas, or other modes, stay in order."""
+        newest = {
+            line.leaky_arena: line.line_no for line in waiting if line.leaky_arena
+        }
+        if len(newest) == sum(line.leaky_arena is not None for line in waiting):
+            return  # at most one leaky line per arena: nothing to skip
+        kept: list[_Waiting] = []
+        for line in waiting:
+            if line.leaky_arena is None or newest[line.leaky_arena] == line.line_no:
+                kept.append(line)
+            else:
+                self._skipped_lines += 1
+                self._release(line.line_no, orjson.loads(line.raw)["memory"])
+        waiting.clear()
+        waiting.extend(kept)
 
     def _process_line(self, line_no: int, raw_line: bytes) -> Meta | None:
         """Returns the line to pass on, or None when it is dropped."""
@@ -240,3 +281,78 @@ class VPipePlugin:
             self._arena(memory["shm_name"]).release_slot(memory["slot_id"])
         except Exception as error:
             self._log(f"line {line_no}: could not release the slot: {error}")
+
+
+class _Waiting(NamedTuple):
+    """A line read from stdin that the plugin hasn't processed yet."""
+
+    line_no: int
+    raw: bytes
+    # Its arena, when its source is leaky downstream: the line may then be
+    # skipped for a newer one of the same arena
+    leaky_arena: str | None
+
+
+def _leaky_arena(raw_line: bytes) -> str | None:
+    """The arena of a line whose source is leaky downstream, or None."""
+    try:
+        meta = orjson.loads(raw_line)
+    except orjson.JSONDecodeError:
+        return None
+    if not isinstance(meta, dict) or meta.get("leaky") != "downstream":
+        return None
+    memory = meta.get("memory")
+    if not isinstance(memory, dict):
+        return None
+    shm_name = memory.get("shm_name")
+    slot_id = memory.get("slot_id")
+    if isinstance(shm_name, str) and isinstance(slot_id, int):
+        return shm_name
+    return None
+
+
+class _LineReader:
+    """Reads lines from a file descriptor, and tells which ones are waiting: those
+    already written by the previous stage, read without blocking."""
+
+    def __init__(self, fd: int) -> None:
+        self._fd = fd
+        self._buffer = bytearray()
+        self._eof = False
+
+    @property
+    def ended(self) -> bool:
+        """True once the input is closed and every line was returned."""
+        return self._eof and not self._buffer
+
+    def waiting(self) -> list[bytes]:
+        """The complete lines that can be read now, without blocking."""
+        if not self._eof and select.select([self._fd], [], [], 0)[0]:
+            self._read()
+        return self._lines()
+
+    def wait(self) -> list[bytes]:
+        """Blocks until at least one line can be read. Returns [] at the end of the
+        input, after a last line without a newline, if any."""
+        while not (lines := self.waiting()):
+            if self._eof:
+                rest = bytes(self._buffer)
+                self._buffer.clear()
+                return [rest] if rest else []
+            self._read()
+        return lines
+
+    def _read(self) -> None:
+        data = os.read(self._fd, 1 << 16)
+        if data:
+            self._buffer += data
+        else:
+            self._eof = True
+
+    def _lines(self) -> list[bytes]:
+        end = self._buffer.rfind(b"\n")
+        if end < 0:
+            return []
+        lines = bytes(self._buffer[:end]).split(b"\n")
+        del self._buffer[: end + 1]
+        return lines
