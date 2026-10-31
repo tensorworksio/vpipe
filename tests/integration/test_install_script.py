@@ -49,7 +49,7 @@ def test_install_then_uninstall(tmp_path: Path) -> None:
     help_text = subprocess.run(
         [str(source), "--help"], capture_output=True, text=True, check=True
     ).stdout
-    assert "--on-full" in help_text
+    assert "--leaky" in help_text
 
     result = _install("--uninstall", "--prefix", str(tmp_path))
     assert result.returncode == 0

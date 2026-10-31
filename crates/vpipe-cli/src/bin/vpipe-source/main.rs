@@ -100,27 +100,43 @@ struct Args {
     #[arg(long, default_value_t = 2.0)]
     drain_timeout: f64,
 
-    /// What to do when every slot is busy: wait for one (block) or skip the frame
-    /// (drop). Default: drop for --rtsp and --device, block otherwise
+    /// Which frames give way when the pipeline is slower than the input, named like
+    /// GStreamer's queue: none, the source waits (no); the new ones (upstream); or
+    /// the old ones, so the stages work on the freshest frame (downstream). Default:
+    /// downstream for --rtsp and --device, no otherwise
     #[arg(long, value_enum)]
-    on_full: Option<OnFull>,
+    leaky: Option<Leaky>,
 }
 
 #[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
-enum OnFull {
-    /// Wait for a free slot: no frame is lost (files)
-    Block,
-    /// Skip the frame and keep decoding at the input's pace (live cameras)
-    Drop,
+enum Leaky {
+    /// Wait for a free slot: every frame is processed, in order (files)
+    No,
+    /// Drop the new frames while every slot is busy: the frames already waiting are
+    /// processed first (oldest first)
+    Upstream,
+    /// Let the stages skip a waiting frame when a newer one of this source waits too,
+    /// so they work on the freshest frame (live cameras). The source drops the new
+    /// frames, like upstream, when every slot is still busy
+    Downstream,
 }
 
-impl OnFull {
-    fn resolve(arg: Option<OnFull>, input: &Input) -> OnFull {
+impl Leaky {
+    fn resolve(arg: Option<Leaky>, input: &Input) -> Leaky {
         arg.unwrap_or(if input.is_live() {
-            OnFull::Drop
+            Leaky::Downstream
         } else {
-            OnFull::Block
+            Leaky::No
         })
+    }
+
+    /// Its name, as written in the `leaky` field of each line
+    fn as_str(self) -> &'static str {
+        match self {
+            Leaky::No => "no",
+            Leaky::Upstream => "upstream",
+            Leaky::Downstream => "downstream",
+        }
     }
 }
 
@@ -165,6 +181,7 @@ struct Line<'a> {
     vpipe_version: &'static str,
     frame_id: u64,
     timestamp_ns: u64,
+    leaky: &'static str,
     memory: Memory<'a>,
 }
 
@@ -282,22 +299,23 @@ fn stream(
     ffmpeg: &mut Child,
     out: &mut impl Write,
     shape: [u32; 3],
-    on_full: OnFull,
+    leaky: Leaky,
 ) -> Result<Stats> {
     let mut pipe = ffmpeg.stdout.take().context("ffmpeg has no stdout")?;
     let mut stats = Stats::default();
     let mut hint = 0;
     let mut frame_id = 0u64;
-    // Drop mode reads skipped frames here, to keep ffmpeg decoding at the input's pace
+    // A leaky source reads the frames it drops here, to keep ffmpeg decoding at the
+    // input's pace
     let mut scratch = Vec::new();
 
     loop {
         if stopping() {
             break;
         }
-        let acquired = match on_full {
-            OnFull::Block => wait_for_slot(arena, &mut hint),
-            OnFull::Drop => match try_acquire(arena, &mut hint) {
+        let acquired = match leaky {
+            Leaky::No => wait_for_slot(arena, &mut hint),
+            Leaky::Upstream | Leaky::Downstream => match try_acquire(arena, &mut hint) {
                 Some(slot) => Some(slot),
                 None if downstream_closed() => None,
                 None => {
@@ -361,6 +379,7 @@ fn stream(
             vpipe_version: VPIPE_VERSION,
             frame_id,
             timestamp_ns,
+            leaky: leaky.as_str(),
             memory: Memory {
                 kind: "posix_shm",
                 shm_name: arena.shm_name(),
@@ -436,7 +455,7 @@ fn run(args: Args) -> Result<()> {
     let drain_timeout = Duration::try_from_secs_f64(args.drain_timeout)
         .context("--drain-timeout must be a positive number of seconds")?;
     let input = args.input.into_input();
-    let on_full = OnFull::resolve(args.on_full, &input);
+    let leaky = Leaky::resolve(args.leaky, &input);
 
     let (width, height) = match opts.size {
         Some(size) => size,
@@ -477,7 +496,7 @@ fn run(args: Args) -> Result<()> {
     // Owns fd 1 so it can be closed before draining: stages that wait for EOF (batching
     // plugins, the sink) can then finish and release their last slots
     let mut out = LineWriter::new(unsafe { File::from_raw_fd(libc::STDOUT_FILENO) });
-    let streamed = stream(&arena, &mut ffmpeg, &mut out, shape, on_full);
+    let streamed = stream(&arena, &mut ffmpeg, &mut out, shape, leaky);
     drop(out);
 
     let input_ended = streamed.as_ref().is_ok_and(|s| s.input_ended);
@@ -535,21 +554,25 @@ mod tests {
     }
 
     #[test]
-    fn on_full_defaults_to_drop_for_live_inputs_only() {
+    fn leaky_defaults_to_downstream_for_live_inputs_only() {
         let rtsp = Input::Rtsp("rtsp://cam1".into());
         let video = Input::Video("in.mp4".into());
-        assert_eq!(OnFull::resolve(None, &rtsp), OnFull::Drop);
+        assert_eq!(Leaky::resolve(None, &rtsp), Leaky::Downstream);
         assert_eq!(
-            OnFull::resolve(None, &Input::Device("/dev/video0".into())),
-            OnFull::Drop
+            Leaky::resolve(None, &Input::Device("/dev/video0".into())),
+            Leaky::Downstream
         );
-        assert_eq!(OnFull::resolve(None, &video), OnFull::Block);
+        assert_eq!(Leaky::resolve(None, &video), Leaky::No);
         assert_eq!(
-            OnFull::resolve(None, &Input::Lavfi("testsrc2".into())),
-            OnFull::Block
+            Leaky::resolve(None, &Input::Lavfi("testsrc2".into())),
+            Leaky::No
         );
-        assert_eq!(OnFull::resolve(Some(OnFull::Block), &rtsp), OnFull::Block);
-        assert_eq!(OnFull::resolve(Some(OnFull::Drop), &video), OnFull::Drop);
+        assert_eq!(Leaky::resolve(Some(Leaky::No), &rtsp), Leaky::No);
+        assert_eq!(
+            Leaky::resolve(Some(Leaky::Upstream), &video),
+            Leaky::Upstream
+        );
+        assert_eq!(Leaky::Downstream.as_str(), "downstream");
     }
 
     #[test]

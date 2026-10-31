@@ -237,12 +237,12 @@ def test_a_slow_plugin_slows_the_source_without_losing_frames(
     assert [line["frame_id"] for line in lines] == list(range(30))
 
 
-def test_drop_mode_skips_frames_for_a_slow_plugin(
+def test_leaky_upstream_drops_new_frames_for_a_slow_plugin(
     tmp_path: Path, shm_name: str, plugin: list[str]
 ) -> None:
     src = source(
         shm_name, "--lavfi", TESTSRC, "--frames", "100", "--pool-size", "2"
-    ) + ["--on-full", "drop"]
+    ) + ["--leaky", "upstream"]
     lines, codes, pipeline = run_pipeline(
         tmp_path, [src], [plugin, [SINK]], env={"PLUGIN_DELAY": "0.02"}
     )
@@ -272,7 +272,7 @@ def test_stats_show_where_frames_wait(
 ) -> None:
     # A camera at 25 fps and a plugin that only manages 10 fps
     camera = ["--lavfi", TESTSRC, "--realtime", "--frames", "40"]
-    src = source(shm_name, *camera, "--pool-size", "4", "--on-full", "drop")
+    src = source(shm_name, *camera, "--pool-size", "4", "--leaky", "upstream")
     stats = [STATS, "--interval", "0.2", "--name"]
     lines, codes, pipeline = run_pipeline(
         tmp_path,
@@ -405,7 +405,7 @@ def test_a_camera_like_stream_scaled_and_resampled(
     # like a capture, and stopped with Ctrl+C
     camera = ["--lavfi", "testsrc2=size=640x480:rate=30", "--realtime"]
     options = ["--width", "1280", "--height", "720", "--fps", "15"]
-    src = source(shm_name, *camera, *options, "--on-full", "drop", "--pool-size", "4")
+    src = source(shm_name, *camera, *options, "--leaky", "upstream", "--pool-size", "4")
     pipeline = Pipeline.start(tmp_path, [src], [[SINK]])
     lines = pipeline.lines()
     received = [next(lines) for _ in range(30)]
