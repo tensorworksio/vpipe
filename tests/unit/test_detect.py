@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 from test_tensor_bridge import DEVICES
 from tiny_detector import NAMES, tiny_detector_onnx
-from tinygrad.helpers import Context
+from tinygrad.helpers import DEBUG, Context
 
 from vpipe import Detection, PyShmArena, VPipePlugin, check_detection
 from vpipe.plugin import Frame
@@ -166,3 +166,26 @@ def test_help_lists_the_options() -> None:
     for option in ("--onnx", "--conf", "--classes"):
         assert option in result.stdout
     assert "nms=False" in result.stdout
+
+
+def test_the_warm_up_shows_tinygrad_s_progress_on_a_terminal(
+    model_path: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    before = DEBUG.value
+    monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
+
+    DetectPlugin(model_path)
+
+    # DEBUG >= 1 for the warm-up only: Tinygrad logs the kernels it schedules
+    assert "scheduled" in capsys.readouterr().out
+    assert DEBUG.value == before
+
+
+def test_the_warm_up_is_quiet_when_stderr_is_not_a_terminal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A log file would fill up with the redraws of the "compiling" bar
+    monkeypatch.setattr(sys.stderr, "isatty", lambda: False)
+    assert DetectPlugin._warmup_debug() == DEBUG.value
