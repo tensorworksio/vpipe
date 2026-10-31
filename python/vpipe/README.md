@@ -44,12 +44,14 @@ flowchart TD
 
 ### Why `stdout` is redirected
 
-A stray `printf("Loading model...")` from a C++ library, or a `print()` from your own code, would corrupt the JSONL stream for the next process. So, at startup, `run()`:
+A stray `printf("Loading model...")` from a C++ library, or a `print()` from your own code, would corrupt the JSONL stream for the next process. So, before anything else runs, the SDK:
 
 1. duplicates the real `stdout` (fd 1) to a private descriptor that only the SDK writes to,
 2. points fd 1 at `stderr` (fd 2).
 
 From then on, any output from any library ends up in the terminal logs, and only valid JSON lines reach the pipe.
+
+`main()` does this right after parsing the command line (so `--help` still prints to `stdout`), **before** it builds the plugin: what the plugin's `__init__` prints, while a library loads or compiles a model, can't reach the pipe either. `run()` does it too, for plugins started without `main()`. Ctrl+C while the plugin builds exits with status 130, without a traceback.
 
 Each line is flushed as soon as it is written, so the next stage gets it without delay.
 

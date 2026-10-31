@@ -143,6 +143,41 @@ def test_run_enriches_jsonl_and_keeps_stdout_clean(arena: Arena) -> None:
         assert arena.arena.release_slot(slot_id) == 0
 
 
+LOADING_SCRIPT = """
+import os
+from vpipe import VPipePlugin
+
+class LoadingPlugin(VPipePlugin):
+    def __init__(self):
+        super().__init__()
+        print("loading the model")
+        os.write(1, b"compiling kernels\\n")  # like a C library would
+        print("ready")
+
+LoadingPlugin.main([])
+"""
+
+
+def test_main_keeps_stdout_clean_while_the_plugin_builds(arena: Arena) -> None:
+    line = {"frame_id": 0, "memory": arena.memory(_acquire(arena, 0))}
+
+    result = subprocess.run(
+        [sys.executable, "-c", LOADING_SCRIPT],
+        input=orjson.dumps(line) + b"\n",
+        capture_output=True,
+        timeout=60,
+        check=True,
+    )
+
+    assert [orjson.loads(raw) for raw in result.stdout.splitlines()] == [line]
+    # In the order they were printed: print() is flushed at each line
+    assert result.stderr.splitlines()[:3] == [
+        b"loading the model",
+        b"compiling kernels",
+        b"ready",
+    ]
+
+
 ECHO_SCRIPT = "from vpipe import VPipePlugin; VPipePlugin().run()"
 
 
