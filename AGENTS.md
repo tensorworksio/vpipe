@@ -15,7 +15,7 @@ This file defines the architecture rules, tooling, formatting, typing and testin
 | `python/vpipe/plugins/` | Python | Official Tinygrad ONNX plugins (`vpipe-detect`), one console script each | [README](./python/vpipe/plugins/README.md) |
 | `examples/plugin-template/` | Python | A plugin as a project of its own, which users copy out of the repository. Formatted and type-checked with the rest; `tests/integration/` installs a copy with `uv tool install` | [README](./examples/plugin-template/README.md) |
 | `tests/` | Python | `pytest` tests: `unit/` (fast, no binary needed) and `integration/` (whole pipelines). `fixtures/` holds protocol cases that the Rust tests read too. `conftest.py` provides the `shm_name` / `arena` fixtures to both | — |
-| `install.sh` | Bash | Installs the requirements (after asking) and the `vpipe-*` tools into `<prefix>/bin`; `--dev` sets up a development environment, `--check` only reports. Must run on macOS's bash 3.2 | [README](./README.md#install-script) |
+| `install.sh` | Bash | Installs the requirements (after asking) and the `vpipe-*` tools into `<prefix>/bin`; `--dev` sets up a development environment, `--check` only reports. Must run on macOS's bash 3.2 | [README](./README.md#install) |
 | `tasks/` | Python | invoke tasks: `dev.py` (format, lint, type-check, build, test), `shm.py` (`shm-status`) | [§4](#4-task-runner-tasks) |
 | `Cargo.toml` | — | Rust workspace and shared dependency versions | — |
 | `pyproject.toml` | — | Python package (maturin backend) and the black / isort / mypy / pytest configs | — |
@@ -154,12 +154,12 @@ Run the unit tests with `uv run invoke test` and the integration tests with `uv 
 1. Create `crates/vpipe-cli/src/bin/vpipe-<name>.rs`, or `src/bin/vpipe-<name>/main.rs` when it needs several modules (like `vpipe-source`). Cargo detects it automatically.
 2. Read JSONL from `stdin`, write JSONL to `stdout`, log with `eprintln!`.
 3. Cache arenas in a `HashMap<String, ShmArena>` keyed by `shm_name`, like `vpipe-sink` does.
-4. Document it in `crates/vpipe-cli/README.md` and in the status table of the root `README.md`.
+4. Document it in `crates/vpipe-cli/README.md` and in the tools table of the root `README.md`.
 
 ### Changing `SlotHeader`, `ArenaHeader` or the JSONL schema
 
 1. Both headers must stay exactly **64 bytes**. Adjust `_padding` to compensate, and bump `LAYOUT_VERSION` in `crates/libvpipe-shm` on any binary layout change.
-2. Update the layout table and the diagrams in `crates/libvpipe-shm/README.md`, and the schema in the root `README.md`.
+2. Update the layout table and the diagrams in `crates/libvpipe-shm/README.md`, and the message format in `crates/vpipe-cli/README.md`.
 3. On a breaking change (any binary layout change, or a JSONL field that changes meaning or disappears), bump `vpipe_version` in the protocol, then rebuild both Python and the CLI (`uv run invoke build`). Mixing old and new layouts corrupts memory. A new **optional** JSONL field keeps the version, since stages pass unknown fields through: add it when the first stage that writes it lands.
 4. A field read by both languages is checked by both: `python/vpipe/protocol.py` and `crates/vpipe-cli/src/protocol.rs` (`check_line` / `Memory::from_line`, `check_detection` / `Detection::from_value`). Give them the same error messages, and add cases to `tests/fixtures/`, which both test suites read.
 
@@ -183,6 +183,7 @@ Run the unit tests with `uv run invoke test` and the integration tests with `uv 
 
 - **Language**: code, comments, docs, commit messages and error messages are written in **English**.
 - **Docs**: every important directory has a `README.md` with a description and Mermaid diagrams. Update them whenever behavior changes.
+- **Root `README.md`**: kept short. It only shows how to use the repository (requirements, install, build, example pipelines, monitoring, testing) and links to the other READMEs. How something works is explained in the README of the directory where it happens (the pipeline and the protocol in `crates/vpipe-cli/`, plugins in `python/vpipe/plugins/`, the SDK in `python/vpipe/`, shared memory in `crates/libvpipe-shm/`).
 - **Logs**: `stderr` only, everywhere (`eprintln!` in Rust, `print(..., file=sys.stderr)` or `logging` in Python).
 - **Files not to commit**: build outputs (`target/`, `*.so`, wheels), `.venv/`, models (`*.onnx`, `*.pt`, `*.safetensors`), test media and arena dumps. They are already listed in `.gitignore`.
 

@@ -1,4 +1,4 @@
-//! The parts of the JSONL protocol that the binaries read (see the root README).
+//! The parts of the JSONL protocol that the binaries read (see crates/vpipe-cli/README.md).
 //!
 //! Stages pass lines on as they came in, so these types only hold the fields a
 //! binary reads: the others are kept because the line itself is never rewritten.

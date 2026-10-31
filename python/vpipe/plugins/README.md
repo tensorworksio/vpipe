@@ -1,6 +1,6 @@
 # `python/vpipe/plugins` — Official plugins
 
-Pipeline stages built on the [Python SDK](../README.md). Each one is a `VPipePlugin` with its own command, declared in `[project.scripts]` of `pyproject.toml`. Models are ONNX files run by Tinygrad, on the device set by `DEV` (`CUDA`, `METAL`, `AMD`, `CL`, `CPU`, …; Tinygrad picks the best available one when it's unset).
+Pipeline stages built on the [Python SDK](../README.md). Each one is a `VPipePlugin` with its own command, declared in `[project.scripts]` of `pyproject.toml`. Models are ONNX files run by Tinygrad, on the device set by `DEV` (`CUDA`, `METAL`, `AMD`, `CL`, `CPU`, …). When it's unset, Tinygrad picks the best available one: Metal on macOS, a GPU or the CPU on Linux. To write your own, see [Writing a plugin](#writing-a-plugin).
 
 | Command | Module | Status | What it adds |
 | :--- | :--- | :--- | :--- |
@@ -111,3 +111,53 @@ vpipe-source --video photo.jpg --drain-timeout 60 | vpipe-detect --onnx yolo26n.
 ### Testing
 
 `tests/unit/test_detect.py` builds tiny end-to-end models with the `onnx` package (a dev dependency, see `tests/tiny_detector.py`), so no model file is needed. Their first detection is scored with the mean of the model's input, which checks that every frame reaches the model, including when `TinyJit` replays its kernels on the CPU's zero-copy tensors. `tests/integration/` runs the `vpipe-detect` command between `vpipe-source` and `vpipe-sink`, and checks the boxes in frame pixels.
+
+---
+
+## Writing a plugin
+
+A plugin is any executable that reads JSONL on `stdin` and writes JSONL on `stdout`, so it can be written in any language. In Python, subclass `VPipePlugin` and override `process_frame`. This one reads each frame without copying it and adds one field. Save it as `mean_plugin.py`:
+
+```python
+from vpipe import VPipePlugin
+
+
+class MeanPlugin(VPipePlugin):
+    """Adds the mean pixel value of each frame (shown by --help)."""
+
+    def process_frame(self, frame, meta):
+        # frame: (H, W, C) uint8 array that points straight into shared memory. Read it, never write to it.
+        print("logs are safe here: they go to stderr")
+        meta["mean_pixel"] = float(frame.mean())
+        return meta  # or None, to drop the frame
+
+
+if __name__ == "__main__":
+    MeanPlugin.main()
+```
+
+Run it on synthetic frames, where every pixel of frame N has the value N, from the development environment (`./install.sh --dev`):
+
+```bash
+vpipe-source --lavfi "nullsrc=size=640x480:rate=30,format=gbrp,geq=r=N:g=N:b=N" --frames 20 --pool-size 8 \
+  | uv run python mean_plugin.py \
+  | vpipe-sink \
+  | jq -c '{frame_id, slot: .memory.slot_id, mean_pixel}'
+```
+
+20 frames go through only 8 slots, because `vpipe-sink` returns each slot to the pool:
+
+```json
+{"frame_id":0,"slot":0,"mean_pixel":0.0}
+...
+{"frame_id":19,"slot":3,"mean_pixel":19.0}
+```
+
+`main()` parses the command line (`--help`, `--on-error`, and your own options), then `run()` reads `stdin`, checks each line, maps the arena once, and protects `stdout`, so that a stray `print()` can't corrupt the stream. An exception doesn't stop the pipeline: by default the line goes on with an `errors` entry. The [SDK README](../README.md#writing-a-plugin) covers the `process_frame` contract, detections, command-line options, models and running a model with Tinygrad.
+
+**As a command.** A plugin doesn't need to live in this repository: copy [`examples/plugin-template`](../../../examples/plugin-template/README.md), a project of its own that depends on `vpipe` and declares its command. `uv tool install .` then puts the command on the `PATH`, and it goes anywhere in a pipeline:
+
+```bash
+uv tool install .   # vpipe-brightness goes into ~/.local/bin
+vpipe-source --device /dev/video0 | vpipe-detect --onnx yolo26n.onnx | vpipe-brightness | vpipe-sink
+```

@@ -1,4 +1,4 @@
-"""Checks that a JSONL line follows the vpipe protocol (see the root README)."""
+"""Checks that a JSONL line follows the vpipe protocol (crates/vpipe-cli/README.md)."""
 
 import math
 from typing import Any, NotRequired, TypedDict, TypeGuard, cast

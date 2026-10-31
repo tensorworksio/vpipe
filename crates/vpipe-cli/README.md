@@ -2,6 +2,8 @@
 
 This crate holds the native binaries that do the **plumbing** of a pipeline: they bring frames into shared memory, route JSONL lines between parallel branches, and give slots back to the pool. They run no inference, start in milliseconds, and only touch shared memory through [`libvpipe-shm`](../libvpipe-shm/README.md).
 
+This README also explains [how a pipeline works](#how-a-pipeline-works), the [message format](#the-message-format-jsonl) every stage reads and writes, the [rules](#rules-every-stage-must-follow) every stage follows, and how to [build pipelines](#building-pipelines) of several branches or cameras.
+
 | Binary | Status | Role | `ref_count` effect |
 | :--- | :--- | :--- | :--- |
 | [`vpipe-sink`](#vpipe-sink) | ✅ Available | End of the pipeline: releases the slot, passes the line through | −1 |
@@ -13,23 +15,104 @@ This crate holds the native binaries that do the **plumbing** of a pipeline: the
 
 ---
 
-## Where each tool acts
+## How a pipeline works
+
+A pipeline has two planes:
+
+| Plane | Carried by | Content | Size per frame |
+| :--- | :--- | :--- | :--- |
+| **Control plane** | Unix pipe (`stdin` → `stdout`) | One JSON object per line (JSONL): frame id, location in shared memory, accumulated detections | ~300 B |
+| **Data plane** | Shared memory (a file in `/dev/shm` on Linux, `$TMPDIR` on macOS), managed by [`libvpipe-shm`](../libvpipe-shm/README.md) | Raw RGB pixels in a fixed-size ring buffer of slots | H × W × C bytes |
 
 ```mermaid
 flowchart LR
-    SRC["vpipe-source<br/>acquire: ref = 1"] --> DET["vpipe-detect"]
-    DET --> TEE["vpipe-tee A B<br/>retain: ref = 2"]
-    TEE -->|"FIFO A"| REID["vpipe-reid"]
-    TEE -->|"FIFO B"| OCR["vpipe-ocr"]
-    REID --> JOIN["vpipe-join<br/>merge by frame_id<br/>release: ref = 1"]
-    OCR --> JOIN
-    JOIN --> SINK["vpipe-sink<br/>release: ref = 0"]
+    subgraph CP ["Control plane: Unix pipe, JSONL on stdin/stdout"]
+        direction LR
+        SRC["vpipe-source<br/>(Rust)"] -->|"JSONL ~300 B"| DET["vpipe-detect<br/>(Tinygrad ONNX)"]
+        DET -->|"JSONL"| VIEW["vpipe-view<br/>(Rust)"]
+        VIEW -->|"JSONL"| SINK["vpipe-sink<br/>(Rust)"]
+    end
 
-    classDef rust fill:#dea584,stroke:#8b4513,color:#000
-    class SRC,TEE,JOIN,SINK rust
+    subgraph DP ["Data plane: shared memory, zero copy"]
+        SHM[("Ring buffer in shared memory<br/>slot 0, slot 1, ..., slot N-1<br/>64 B header (atomic ref_count) + RGB pixels")]
+    end
+
+    SRC ==>|"1. writes frame<br/>ref_count = 1"| SHM
+    SHM -.->|"2. mmap read"| DET
+    SHM -.->|"3. copy to draw"| VIEW
+    SINK ==>|"4. releases slot<br/>ref_count = 0"| SHM
 ```
 
-Orange nodes are the binaries of this crate. The others are plugins (Python/Tinygrad).
+The lifecycle of one frame:
+
+1. **`vpipe-source`** claims a free slot in the ring buffer (`ref_count` 0 → 1), writes the frame into it, and prints one JSON line describing where the frame lives.
+2. **Plugins** read the line, `mmap` the arena once (on the first frame), and get a NumPy/Tinygrad view on the pixels with **no copy and no system call**. They add their results to the JSON and print it again. Pass-through tools such as `vpipe-view` and `vpipe-stats` read the slot without changing the line.
+3. **`vpipe-sink`** decrements `ref_count`. When it reaches 0 the slot is free again, and the source can reuse it.
+
+Since slots are never freed and re-allocated, the kernel does no per-frame work (no new inodes, no new page tables). Because the pipe carries plain text, any Unix tool (`jq`, `grep`, `tee`, `pv`, `awk`) can sit in the middle of a 4K video pipeline.
+
+---
+
+## The message format (JSONL)
+
+One line = one frame = one JSON object, ending with `\n`.
+
+```json
+{
+  "vpipe_version": "1.1",
+  "frame_id": 1042,
+  "timestamp_ns": 1729248000123456,
+  "memory": {
+    "type": "posix_shm",
+    "shm_name": "/vpipe_cam1",
+    "num_slots": 32,
+    "slot_id": 14,
+    "shape": [1080, 1920, 3],
+    "dtype": "uint8",
+    "layout": "HWC",
+    "color": "RGB"
+  },
+  "detections": [
+    {
+      "id": "det_0",
+      "class": "person",
+      "score": 0.94,
+      "bbox": [120, 80, 240, 510],
+      "attributes": { "reid": [0.021, -0.114, 0.882] }
+    }
+  ]
+}
+```
+
+| Field | Required | Description |
+| :--- | :---: | :--- |
+| `memory.shm_name` | ✅ | Arena name, mapped to `<shm_dir>/<name>` (`/dev/shm/<name>` on Linux) |
+| `memory.slot_id` | ✅ | Slot that holds this frame. Stages reject an id outside the arena |
+| `memory.shape` | ✅ | `[height, width, channels]`, with 3 channels (RGB). H × W × C must equal the slot size stored in the arena header |
+| `memory.num_slots` | — | Informational. Stages read the layout from the arena header, not from this field |
+| `frame_id` | Recommended | Monotonic frame counter per source. `vpipe-join` uses it as the merge key |
+| `timestamp_ns` | Recommended | Capture time in nanoseconds |
+| `vpipe_version` | Recommended | Protocol version. `1.1` added the arena header (`LAYOUT_VERSION` 1): 1.0 and 1.1 stages can't share an arena |
+| `memory.type`, `dtype`, `layout`, `color` | Recommended | Describe the pixel buffer. Only `posix_shm` / `uint8` / `HWC` / `RGB` exist today |
+| `detections[]` | Optional | Results added by plugins. Each one has a `class` (string), a `score` in [0, 1] and a `bbox` as `[x1, y1, x2, y2]` with `x1 <= x2` and `y1 <= y2`, plus an optional `id` (string, unique in the line) and optional free-form `attributes` (an object). A `bbox` is always in **pixels of the frame in shared memory** (`memory.shape`), whatever size a model resized it to: a plugin maps its boxes back (`Letterbox.to_frame`), so the next stages can crop and draw without knowing what another stage did. `vpipe.check_detection` (Python) and `vpipe_cli::protocol::Detection` (Rust) check an entry, with the same rules |
+| `errors[]` | Optional | Added by a Python plugin that failed on this frame and passed it on: `{"stage": "MyPlugin", "error": "RuntimeError: ..."}`. See [When a line fails](../../python/vpipe/README.md#when-a-line-fails) |
+
+Stages must **pass through every field they don't know**, so that plugins from different authors can be combined.
+
+The schema grows with the stages that produce its fields: a field is added when the first stage that writes it is, such as `track_id` with a tracker or `attributes.text` with OCR. A new optional field keeps `vpipe_version`, since older stages pass it through. Only a breaking change (a new binary layout, or a field that changes meaning or disappears) bumps it.
+
+Stages that read pixels (Python plugins, `vpipe-view`) check each line before reading its frame: a missing `memory` field, another `vpipe_version`, or a pixel format other than `posix_shm` / `uint8` / `HWC` / `RGB` is an error (`vpipe.ProtocolError` in Python). Python and Rust apply the same rules with the same messages, tested on the shared cases of `tests/fixtures/`. See the [SDK README](../../python/vpipe/README.md#which-lines-are-accepted). Stages that only release slots read `memory.shm_name` and `memory.slot_id` alone, so that a line no stage could read is still released.
+
+---
+
+## Rules every stage must follow
+
+1. **`stdout` is JSONL only.** Logs, progress bars and warnings go to `stderr`.
+2. **Never write to the frame.** Plugins enrich the JSON. The pixels are shared and read-only.
+3. **Each reference is released exactly once.** Only the sink (or `vpipe-join` for extra branches) releases. A second release on a free slot is reported as a *double free*.
+4. **Never drop a line before the sink** unless your stage releases the slot itself (see [Mixing in standard Unix tools](#mixing-in-standard-unix-tools)). A Python plugin drops a frame by returning `None` from `process_frame`, and the SDK releases the slot for it.
+5. **Keep unknown fields.** Pass through everything you don't understand.
+6. **Models are ONNX**, run through Tinygrad (`OnnxRunner` + `@TinyJit`) so the same plugin works on CUDA, Metal, AMD, OpenCL or CPU.
 
 ---
 
@@ -78,7 +161,7 @@ It only reads `memory.shm_name` and `memory.slot_id`: the arena layout comes fro
 
 ## `vpipe-source`
 
-The first stage of every pipeline. It runs **ffmpeg** as a child process to decode the input into raw `rgb24` frames, writes each frame straight into a slot of its arena, and prints the [initial JSON line](../../README.md#the-message-format-jsonl). It needs `ffmpeg` and `ffprobe` on the `PATH`.
+The first stage of every pipeline. It runs **ffmpeg** as a child process to decode the input into raw `rgb24` frames, writes each frame straight into a slot of its arena, and prints the [initial JSON line](#the-message-format-jsonl). It needs `ffmpeg` and `ffprobe` on the `PATH`.
 
 ```bash
 vpipe-source --video test.mp4                                    # a file, at decoding speed
@@ -118,12 +201,12 @@ flowchart TD
 | `--realtime` | off | Read at the native frame rate (`ffmpeg -re`), like a camera (`--video` and `--lavfi`) |
 | `--shm NAME` | `/vpipe_src_<pid>` | Arena name. The source refuses to start if the arena file (`/dev/shm/NAME` on Linux) already exists |
 | `--pool-size N` | 16 | Number of slots. RAM used: about N × W × H × 3 bytes |
-| `--on-full block\|drop` | `drop` for `--rtsp` / `--device`, `block` otherwise | What to do when every slot is busy, see *Backpressure* |
+| `--on-full block\|drop` | `drop` for `--rtsp` / `--device`, `block` otherwise | What to do when every slot is busy, see *Backpressure* below |
 | `--drain-timeout S` | 2 | See *Shutdown* below |
 
 **Frames.** `frame_id` counts decoded frames from 0, dropped ones included. `timestamp_ns` is the wall-clock time at which the frame was read from ffmpeg. Both are also written to the slot header. Frames are read in the coded orientation (`-noautorotate`), the one `ffprobe` reports.
 
-**Backpressure.** When every slot is busy, downstream is slower than the input. Two modes:
+**Backpressure.** Linux pipes buffer 64 KiB (macOS starts at 16 KiB and grows up to 64 KiB). When a stage is slower than the input, its `stdin` fills up, the `write()` before it blocks, and the pressure travels back to the source, until every slot is busy and `acquire_free_slot()` finds none. Two modes:
 
 - **`block`** (default for files and `--lavfi`): wait for a slot to be released. ffmpeg then blocks on its pipe, so no frame is lost and the pipeline runs at the speed of its slowest stage.
 - **`drop`** (default for `--rtsp` and `--device`): a camera can't be paused, so the source still reads the frame from ffmpeg, discards it, and moves on. Downstream sees gaps in `frame_id`. The first drop is logged, and the total is printed on exit (`N frame(s), D dropped`).
@@ -181,7 +264,7 @@ vpipe-source --rtsp rtsp://cam1/stream | vpipe-detect --onnx yolo26n.onnx | vpip
 ... | vpipe-view --out run.mp4 --fps 15 -- -c:v libx264 -pix_fmt yuv420p | vpipe-sink
 ```
 
-It draws a box per entry of `detections`, with a `class score` label, in a color that depends on the class only. It reads detections in the [protocol's format](../../README.md#the-message-format-jsonl), so it draws those of any plugin. An entry that doesn't follow it (no `score`, say) isn't drawn: the first one is reported on `stderr`, and the total at the end.
+It draws a box per entry of `detections`, with a `class score` label, in a color that depends on the class only. It reads detections in the [protocol's format](#the-message-format-jsonl), so it draws those of any plugin. An entry that doesn't follow it (no `score`, say) isn't drawn: the first one is reported on `stderr`, and the total at the end.
 
 ```mermaid
 flowchart TD
@@ -221,6 +304,101 @@ Reads N inputs and buffers lines in a hash map keyed by `(shm_name, frame_id)`. 
 ```bash
 vpipe-join /tmp/vp_a_out /tmp/vp_b_out | vpipe-sink > events.jsonl
 ```
+
+---
+
+## Building pipelines
+
+### Linear pipeline (SISO)
+
+One source, a chain of plugins, one sink. `ref_count` stays at 1 from start to end. (`vpipe-reid` and `vpipe-ocr` are planned.)
+
+```bash
+vpipe-source --video test.mp4 \
+  | vpipe-detect --onnx yolo26n.onnx \
+  | vpipe-reid --onnx osnet_x0_25.onnx --target person \
+  | vpipe-ocr --onnx ppocr_v4.onnx --target license_plate \
+  | vpipe-sink > events.jsonl
+```
+
+### Mixing in standard Unix tools
+
+The control plane is plain JSONL, so standard tools just work:
+
+```bash
+# Keep only the frames with a detection (after the sink, see the warning below)
+... | vpipe-detect --onnx yolo26n.onnx | vpipe-sink | jq -c 'select(.detections | length > 0)'
+
+# Measure throughput (lines per second = FPS)
+... | pv -l -r > /dev/null
+
+# Log every message to a file while the pipeline keeps running
+... | tee debug.jsonl | vpipe-sink
+```
+
+> [!WARNING]
+> A filter that **drops** a line (like `jq select` or `grep`) also drops the only reference to that slot, so the slot is never released. Until a release-aware filter exists, put such filters **after** `vpipe-sink`. Rewriting a line is safe; dropping one isn't. A Python plugin can drop frames safely, by returning `None`.
+
+### Parallel branches: fan-out and join (MIMO) *(planned)*
+
+To run two heavy models on the same frame **in parallel**, split the stream with `vpipe-tee` and merge it back with `vpipe-join`. Named pipes (`mkfifo`) connect the branches.
+
+```mermaid
+flowchart LR
+    SRC["vpipe-source<br/>acquire: ref = 1"] --> DET["vpipe-detect"]
+    DET --> TEE["vpipe-tee A B<br/>retain: ref = 2"]
+    TEE -->|"FIFO A"| REID["vpipe-reid"]
+    TEE -->|"FIFO B"| OCR["vpipe-ocr"]
+    REID --> JOIN["vpipe-join<br/>merge by frame_id<br/>release: ref = 1"]
+    OCR --> JOIN
+    JOIN --> SINK["vpipe-sink<br/>release: ref = 0"]
+
+    classDef rust fill:#dea584,stroke:#8b4513,color:#000
+    class SRC,TEE,JOIN,SINK rust
+```
+
+Orange nodes are the binaries of this crate. The others are plugins (Python/Tinygrad).
+
+```bash
+mkfifo /tmp/vp_a /tmp/vp_b /tmp/vp_a_out /tmp/vp_b_out
+
+# Start the branches and the join first (they block on their FIFOs)
+vpipe-reid --onnx osnet.onnx < /tmp/vp_a > /tmp/vp_a_out &
+vpipe-ocr  --onnx ppocr.onnx < /tmp/vp_b > /tmp/vp_b_out &
+vpipe-join /tmp/vp_a_out /tmp/vp_b_out | vpipe-sink > events.jsonl &
+
+# Then feed the tee
+vpipe-source --rtsp rtsp://cam1 \
+  | vpipe-detect --onnx yolo26n.onnx \
+  | vpipe-tee /tmp/vp_a /tmp/vp_b
+```
+
+How the slot stays safe: before duplicating a line to N branches, `vpipe-tee` adds N − 1 references. `vpipe-join` waits for all N copies of the same `(shm_name, frame_id)`, merges them into one line and releases N − 1 references. `vpipe-sink` releases the last one.
+
+### Several cameras into one model (MISO)
+
+The kernel guarantees that a `write()` of at most `PIPE_BUF` bytes to a pipe is atomic. On Linux, `PIPE_BUF` is 4096 bytes. A JSON line is far smaller, so several sources can share one pipe without their lines ever getting interleaved. Each source owns its own arena.
+
+> [!WARNING]
+> On macOS, `PIPE_BUF` is only 512 bytes. Source lines (~300 bytes) fit, so the pattern below works. But lines enriched by plugins (lists of detections) easily exceed 512 bytes: on macOS, never let several stages that emit enriched lines write into one shared pipe, or their lines can interleave.
+
+```bash
+( vpipe-source --rtsp rtsp://cam1 --shm /vpipe_cam1 &
+  vpipe-source --rtsp rtsp://cam2 --shm /vpipe_cam2 ) \
+  | vpipe-detect --onnx yolo26n.onnx \
+  | vpipe-sink
+```
+
+`vpipe-detect` runs the frames one at a time, whatever arena they come from. Batching frames from several cameras into one model call is planned.
+
+### Topology summary
+
+| Topology | Shell pattern | `ref_count` mechanism | Typical use |
+| :--- | :--- | :--- | :--- |
+| **SISO** (linear) | `src \| detect \| reid \| sink` | Stays at 1 | One stream, chain of models |
+| **SIMO** (fan-out) | `... \| vpipe-tee A B` | +N − 1 before the split, each branch's copy gets released downstream | Pose, Re-ID and OCR at the same time on the same frame |
+| **MISO** (multi-camera) | `(src1 & src2) \| detect` | One arena per source | Batch several cameras onto one GPU |
+| **MIMO** (diamond) | `vpipe-tee` + FIFOs + `vpipe-join` | `join` waits for N copies and releases N − 1 | Run two heavy models in parallel, emit one merged line |
 
 ---
 
