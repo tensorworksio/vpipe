@@ -6,7 +6,7 @@ use clap::Parser;
 use libvpipe_shm::ShmArena;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
-use std::io::{self, BufRead, ErrorKind, Write};
+use std::io::{self, BufRead, ErrorKind, IsTerminal, Write};
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
@@ -230,10 +230,54 @@ impl Stats {
     }
 }
 
+/// Distinct 256-color terminal colors, readable on dark and light backgrounds
+const PALETTE: [u8; 8] = [39, 208, 41, 170, 220, 44, 141, 203];
+
+/// What starts each line on stderr: `vpipe-stats[name]`, and the color of its lines
+#[derive(Clone)]
+struct Prefix {
+    text: String,
+    color: Option<u8>,
+}
+
+impl Prefix {
+    /// The prefix of a `vpipe-stats --name name`, colored when `color` is true
+    fn new(name: Option<&str>, color: bool) -> Self {
+        let text = match name {
+            Some(name) => format!("vpipe-stats[{name}]"),
+            None => "vpipe-stats".to_string(),
+        };
+        let color = color.then(|| color_of(name.unwrap_or_default()));
+        Prefix { text, color }
+    }
+
+    fn line(&self, message: &str) -> String {
+        match self.color {
+            Some(color) => format!("\x1b[38;5;{color}m{}: {message}\x1b[0m\n", self.text),
+            None => format!("{}: {message}\n", self.text),
+        }
+    }
+}
+
+/// The color of a name: the same in every run (FNV-1a hash), so that each
+/// vpipe-stats of a pipeline keeps its color
+fn color_of(name: &str) -> u8 {
+    let hash = name.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    });
+    PALETTE[(hash % PALETTE.len() as u64) as usize]
+}
+
+/// Colors only for a person: stderr is a terminal and NO_COLOR isn't set
+/// (https://no-color.org), so logs written to a file stay plain text
+fn use_color() -> bool {
+    io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty())
+}
+
 /// Prints one line on stderr in a single write. eprintln! writes each piece of its
 /// format separately, which mixes the lines of stages that print at the same time.
-fn log(prefix: &str, message: &str) {
-    let _ = io::stderr().write_all(format!("{prefix}: {message}\n").as_bytes());
+fn log(prefix: &Prefix, message: &str) {
+    let _ = io::stderr().write_all(prefix.line(message).as_bytes());
 }
 
 /// Every thread keeps going after another one panicked: the counters stay usable
@@ -241,13 +285,13 @@ fn lock(stats: &Mutex<Stats>) -> MutexGuard<'_, Stats> {
     stats.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn print_summary(stats: &Mutex<Stats>, prefix: &str) {
+fn print_summary(stats: &Mutex<Stats>, prefix: &Prefix) {
     if let Some(summary) = lock(stats).finish(Instant::now()) {
         log(prefix, &summary);
     }
 }
 
-fn report_every(stats: &Mutex<Stats>, interval: Duration, prefix: &str) {
+fn report_every(stats: &Mutex<Stats>, interval: Duration, prefix: &Prefix) {
     let mut next = Instant::now() + interval;
     loop {
         thread::sleep(next.saturating_duration_since(Instant::now()));
@@ -265,7 +309,7 @@ fn report_every(stats: &Mutex<Stats>, interval: Duration, prefix: &str) {
 }
 
 /// Copies stdin to stdout line by line and records each line
-fn pass_through(stats: &Mutex<Stats>, prefix: &str) -> io::Result<()> {
+fn pass_through(stats: &Mutex<Stats>, prefix: &Prefix) -> io::Result<()> {
     let stdin = io::stdin();
     let mut stdout = io::stdout().lock();
     for (index, line) in stdin.lock().split(b'\n').enumerate() {
@@ -289,10 +333,7 @@ fn pass_through(stats: &Mutex<Stats>, prefix: &str) -> io::Result<()> {
 }
 
 fn run(args: Args) -> Result<ExitCode> {
-    let prefix = match &args.name {
-        Some(name) => format!("vpipe-stats[{name}]"),
-        None => "vpipe-stats".to_string(),
-    };
+    let prefix = Prefix::new(args.name.as_deref(), use_color());
     let stats = Arc::new(Mutex::new(Stats::new(Instant::now())));
 
     // Ctrl+C reaches the whole pipeline: print what was measured, then exit like a
@@ -329,7 +370,7 @@ fn main() -> ExitCode {
     match run(Args::parse()) {
         Ok(code) => code,
         Err(e) => {
-            log("vpipe-stats", &format!("{:#}", e));
+            log(&Prefix::new(None, false), &format!("{:#}", e));
             ExitCode::FAILURE
         }
     }
@@ -339,6 +380,31 @@ fn main() -> ExitCode {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn each_name_keeps_its_color() {
+        let det = Prefix::new(Some("det"), true);
+        assert_eq!(
+            det.line("10.0 fps"),
+            format!(
+                "\x1b[38;5;{}mvpipe-stats[det]: 10.0 fps\x1b[0m\n",
+                color_of("det")
+            )
+        );
+        assert_eq!(det.color, Prefix::new(Some("det"), true).color);
+        // The usual names of one pipeline get different colors
+        assert_ne!(det.color, Prefix::new(Some("src"), true).color);
+        assert!(PALETTE.contains(&color_of("anything")));
+    }
+
+    #[test]
+    fn without_color_lines_are_plain_text() {
+        assert_eq!(
+            Prefix::new(Some("det"), false).line("10.0 fps"),
+            "vpipe-stats[det]: 10.0 fps\n"
+        );
+        assert_eq!(Prefix::new(None, false).line("x"), "vpipe-stats: x\n");
+    }
 
     const SECOND: u64 = 1_000_000_000;
 
