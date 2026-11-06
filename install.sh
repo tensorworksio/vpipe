@@ -124,7 +124,7 @@ as_root() {
     fi
 }
 
-# The binaries of crates/vpipe-cli: src/bin/<name>.rs or src/bin/<name>/main.rs
+# The binaries of crates/vpipe-cli: one folder each, src/bin/<name>/main.rs
 cli_binaries() {
     local entry
     for entry in "$REPO"/crates/vpipe-cli/src/bin/*; do
