@@ -9,7 +9,7 @@ vpipe-source --device /dev/video0 | vpipe-detect --onnx yolo26n.onnx | vpipe-vie
 The frames stay in shared memory, and only one small JSON line per frame goes through the pipe, so any Unix tool (`jq`, `tee`, `pv`, …) can sit in the middle. [How a pipeline works](./crates/vpipe-cli/README.md#how-a-pipeline-works) explains it.
 
 > [!NOTE]
-> VPipe is an early prototype. The tools below work today. `vpipe-tee`, `vpipe-reid` and `vpipe-ocr` are planned.
+> VPipe is an early prototype. The tools below work today. `vpipe-reid` and `vpipe-ocr` are planned.
 
 ---
 
@@ -33,6 +33,7 @@ The frames stay in shared memory, and only one small JSON line per frame goes th
 | [`vpipe-source`](./crates/vpipe-cli/README.md#vpipe-source) | Decodes a video, an RTSP stream or a webcam (with ffmpeg) into shared memory |
 | [`vpipe-detect`](./python/vpipe/plugins/README.md#vpipe-detect) | Detects objects with an end-to-end ONNX model such as YOLO26, on the GPU |
 | [`vpipe-view`](./crates/vpipe-cli/README.md#vpipe-view) | Shows the frames with their detections drawn (`ffplay`), or records them (`--out`) |
+| [`vpipe-tee`](./crates/vpipe-cli/README.md#vpipe-tee) | Splits a pipeline into branches that work on the same frames, each ending with its own `vpipe-sink` |
 | [`vpipe-stats`](./crates/vpipe-cli/README.md#vpipe-stats) | Reports frame rate, latency, dropped frames and busy slots on `stderr` |
 | [`vpipe-sink`](./crates/vpipe-cli/README.md#vpipe-sink) | Ends every pipeline: frees each frame's slot and prints its line |
 | [`vpipe-top`](./crates/vpipe-cli/README.md#vpipe-top) | Shows the running pipelines from outside: their arenas, busy slots, frame rate and processes |

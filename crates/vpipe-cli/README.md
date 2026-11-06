@@ -11,7 +11,7 @@ This README also explains [how a pipeline works](#how-a-pipeline-works), the [me
 | [`vpipe-stats`](#vpipe-stats) | ✅ Available | Passes lines through and reports frame rate, latency, drops and pool occupancy | none |
 | [`vpipe-view`](#vpipe-view) | ✅ Available | Passes lines through and shows their frames with the detections drawn (ffplay), or records them (ffmpeg) | none |
 | [`vpipe-top`](#vpipe-top) | ✅ Available | Shows every arena from outside the pipelines: busy slots, frame rate, processes | none |
-| [`vpipe-tee`](#vpipe-tee-planned) | 🚧 Planned | Copies each line to N outputs | +(N − 1) |
+| [`vpipe-tee`](#vpipe-tee) | ✅ Available | Copies each line to `stdout` and to each FILE given: one branch each, ending with its own sink | +1 per FILE |
 
 ---
 
@@ -354,14 +354,64 @@ It maps each arena once and only reads it: like `vpipe-stats`, it never retains 
 
 Colors are used on a terminal only, and not with `NO_COLOR` set. Lines longer than the terminal are cut.
 
-## `vpipe-tee` *(planned)*
+## `vpipe-tee`
 
-Before writing a line to its N outputs (files or FIFOs), it calls `retain_slot(slot_id, N - 1)`, so each branch owns one reference.
+Splits a stream into parallel **branches**, like GNU `tee`: each line goes to `stdout` and to every FILE given, so N FILEs make N + 1 branches. A FILE can be a `>(...)` process substitution (bash, zsh), a FIFO (`mkfifo`) or a regular file. Each copy gets its own reference to the slot, so each branch ends with its own `vpipe-sink`, which releases it.
 
 ```bash
-mkfifo /tmp/vp_a /tmp/vp_b
-... | vpipe-detect --onnx yolo26n.onnx | vpipe-tee /tmp/vp_a /tmp/vp_b
+# Record every frame on one branch, detect objects on the other
+vpipe-source --rtsp rtsp://cam1/stream \
+  | vpipe-tee >(vpipe-view --out cam1.mkv | vpipe-sink > /dev/null) \
+  | vpipe-detect --onnx yolo26n.onnx \
+  | vpipe-sink > events.jsonl
 ```
+
+For each line on `stdin`, it:
+
+```mermaid
+flowchart TD
+    IN["read a line from stdin"] --> PARSE["parse a JSON object"]
+    PARSE --> MEM{"has memory?"}
+    MEM -->|"yes"| RET["retain_slot(slot_id, number of FILEs)<br/>one reference per branch"]
+    MEM -->|"no"| WRITE
+    RET --> WRITE["write the line to stdout, then to each FILE<br/>byte for byte, blocking writes"]
+    WRITE --> IN
+    PARSE -->|"error"| ONE["stderr: vpipe-tee: line N: reason<br/>write the line to stdout only"]
+    RET -->|"error"| ONE
+    ONE --> IN
+    WRITE -->|"a branch exited"| STOP["release the references of the copies<br/>not delivered, exit 1"]
+    IN -->|"no line for 50 ms"| CHECK{"a branch exited?"}
+    CHECK -->|"no"| IN
+    CHECK -->|"yes"| GONE["exit 1"]
+    IN -->|"EOF"| EXIT["close every output: EOF in each branch<br/>exit 0, or 1 if any line failed"]
+```
+
+The references are added **before** the first copy is written. Otherwise a fast branch could release the only reference while the other copies are still in their pipes, and the source would write a new frame into the slot under them:
+
+```mermaid
+sequenceDiagram
+    participant S as slot 14
+    participant T as vpipe-tee
+    participant A as branch 1 (stdout)
+    participant B as branch 2 (FILE)
+    Note over S: ref_count = 1 (the source's)
+    T->>S: retain_slot(14, 1)
+    Note over S: ref_count = 2
+    T->>A: line
+    T->>B: line
+    A->>S: release_slot(14), by its vpipe-sink
+    Note over S: ref_count = 1
+    B->>S: release_slot(14), by its vpipe-sink
+    Note over S: ref_count = 0: the source can reuse it
+```
+
+**Backpressure.** Writes block and go in order, like GNU `tee`: a branch that stops reading its input holds back the others. With `--leaky no` (files), the whole pipeline runs at the pace of its slowest branch. Python plugins read every line waiting on their `stdin` before each frame, and skip the stale ones of a `--leaky downstream` source, so a slow plugin doesn't fill its pipe and hold back the other branches: each branch skips its own frames. `vpipe-tee` itself never skips a frame.
+
+**Starting the branches.** Opening a FIFO for writing waits until its reader opens it, so `vpipe-tee` opens every FILE before it reads the first line: start the branch that reads a FIFO in the background first, or in the same command line. A `>(...)` branch needs no FIFO, but the shell doesn't wait for it: when the command line returns, that branch may still be finishing (closing a recording, say).
+
+**Errors.** A line whose slot can't be retained has a single reference, so it can't be shared: it goes to `stdout` only, as it came in, and is reported on `stderr`. That's a line that isn't a JSON object, a `memory` without `shm_name` or `slot_id`, an arena that can't be opened, or a slot out of range or free (released twice before the tee). The sink of the `stdout` branch then releases it, or reports it too. A line without `memory` holds no slot, and is copied to every branch.
+
+**Exit.** At the end of `stdin`, it closes every output, so that each branch sees EOF and finishes, and exits with status 0, or 1 if any line failed. When a branch exits, the pipeline is broken, and the tee exits with status 1. If a write to the branch fails, it first releases the references of the copies of the current line that it couldn't deliver. It also checks its branches every 50 ms while no line comes: the slots that the branch held are lost with it, and the source may be waiting for them, so no line would come to find out. The other branches then see EOF, and the stage before the tee sees it gone, as with any stage that exits.
 
 ---
 
@@ -397,6 +447,42 @@ The control plane is plain JSONL, so standard tools just work:
 > [!WARNING]
 > A filter that **drops** a line (like `jq select` or `grep`) also drops the only reference to that slot, so the slot is never released. Until a release-aware filter exists, put such filters **after** `vpipe-sink`. Rewriting a line is safe; dropping one isn't. A Python plugin can drop frames safely, by returning `None`.
 
+### Parallel branches (SIMO)
+
+`vpipe-tee` splits a stream into branches that work on the same frames at the same time. Each branch has its own reference to each slot, and ends with its own `vpipe-sink`, which releases it. Use it to record or show a stream while plugins work on it, or to send the results of different plugins to different places.
+
+```mermaid
+flowchart LR
+    SRC["vpipe-source<br/>acquire: ref = 1"] --> TEE["vpipe-tee<br/>retain: ref = 2"]
+    TEE -->|">(…)"| VIEW["vpipe-view --out cam1.mkv"]
+    VIEW --> SINK1["vpipe-sink<br/>release: ref − 1"]
+    TEE -->|"stdout"| DET["vpipe-detect"]
+    DET --> SINK2["vpipe-sink<br/>release: ref − 1"]
+
+    classDef rust fill:#dea584,stroke:#8b4513,color:#000
+    class SRC,TEE,VIEW,SINK1,SINK2 rust
+```
+
+Orange nodes are the binaries of this crate. The others are plugins (Python/Tinygrad). The slot is free again once both sinks have released it.
+
+```bash
+# bash or zsh: the branch is a process substitution
+vpipe-source --rtsp rtsp://cam1/stream \
+  | vpipe-tee >(vpipe-view --out cam1.mkv | vpipe-sink > /dev/null) \
+  | vpipe-detect --onnx yolo26n.onnx \
+  | vpipe-sink > events.jsonl
+
+# Any shell: the branch reads a FIFO, and starts first
+mkfifo /tmp/vp_rec
+vpipe-view --out cam1.mkv < /tmp/vp_rec | vpipe-sink > /dev/null &
+vpipe-source --rtsp rtsp://cam1/stream \
+  | vpipe-tee /tmp/vp_rec \
+  | vpipe-detect --onnx yolo26n.onnx \
+  | vpipe-sink > events.jsonl
+```
+
+Each FILE adds a branch: `vpipe-tee >(a | vpipe-sink) >(b | vpipe-sink) | c | vpipe-sink` runs three.
+
 ### Several cameras into one model (MISO)
 
 The kernel guarantees that a `write()` of at most `PIPE_BUF` bytes to a pipe is atomic. On Linux, `PIPE_BUF` is 4096 bytes. A JSON line is far smaller, so several sources can share one pipe without their lines ever getting interleaved. Each source owns its own arena.
@@ -418,14 +504,14 @@ The kernel guarantees that a `write()` of at most `PIPE_BUF` bytes to a pipe is 
 | Topology | Shell pattern | `ref_count` mechanism | Typical use |
 | :--- | :--- | :--- | :--- |
 | **SISO** (linear) | `src \| detect \| reid \| sink` | Stays at 1 | One stream, chain of models |
-| **SIMO** (fan-out) | `... \| vpipe-tee A B` | +N − 1 before the split, each branch's copy gets released downstream | Record or show a stream while plugins work on it |
+| **SIMO** (fan-out) | `... \| vpipe-tee >(a \| vpipe-sink) \| b \| vpipe-sink` | `tee` adds one reference per FILE, the sink of each branch releases one | Record or show a stream while plugins work on it |
 | **MISO** (multi-camera) | `(src1 & src2) \| detect` | One arena per source | Batch several cameras onto one GPU |
 
 ---
 
 ## Development
 
-Every binary is a file in `src/bin/`, and Cargo picks it up automatically. Code that several binaries share lives in the crate's library, `src/lib.rs`: `protocol` reads the JSONL fields they need: `SlotRef` (the slot to release), `Memory` (the frame, checked like `vpipe.check_line`) and `Detection` (checked like `vpipe.check_detection`), and `draw` draws detections on a copy of a frame.
+Every binary is a file in `src/bin/`, and Cargo picks it up automatically. Code that several binaries share lives in the crate's library, `src/lib.rs`: `protocol` reads the JSONL fields they need: `SlotRef` (the slot to release), `Memory` (the frame, checked like `vpipe.check_line`) and `Detection` (checked like `vpipe.check_detection`), `draw` draws detections on a copy of a frame, and `pipe` tells when the reader of a pipe has exited.
 
 ```bash
 cargo build  --release --package vpipe-cli   # → target/release/vpipe-sink, ...
