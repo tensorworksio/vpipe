@@ -2,9 +2,10 @@
 
 from pathlib import Path
 
-from conftest import DETECT, GRAY_RAMP, SINK, run_pipeline, source, tiny_detector_onnx
-
 from vpipe import shm_path
+
+from conftest import DETECT, GRAY_RAMP, SINK, run_pipeline, source
+from helpers import tiny_detector_onnx
 
 
 def test_detections_flow_from_source_to_sink(tmp_path: Path, shm_name: str) -> None:

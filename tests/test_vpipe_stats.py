@@ -3,9 +3,9 @@
 import re
 from pathlib import Path
 
-from conftest import SINK, STATS, TESTSRC, run_pipeline, source, stats_summary
-
 from vpipe import shm_path
+
+from conftest import SINK, STATS, TESTSRC, run_pipeline, source, stats_summary
 
 
 def test_stats_show_where_frames_wait(

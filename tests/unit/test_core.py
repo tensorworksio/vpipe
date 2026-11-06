@@ -3,9 +3,10 @@ import gc
 import os
 
 import pytest
-from conftest import FRAME_BYTES, NUM_SLOTS, SHAPE, Arena
 
 from vpipe import PyShmArena, shm_dir, shm_path
+
+from conftest import FRAME_BYTES, NUM_SLOTS, SHAPE, Arena
 
 
 def test_create_allocates_every_slot(arena: Arena) -> None:

@@ -10,8 +10,9 @@ import itertools
 
 import numpy as np
 
-from ..plugin import Frame, Meta, VPipePlugin
-from ..protocol import ProtocolError, _is_uint, check_detection
+from vpipe import Frame, Meta, ProtocolError, VPipePlugin, check_detection
+from vpipe.protocol import _is_uint
+
 from .bytetrack import ByteTracker
 
 
@@ -156,7 +157,3 @@ class TrackPlugin(VPipePlugin):
             else:
                 detection["track_id"] = track_id
         return meta
-
-
-if __name__ == "__main__":
-    TrackPlugin.main()

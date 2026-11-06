@@ -4,6 +4,7 @@ import subprocess
 import sys
 
 import orjson
+
 from conftest import Arena, acquire
 
 FAILING_SCRIPT = """

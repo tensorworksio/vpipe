@@ -10,6 +10,7 @@ import subprocess
 import sys
 
 import orjson
+
 from conftest import Arena, acquire
 
 PLUGIN_SCRIPT = """

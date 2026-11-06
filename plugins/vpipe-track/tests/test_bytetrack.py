@@ -6,7 +6,7 @@ from typing import Any
 import numpy as np
 import pytest
 
-from vpipe.plugins.bytetrack import (
+from vpipe_track.bytetrack import (
     ByteTracker,
     KalmanFilter,
     boxes_to_xyah,

@@ -12,7 +12,6 @@ import ast
 import sys
 import time
 from collections.abc import Callable, Sequence
-from typing import Any
 
 import numpy as np
 import numpy.typing as npt
@@ -22,10 +21,8 @@ from tinygrad.helpers import DEBUG, Context
 from tinygrad.nn.onnx import OnnxPBParser, OnnxRunner
 from tinygrad.tensor import Tensor
 
-from ..models import model_arg, models_dir
-from ..plugin import Frame, Meta, VPipePlugin
-from ..protocol import Detection
-from ..tensor_bridge import Letterbox, frame_tensor, letterbox
+from vpipe import Detection, Frame, Meta, VPipePlugin, model_arg, models_dir
+from vpipe.tensor_bridge import Letterbox, frame_tensor, letterbox
 
 Detections = npt.NDArray[np.float32]  # (N, 6): x1, y1, x2, y2, score, class
 
@@ -251,7 +248,3 @@ class DetectPlugin(VPipePlugin):
                 }
             )
         return meta
-
-
-if __name__ == "__main__":
-    DetectPlugin.main()

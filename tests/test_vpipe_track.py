@@ -4,6 +4,8 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from vpipe import shm_path
+
 from conftest import (
     DETECT,
     GRAY_RAMP,
@@ -12,10 +14,8 @@ from conftest import (
     Pipeline,
     run_pipeline,
     source,
-    tiny_detector_onnx,
 )
-
-from vpipe import shm_path
+from helpers import tiny_detector_onnx
 
 
 def _tracked(

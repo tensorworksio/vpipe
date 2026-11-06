@@ -8,6 +8,13 @@ resolution-markers = [
     "python_full_version < '3.13'",
 ]
 
+[manifest]
+members = [
+    "vpipe",
+    "vpipe-detect",
+    "vpipe-track",
+]
+
 [[package]]
 name = "ast-serialize"
 version = "0.13.1"
@@ -765,7 +772,6 @@ source = { editable = "." }
 dependencies = [
     { name = "numpy" },
     { name = "orjson" },
-    { name = "scipy" },
     { name = "tinygrad" },
 ]
 
@@ -779,13 +785,14 @@ dev = [
     { name = "onnx" },
     { name = "pytest" },
     { name = "shellcheck-py" },
+    { name = "vpipe-detect" },
+    { name = "vpipe-track" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "numpy", specifier = ">=1.26" },
     { name = "orjson", specifier = ">=3.10" },
-    { name = "scipy", specifier = ">=1.11" },
     { name = "tinygrad", specifier = ">=0.14,<0.15" },
 ]
 
@@ -799,4 +806,52 @@ dev = [
     { name = "onnx", specifier = ">=1.23.2" },
     { name = "pytest", specifier = ">=8.0" },
     { name = "shellcheck-py", specifier = ">=0.11.0.1" },
+    { name = "vpipe-detect", editable = "plugins/vpipe-detect" },
+    { name = "vpipe-track", editable = "plugins/vpipe-track" },
 ]
+
+[[package]]
+name = "vpipe-detect"
+version = "0.1.0"
+source = { editable = "plugins/vpipe-detect" }
+dependencies = [
+    { name = "vpipe" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "onnx" },
+    { name = "pytest" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "vpipe", editable = "." }]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "onnx", specifier = ">=1.23.2" },
+    { name = "pytest", specifier = ">=8.0" },
+]
+
+[[package]]
+name = "vpipe-track"
+version = "0.1.0"
+source = { editable = "plugins/vpipe-track" }
+dependencies = [
+    { name = "scipy" },
+    { name = "vpipe" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "scipy", specifier = ">=1.11" },
+    { name = "vpipe", editable = "." },
+]
+
+[package.metadata.requires-dev]
+dev = [{ name = "pytest", specifier = ">=8.0" }]

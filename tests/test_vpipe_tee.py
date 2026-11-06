@@ -5,9 +5,9 @@ from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from conftest import GRAY_RAMP, SINK, TEE, TESTSRC, Pipeline, run_pipeline, source
-
 from vpipe import shm_path
+
+from conftest import GRAY_RAMP, SINK, TEE, TESTSRC, Pipeline, run_pipeline, source
 
 
 def _fifo_branch(
