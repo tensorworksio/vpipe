@@ -1,4 +1,5 @@
-//! Draws detections on a copy of a frame: a box, and a `class score` label above it.
+//! Draws detections on a copy of a frame: a box, and a `class score` label above it
+//! (`class #track_id score` for a tracked object).
 //!
 //! Frames in shared memory are read-only, so this always works on a copy.
 
@@ -26,6 +27,14 @@ const PALETTE: [Rgb; 12] = [
 
 /// Side of a glyph of `font8x8`, in pixels before scaling
 const GLYPH: usize = 8;
+
+/// The text drawn above a box: `car 0.91`, or `car #7 0.91` for a tracked object
+pub fn label(detection: &Detection) -> String {
+    match detection.track_id {
+        Some(id) => format!("{} #{id} {:.2}", detection.class, detection.score),
+        None => format!("{} {:.2}", detection.class, detection.score),
+    }
+}
 
 /// The color of a class, the same in every process and run (FNV-1a hash of the name)
 pub fn class_color(class: &str) -> Rgb {
@@ -111,9 +120,8 @@ impl<'a> Image<'a> {
         (left < right && top < bottom).then_some(((left, top), (right, bottom)))
     }
 
-    /// Draws a detection's box, and its `class score` label above the box, or inside
-    /// it when the box touches the top of the image. A box outside the image is
-    /// skipped.
+    /// Draws a detection's box, and its [`label`] above the box, or inside it when
+    /// the box touches the top of the image. A box outside the image is skipped.
     pub fn detection(&mut self, detection: &Detection) {
         let Some(((x0, y0), (x1, y1))) = self.pixel_box(detection.bbox) else {
             return;
@@ -127,7 +135,7 @@ impl<'a> Image<'a> {
         self.fill((x0, y0), (x0 + line, y1), color);
         self.fill((x1.saturating_sub(line), y0), (x1, y1), color);
 
-        let label = format!("{} {:.2}", detection.class, detection.score);
+        let label = label(detection);
         let pad = scale;
         let width = label.chars().count() * GLYPH * scale + 2 * pad;
         let height = GLYPH * scale + 2 * pad;
@@ -227,6 +235,24 @@ mod tests {
             .collect();
         assert!(label.contains(&text));
         assert!(label.iter().all(|&p| p == text || p == background));
+    }
+
+    #[test]
+    fn a_tracked_object_shows_its_track_id() {
+        let mut car = detection("car", [0.0, 0.0, 10.0, 10.0]);
+        assert_eq!(label(&car), "car 0.50");
+        car.track_id = Some(7);
+        assert_eq!(label(&car), "car #7 0.50");
+
+        // The label grows by the 3 glyphs of "#7 ", 24 pixels: "car #7 0.50" ends
+        // at x = 50 + 11 * 8 + 2
+        let (width, height) = (200, 100);
+        let mut pixels = vec![0; width * height * 3];
+        let mut image = Image::new(&mut pixels, width, height).unwrap();
+        car.bbox = [50.0, 40.0, 150.0, 90.0];
+        image.detection(&car);
+        assert_eq!(pixel(&pixels, width, (139, 30)), class_color("car"));
+        assert_eq!(pixel(&pixels, width, (140, 30)), BLACK);
     }
 
     #[test]

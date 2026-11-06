@@ -132,9 +132,10 @@ vpipe-source --device /dev/video0 | vpipe-detect --onnx yolo26n.onnx \
   | vpipe-sink | jq -c --unbuffered 'select(.detections | length > 0) | {frame_id, detections}' \
   | mosquitto_pub -h localhost -t vpipe/detections -l
 
-# Follow each object: its detections get the same track_id on every frame
+# Follow each object: its detections get the same track_id on every frame, which
+# vpipe-view shows in their labels (car #7 0.91)
 vpipe-source --device /dev/video0 | vpipe-detect --onnx yolo26n.onnx --conf 0.1 | vpipe-track \
-  | vpipe-sink | jq -c '[.detections[] | {class, track_id}]'
+  | vpipe-view | vpipe-sink | jq -c '[.detections[] | {class, track_id}]'
 
 # Record the boxes to a video file instead of showing them
 vpipe-source --video clip.mp4 | vpipe-detect --onnx yolo26n.onnx \
