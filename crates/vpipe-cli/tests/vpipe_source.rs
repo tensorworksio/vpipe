@@ -252,6 +252,77 @@ fn scales_to_the_requested_size() {
     assert!(source.wait().unwrap().success());
 }
 
+/// 5 different images, each repeated 10 times: what a still camera looks like
+const STILL: &str = "testsrc2=size=64x48:rate=1:duration=5,fps=10";
+
+#[test]
+fn vf_mpdecimate_skips_repeated_frames() {
+    require_ffmpeg!();
+    let shm = ShmGuard::new("source_vf_dedup");
+    let mut source = spawn_source(&shm, &["--lavfi", STILL]);
+    assert_eq!(Downstream::new(&mut source).consume_all().len(), 50);
+    assert!(source.wait().unwrap().success());
+
+    let mut source = spawn_source(&shm, &["--lavfi", STILL, "--vf", "mpdecimate"]);
+    let frames = Downstream::new(&mut source).consume_all();
+    let stderr = stderr_of(&mut source);
+    assert!(source.wait().unwrap().success(), "{stderr}");
+    assert!(
+        stderr.contains("ffmpeg filters (--vf): mpdecimate"),
+        "{stderr}"
+    );
+
+    // One frame per image: ffmpeg doesn't fill the gaps with copies (-fps_mode vfr),
+    // and frame_id has no gaps since the source never sees the skipped frames
+    assert_eq!(frames.len(), 5);
+    for (i, frame) in frames.iter().enumerate() {
+        assert_eq!(frame.line["frame_id"], i);
+    }
+    for pair in frames.windows(2) {
+        assert!(pair[0].pixels != pair[1].pixels);
+    }
+    assert!(stderr.contains("5 frame(s), 0 dropped"), "{stderr}");
+    assert!(!shm.path().exists());
+}
+
+#[test]
+fn vf_that_resizes_is_scaled_back_to_the_arena_size() {
+    require_ffmpeg!();
+    let shm = ShmGuard::new("source_vf_crop");
+    // The arena is sized for the probed 64x48 frames: the 32x16 crops are scaled back
+    // up, so each read still gets a whole frame
+    let mut source = spawn_source(
+        &shm,
+        &[
+            "--lavfi",
+            TESTSRC,
+            "--frames",
+            "3",
+            "--vf",
+            "crop=32:16:0:0",
+        ],
+    );
+    let frames = Downstream::new(&mut source).consume_all();
+    let stderr = stderr_of(&mut source);
+    assert!(source.wait().unwrap().success(), "{stderr}");
+    assert_eq!(frames.len(), 3, "{stderr}");
+    assert_eq!(
+        frames[0].line["memory"]["shape"],
+        serde_json::json!([48, 64, 3])
+    );
+}
+
+#[test]
+fn fails_cleanly_on_a_bad_filter() {
+    require_ffmpeg!();
+    let shm = ShmGuard::new("source_vf_bad");
+    let mut source = spawn_source(&shm, &["--lavfi", TESTSRC, "--vf", "nosuchfilter"]);
+    let stderr = stderr_of(&mut source);
+    assert!(!source.wait().unwrap().success());
+    assert!(stderr.contains("ffmpeg failed"), "{stderr}");
+    assert!(!shm.path().exists());
+}
+
 #[test]
 fn blocks_when_the_pool_is_full_without_dropping_frames() {
     require_ffmpeg!();

@@ -65,6 +65,10 @@ pub struct DecodeOptions {
     pub size: Option<(u32, u32)>,
     /// Resample to this frame rate
     pub fps: Option<f64>,
+    /// Extra ffmpeg video filters, run after `fps` and before the scaling. They may
+    /// change the frame size (crop): set `size` too, so frames are scaled back to the
+    /// arena's
+    pub vf: Option<String>,
     /// Stop after this many frames
     pub frames: Option<u64>,
     /// Restart the video file when it ends
@@ -96,12 +100,22 @@ pub fn ffmpeg_args(input: &Input, opts: &DecodeOptions) -> Vec<OsString> {
     if let Some(fps) = opts.fps {
         filters.push(format!("fps={}", fps));
     }
+    // After fps, which would fill the gaps of a filter that drops frames (mpdecimate)
+    if let Some(vf) = &opts.vf {
+        filters.push(vf.clone());
+    }
     if let Some((width, height)) = opts.size {
         filters.push(format!("scale={}:{}", width, height));
     }
     if !filters.is_empty() {
         args.push("-vf".into());
         args.push(filters.join(",").into());
+    }
+    if opts.vf.is_some() {
+        // Raw video is written at a constant frame rate by default: ffmpeg would
+        // duplicate frames to fill the gaps of a filter that drops some. Write each
+        // frame that leaves the filters once instead
+        args.extend(["-fps_mode", "vfr"].map(OsString::from));
     }
     if let Some(frames) = opts.frames {
         args.push("-frames:v".into());
@@ -227,6 +241,7 @@ mod tests {
             frames: Some(100),
             loop_input: true,
             realtime: true,
+            ..Default::default()
         };
         let args = strings(ffmpeg_args(&Input::Video("in.mp4".into()), &opts));
         let mut expected = vec![
@@ -249,6 +264,33 @@ mod tests {
         ];
         expected.extend(OUTPUT);
         assert_eq!(args, expected);
+    }
+
+    #[test]
+    fn extra_filters_run_between_fps_and_scale_and_keep_their_gaps() {
+        let opts = DecodeOptions {
+            size: Some((64, 48)),
+            fps: Some(10.0),
+            vf: Some("mpdecimate=max=25".into()),
+            ..Default::default()
+        };
+        let args = strings(ffmpeg_args(&Input::Rtsp("rtsp://cam1".into()), &opts));
+        let tail = &args[args.len() - 9..];
+        assert_eq!(
+            tail[..4],
+            [
+                "-vf",
+                "fps=10,mpdecimate=max=25,scale=64:48",
+                "-fps_mode",
+                "vfr"
+            ]
+        );
+        assert_eq!(tail[4..], OUTPUT);
+
+        // Without --vf, ffmpeg keeps its default frame rate mode
+        let opts = DecodeOptions { vf: None, ..opts };
+        let args = strings(ffmpeg_args(&Input::Rtsp("rtsp://cam1".into()), &opts));
+        assert!(!args.contains(&"-fps_mode".to_string()));
     }
 
     #[test]

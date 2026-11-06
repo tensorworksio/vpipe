@@ -173,6 +173,7 @@ vpipe-source --rtsp rtsp://cam1/stream --pool-size 32 --shm /vpipe_cam1
 vpipe-source --device /dev/video0 --width 1280 --height 720 --fps 15  # V4L2 (Linux)
 vpipe-source --device 0 --width 1280 --height 720 --fps 15           # AVFoundation camera 0 (macOS)
 vpipe-source --lavfi testsrc2=size=640x480:rate=30 --frames 300  # synthetic frames, no file needed
+vpipe-source --rtsp rtsp://cam1/stream --vf mpdecimate=max=25     # skip the frames that barely change
 ```
 
 ```mermaid
@@ -199,6 +200,7 @@ flowchart TD
 | `--video PATH` / `--rtsp URL` / `--device DEV` / `--lavfi GRAPH` | — | The input, exactly one. RTSP is pulled over TCP. `--device` is a V4L2 path on Linux (`/dev/video0`) and an AVFoundation camera index or name on macOS (`0`). `--lavfi` takes any ffmpeg filter graph, e.g. `testsrc2=size=640x480:rate=30` |
 | `--width W --height H` | input size | Scale frames to W × H. Without them, the size is probed with `ffprobe`. Models don't need it: plugins such as `vpipe-detect` resize on the GPU and report boxes in the frame's pixels, so keep the camera's resolution for the stages that crop or draw. Scale down only when no stage needs the full resolution (a 4K camera, say): the arena and each copy to the GPU shrink with it |
 | `--fps F` | input rate | Resample to F frames per second |
+| `--vf FILTERS` | none | Extra ffmpeg video filters, in ffmpeg's `-vf` syntax, e.g. `mpdecimate`. See *Filters* below |
 | `--frames N` | all | Stop after N frames |
 | `--loop` | off | Restart the video file when it ends (`--video` only) |
 | `--realtime` | off | Read at the native frame rate (`ffmpeg -re`), like a camera (`--video` and `--lavfi`) |
@@ -207,7 +209,13 @@ flowchart TD
 | `--leaky no\|upstream\|downstream` | `downstream` for `--rtsp` / `--device`, `no` otherwise | Which frames give way when the pipeline is slower than the input, see *Backpressure* below |
 | `--drain-timeout S` | 2 | See *Shutdown* below |
 
-**Frames.** `frame_id` counts decoded frames from 0, dropped ones included. `timestamp_ns` is the wall-clock time at which the frame was read from ffmpeg. Both are also written to the slot header. Frames are read in the coded orientation (`-noautorotate`), the one `ffprobe` reports.
+**Frames.** `frame_id` counts the frames that ffmpeg outputs from 0, those dropped by `--leaky` included. Frames removed by a `--vf` filter never leave ffmpeg, so they aren't counted. `timestamp_ns` is the wall-clock time at which the frame was read from ffmpeg. Both are also written to the slot header. Frames are read in the coded orientation (`-noautorotate`), the one `ffprobe` reports.
+
+**Filters.** `--vf` adds ffmpeg video filters to the ones `vpipe-source` builds: ffmpeg runs `-vf fps=F,FILTERS,scale=W:H`. They come after `fps`, which would fill the gaps of a filter that drops frames with copies, and before the scaling, which brings every frame back to the arena's size (`--width` × `--height`, or the probed size) even when a filter changes it (`crop`, `pad`). ffmpeg also gets `-fps_mode vfr`, so it writes each frame that leaves the filters once, instead of duplicating frames to keep a constant frame rate. The main use is ffmpeg's `mpdecimate`, which skips the frames that barely change, so the stages don't run their models again on a still scene:
+
+- It compares each frame with the last frame it **kept**, in blocks of 8 × 8 pixels, by the sum of the absolute differences of their pixels.
+- It drops the frame when no block differs by more than `hi` (default 768, 12 levels per pixel on average) and at most a fraction `frac` of the blocks (default 0.33) differ by more than `lo` (default 320, 5 levels per pixel). A single block that changes a lot keeps the frame, so a small object coming in isn't missed, and a slow change (light, a slow object) adds up until a frame goes through.
+- `max=N` drops at most N frames in a row, e.g. `mpdecimate=max=25`. A noisy camera (low light) may need higher thresholds, e.g. `mpdecimate=lo=640:hi=1536`.
 
 **Backpressure.** Linux pipes buffer 64 KiB (macOS starts at 16 KiB and grows up to 64 KiB). When a stage is slower than the input, its `stdin` fills up, the `write()` before it blocks, and the pressure travels back to the source, until every slot is busy and `acquire_free_slot()` finds none. `--leaky` decides which frames give way. Its values are those of GStreamer's `queue leaky=`:
 
@@ -235,7 +243,7 @@ A probe you can put anywhere in a pipeline, as many times as you like. It copies
 | :--- | :--- |
 | `fps` | Lines per second |
 | `latency` | Age of each frame when it reached this point: now − `timestamp_ns` (median and max). `timestamp_ns` is the wall-clock time at which `vpipe-source` wrote the frame, so this only works on the machine that runs the source |
-| `dropped` | Gaps in `frame_id`, per arena: frames that never reached this point, dropped by the source (`--leaky`), skipped by a stage before it (`--leaky downstream`), or dropped by a plugin returning `None` |
+| `dropped` | Gaps in `frame_id`, per arena: frames that never reached this point, dropped by the source (`--leaky`), skipped by a stage before it (`--leaky downstream`), or dropped by a plugin returning `None`. Frames removed by a filter of `vpipe-source --vf` (`mpdecimate`) have no `frame_id`, so they aren't counted |
 | `pool` | Busy slots (`ref_count` > 0) of each arena, out of its size. With several arenas, each one is listed by name |
 
 Comparing two `vpipe-stats` shows where frames wait. Here is a camera at 25 fps feeding a plugin that manages 10 fps:

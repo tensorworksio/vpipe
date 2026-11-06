@@ -16,6 +16,7 @@
 set -euo pipefail
 
 RUST_MIN="1.95" # rust-version in Cargo.toml
+FFMPEG_MIN="5.1" # -fps_mode, used by vpipe-source --vf
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Where cargo puts its builds: target/ unless CARGO_TARGET_DIR says otherwise
 TARGET_DIR="${CARGO_TARGET_DIR:-$REPO/target}"
@@ -44,7 +45,7 @@ Options:
   --uninstall    remove the tools installed in <prefix>/bin, and the plugins
   -h, --help     show this help
 
-Requirements: a C compiler, Rust $RUST_MIN+ and ffmpeg (with ffprobe).
+Requirements: a C compiler, Rust $RUST_MIN+ and ffmpeg $FFMPEG_MIN+ (with ffprobe).
 With --plugins or --dev, also uv, and optionally clang for Tinygrad's CPU device.
 EOF
 }
@@ -244,7 +245,15 @@ install_rust() {
 
 check_ffmpeg() {
     has ffmpeg && has ffprobe || return 1
-    ffmpeg -version | head -n 1 | awk '{print $3}'
+    local version
+    version="$(ffmpeg -version | head -n 1 | awk '{print $3}')"
+    # Releases print 6.1.1 or n7.1. Builds from git print N-<commits>-g<hash>: they
+    # are newer than the releases, so they pass
+    if [[ "${version#n}" =~ ^[0-9] ]] && ! version_ge "${version#n}" "$FFMPEG_MIN"; then
+        echo "$version, too old (needs $FFMPEG_MIN+)"
+        return 1
+    fi
+    echo "$version"
 }
 how_ffmpeg() { package_command ffmpeg ffmpeg; }
 install_ffmpeg() { install_package ffmpeg ffmpeg; }
