@@ -148,7 +148,7 @@ stateDiagram-v2
     InUse --> Branched : retain_slot(N-1) by vpipe-tee<br/>fetch_add(N-1)
     Branched --> InUse : a branch is done<br/>release_slot() by its sink
     InUse --> Free : release_slot() by vpipe-sink<br/>fetch_sub(1), counter reaches 0
-    Free --> Free : release_slot() on a free slot<br/>error "double free"
+    Free --> Free : release_slot() on a free slot<br/>error "double free"<br/>retain_slot() on a free slot, error
 ```
 
 A frame split into two branches goes 0 → 1 (source) → 2 (tee) → 1 (the sink of one branch) → 0 (the sink of the other).
@@ -186,7 +186,7 @@ let remaining = arena.release_slot(slot)?;      // Ok(0) means the slot is free 
 | `frame_meta(slot_id) -> Result<FrameMeta>` | all | Reads those fields back |
 | `ref_count(slot_id) -> Result<u32>` | all | Current number of references (0 = free) |
 | `unlink() -> Result<()>` | source | Removes `shm_path(name)`. Existing mappings stay valid, later `open()` calls fail |
-| `retain_slot(slot_id, extra_refs) -> Result<()>` | `vpipe-tee` | Adds `extra_refs` readers before fanning out |
+| `retain_slot(slot_id, extra_refs) -> Result<()>` | `vpipe-tee` | Adds `extra_refs` readers before fanning out. Errors on a free slot (the caller must hold a reference, or the source may be refilling it) and on an overflow |
 | `release_slot(slot_id) -> Result<u32>` | sink, stages that drop a line | Decrements `ref_count` and returns the new value. Errors on a double free |
 | `shm_dir()`, `shm_path(name)` *(free functions)* | all | Directory of the arena files, and the file of one arena |
 

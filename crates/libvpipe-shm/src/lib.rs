@@ -412,12 +412,28 @@ impl ShmArena {
         None
     }
 
-    /// Used by vpipe-tee to give each branch its own reference
+    /// Used by vpipe-tee to give each branch its own reference. The caller must hold
+    /// a reference: a free slot is refused, since the source may be refilling it
     pub fn retain_slot(&self, slot_id: usize, extra_refs: u32) -> Result<()> {
-        self.header(slot_id)?
+        match self
+            .header(slot_id)?
             .ref_count
-            .fetch_add(extra_refs, Ordering::AcqRel);
-        Ok(())
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+                if n == 0 {
+                    None
+                } else {
+                    n.checked_add(extra_refs)
+                }
+            }) {
+            Ok(_) => Ok(()),
+            Err(0) => bail!("Retain of free slot {}", slot_id),
+            Err(n) => bail!(
+                "Retain overflow on slot {}: {} + {} references",
+                slot_id,
+                n,
+                extra_refs
+            ),
+        }
     }
 
     /// Used by vpipe-sink, and by a stage that drops a line
@@ -719,6 +735,28 @@ mod tests {
         assert_eq!(arena.release_slot(slot_id).unwrap(), 2);
         assert_eq!(arena.release_slot(slot_id).unwrap(), 1);
         assert_eq!(arena.release_slot(slot_id).unwrap(), 0);
+    }
+
+    #[test]
+    fn retaining_a_free_slot_is_refused() {
+        let guard = ShmGuard::new("retain_free");
+        let arena = ShmArena::create(&guard.0, NUM_SLOTS, FRAME_BYTES).unwrap();
+
+        let err = arena.retain_slot(0, 1).unwrap_err();
+        assert!(err.to_string().contains("Retain of free slot 0"));
+        assert_eq!(arena.ref_count(0).unwrap(), 0);
+        assert_eq!(arena.acquire_free_slot(0), Some(0));
+    }
+
+    #[test]
+    fn retain_never_wraps_ref_count() {
+        let guard = ShmGuard::new("retain_overflow");
+        let arena = ShmArena::create(&guard.0, NUM_SLOTS, FRAME_BYTES).unwrap();
+
+        let slot_id = arena.acquire_free_slot(0).unwrap();
+        let err = arena.retain_slot(slot_id, u32::MAX).unwrap_err();
+        assert!(err.to_string().contains("Retain overflow"));
+        assert_eq!(arena.ref_count(slot_id).unwrap(), 1);
     }
 
     #[test]
