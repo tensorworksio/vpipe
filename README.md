@@ -32,6 +32,7 @@ The frames stay in shared memory, and only one small JSON line per frame goes th
 | :--- | :--- |
 | [`vpipe-source`](./crates/vpipe-cli/README.md#vpipe-source) | Decodes a webcam, a video file or an RTSP stream (with ffmpeg) into shared memory |
 | [`vpipe-detect`](./python/vpipe/plugins/README.md#vpipe-detect) | Detects objects with an end-to-end ONNX model such as YOLO26, on the GPU |
+| [`vpipe-track`](./python/vpipe/plugins/README.md#vpipe-track) | Follows each detected object across frames (ByteTrack), with the same `track_id` on every frame |
 | [`vpipe-view`](./crates/vpipe-cli/README.md#vpipe-view) | Shows the frames with their detections drawn (`ffplay`), or records them (`--out`) |
 | [`vpipe-tee`](./crates/vpipe-cli/README.md#vpipe-tee) | Splits a pipeline into branches that work on the same frames, each ending with its own `vpipe-sink` |
 | [`vpipe-stats`](./crates/vpipe-cli/README.md#vpipe-stats) | Reports frame rate, latency, dropped frames and busy slots on `stderr` |
@@ -130,6 +131,10 @@ vpipe-source --device /dev/video0 | vpipe-detect --onnx yolo26n.onnx --classes p
 vpipe-source --device /dev/video0 | vpipe-detect --onnx yolo26n.onnx \
   | vpipe-sink | jq -c --unbuffered 'select(.detections | length > 0) | {frame_id, detections}' \
   | mosquitto_pub -h localhost -t vpipe/detections -l
+
+# Follow each object: its detections get the same track_id on every frame
+vpipe-source --device /dev/video0 | vpipe-detect --onnx yolo26n.onnx --conf 0.1 | vpipe-track \
+  | vpipe-sink | jq -c '[.detections[] | {class, track_id}]'
 
 # Record the boxes to a video file instead of showing them
 vpipe-source --video clip.mp4 | vpipe-detect --onnx yolo26n.onnx \

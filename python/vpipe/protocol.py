@@ -23,7 +23,7 @@ class ProtocolError(ValueError):
 
 # One entry of a line's `detections` list. `bbox` is [x1, y1, x2, y2] in pixels of
 # the frame in shared memory, `score` is in [0, 1], `track_id` is the same for one
-# object across the frames of a source (a tracker), and `attributes` holds
+# object across the frames of a source (vpipe-track), and `attributes` holds
 # per-object results of later stages (`reid`, ...). Stages keep the keys they don't
 # know. The functional syntax is needed because `class` is a keyword.
 Detection = TypedDict(
