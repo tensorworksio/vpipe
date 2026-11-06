@@ -64,6 +64,12 @@ def test_retain_and_release_balance(arena: Arena) -> None:
     assert arena.arena.acquire_free_slot(slot_id) == slot_id
 
 
+def test_retaining_a_free_slot_raises(arena: Arena) -> None:
+    with pytest.raises(RuntimeError, match="Retain of free slot 0"):
+        arena.arena.retain_slot(0, 1)
+    assert arena.arena.ref_count(0) == 0
+
+
 def test_double_free_raises_and_keeps_the_slot_usable(arena: Arena) -> None:
     slot_id = arena.arena.acquire_free_slot(0)
     assert slot_id is not None
