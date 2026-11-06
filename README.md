@@ -129,9 +129,15 @@ vpipe-source --device /dev/video0 | vpipe-detect --onnx yolo26n.onnx --classes p
 # Record the boxes to a video file instead of showing them
 vpipe-source --video clip.mp4 | vpipe-detect --onnx yolo26n.onnx \
   | vpipe-view --out boxes.mp4 --fps 25 -- -c:v libx264 -pix_fmt yuv420p | vpipe-sink > /dev/null
+
+# Record a camera on one branch while detecting on the other (bash or zsh): --vf '' keeps
+# the still frames that a live input skips by default, so the recording lasts as long as the capture
+vpipe-source --rtsp rtsp://cam1/stream --fps 25 --vf '' \
+  | vpipe-tee >(vpipe-view --out cam1.mp4 --fps 25 -- -c:v libx264 -pix_fmt yuv420p | vpipe-sink > /dev/null) \
+  | vpipe-detect --onnx yolo26n.onnx | vpipe-view | vpipe-sink > /dev/null
 ```
 
-Tinygrad picks the GPU; set `DEV=CPU` (or `CUDA`, `METAL`, …) to choose. See [`vpipe-source`](./crates/vpipe-cli/README.md#vpipe-source), [`vpipe-detect`](./python/vpipe/plugins/README.md#vpipe-detect) and [`vpipe-view`](./crates/vpipe-cli/README.md#vpipe-view) for every option, and [Building pipelines](./crates/vpipe-cli/README.md#building-pipelines) for more shapes of pipeline.
+Tinygrad picks the GPU; set `DEV=CPU` (or `CUDA`, `METAL`, …) to choose. See [`vpipe-source`](./crates/vpipe-cli/README.md#vpipe-source), [`vpipe-detect`](./python/vpipe/plugins/README.md#vpipe-detect), [`vpipe-view`](./crates/vpipe-cli/README.md#vpipe-view) and [`vpipe-tee`](./crates/vpipe-cli/README.md#vpipe-tee) for every option, and [Building pipelines](./crates/vpipe-cli/README.md#building-pipelines) for more shapes of pipeline.
 
 > [!WARNING]
 > Filters that drop lines (`jq select`, `grep`) go **after** `vpipe-sink`: a line dropped before it never frees its slot.
