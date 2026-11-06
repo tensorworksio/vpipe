@@ -176,7 +176,7 @@ The defaults are those of the [reference implementation](https://github.com/ifzh
 
 ### Testing
 
-`tests/unit/test_track.py` runs the tracker on synthetic boxes: objects that move, cross, get occluded, blurred (low scores) or seen only every third frame, in one source or several. The port was also checked against [supervision](https://github.com/roboflow/supervision)'s ByteTrack, another port of the reference: on 20 random scenes of 6 moving objects, with missed detections, low scores and false positives, both gave the same tracks to all 24,086 detections.
+`tests/unit/test_track.py` runs the tracker on synthetic boxes: objects that move, cross, get occluded, blurred (low scores) or seen only every third frame, in one source or several. The port was also checked against [supervision](https://github.com/roboflow/supervision)'s ByteTrack, another port of the reference: on 20 random scenes of 6 moving objects, with missed detections, low scores and false positives, both gave the same tracks to all 24,086 detections. `tests/integration/` runs the `vpipe-track` command after `vpipe-detect`, on one source and on two, and checks that each source's object keeps one id of its own.
 
 ---
 
