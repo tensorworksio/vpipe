@@ -9,7 +9,7 @@ vpipe-source --device /dev/video0 | vpipe-detect --onnx yolo26n.onnx | vpipe-vie
 The frames stay in shared memory, and only one small JSON line per frame goes through the pipe, so any Unix tool (`jq`, `tee`, `pv`, …) can sit in the middle. [How a pipeline works](./crates/vpipe-cli/README.md#how-a-pipeline-works) explains it.
 
 > [!NOTE]
-> VPipe is an early prototype. The tools below work today. `vpipe-tee`, `vpipe-join`, `vpipe-reid` and `vpipe-ocr` are planned.
+> VPipe is an early prototype. The tools below work today. `vpipe-tee`, `vpipe-reid` and `vpipe-ocr` are planned.
 
 ---
 

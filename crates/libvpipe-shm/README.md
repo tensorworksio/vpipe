@@ -11,7 +11,7 @@ It is the **single source of truth** for the binary layout. The Rust CLI tools u
 ```mermaid
 flowchart TB
     SHM["libvpipe-shm<br/>(ShmArena, SlotHeader)"]
-    CLI["vpipe-cli<br/>vpipe-source, vpipe-tee, vpipe-join, vpipe-sink"]
+    CLI["vpipe-cli<br/>vpipe-source, vpipe-tee, vpipe-sink, ..."]
     PY["vpipe-py<br/>(vpipe._core.PyShmArena)"]
     SDK["python/vpipe<br/>(VPipePlugin)"]
     DEV[("shm_dir()/&lt;name&gt;")]
@@ -146,12 +146,12 @@ stateDiagram-v2
     [*] --> Free : arena created (ref_count = 0)
     Free --> InUse : acquire_free_slot() by the source<br/>CAS 0 → 1
     InUse --> Branched : retain_slot(N-1) by vpipe-tee<br/>fetch_add(N-1)
-    Branched --> InUse : vpipe-join merges N copies<br/>release_slot() × (N-1)
+    Branched --> InUse : a branch is done<br/>release_slot() by its sink
     InUse --> Free : release_slot() by vpipe-sink<br/>fetch_sub(1), counter reaches 0
     Free --> Free : release_slot() on a free slot<br/>error "double free"
 ```
 
-A typical two-branch frame goes 0 → 1 (source) → 2 (tee) → 1 (join) → 0 (sink).
+A frame split into two branches goes 0 → 1 (source) → 2 (tee) → 1 (the sink of one branch) → 0 (the sink of the other).
 
 ---
 
@@ -187,7 +187,7 @@ let remaining = arena.release_slot(slot)?;      // Ok(0) means the slot is free 
 | `ref_count(slot_id) -> Result<u32>` | all | Current number of references (0 = free) |
 | `unlink() -> Result<()>` | source | Removes `shm_path(name)`. Existing mappings stay valid, later `open()` calls fail |
 | `retain_slot(slot_id, extra_refs) -> Result<()>` | `vpipe-tee` | Adds `extra_refs` readers before fanning out |
-| `release_slot(slot_id) -> Result<u32>` | sink, `vpipe-join` | Decrements `ref_count` and returns the new value. Errors on a double free |
+| `release_slot(slot_id) -> Result<u32>` | sink, stages that drop a line | Decrements `ref_count` and returns the new value. Errors on a double free |
 | `shm_dir()`, `shm_path(name)` *(free functions)* | all | Directory of the arena files, and the file of one arena |
 
 Every method that takes a `slot_id` checks it against `num_slots` first, because slot ids come from JSON lines written by other processes. An unknown slot returns a `SlotOutOfRange` error (test for it with `err.is::<SlotOutOfRange>()`) instead of a pointer outside the arena.
