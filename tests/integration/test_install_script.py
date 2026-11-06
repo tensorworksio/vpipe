@@ -74,3 +74,30 @@ def test_install_then_uninstall_the_plugins(tmp_path: Path) -> None:
     result = _install("--uninstall", "--prefix", str(tmp_path), env=env)
     assert result.returncode == 0, result.stdout + result.stderr
     assert not detect.exists() and not (tmp_path / "tools" / "vpipe").exists()
+
+
+@pytest.mark.parametrize(
+    ("version", "accepted"),
+    [
+        ("4.4.2-0ubuntu0.22.04.1", False),
+        ("5.1", True),
+        ("6.1.1-3ubuntu5", True),
+        ("n7.1", True),
+        # A build from git, newer than every release
+        ("N-118000-g1234abcd", True),
+    ],
+)
+def test_check_needs_a_recent_ffmpeg(
+    tmp_path: Path, version: str, accepted: bool
+) -> None:
+    fake = tmp_path / "ffmpeg"
+    fake.write_text(f"#!/bin/sh\necho 'ffmpeg version {version} Copyright'\n")
+    fake.chmod(0o755)
+    env = {"PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}"}
+    result = _install("--check", env=env)
+    line = next(line for line in result.stdout.splitlines() if " ffmpeg " in line)
+    if accepted:
+        assert line.split() == ["[ok]", "ffmpeg", version], result.stdout
+    else:
+        assert "[missing]" in line and "too old (needs 5.1+)" in line, result.stdout
+        assert result.returncode == 1

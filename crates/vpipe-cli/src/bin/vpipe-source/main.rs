@@ -74,6 +74,12 @@ struct Args {
     #[arg(long)]
     fps: Option<f64>,
 
+    /// Extra ffmpeg video filters (ffmpeg's -vf syntax), run after --fps and before
+    /// scaling, e.g. mpdecimate to skip the frames that barely change. Frames still
+    /// come out at --width x --height, or the input's size
+    #[arg(long, value_name = "FILTERS")]
+    vf: Option<String>,
+
     /// Stop after this many frames
     #[arg(long)]
     frames: Option<u64>,
@@ -445,9 +451,11 @@ fn drain(arena: &ShmArena, timeout: Duration) {
 
 fn run(args: Args) -> Result<()> {
     ctrlc::set_handler(on_signal).context("failed to install the signal handler")?;
-    let opts = DecodeOptions {
+    let mut opts = DecodeOptions {
         size: args.width.zip(args.height),
         fps: args.fps,
+        // --vf '' means no filters
+        vf: args.vf.filter(|vf| !vf.trim().is_empty()),
         frames: args.frames,
         loop_input: args.loop_input,
         realtime: args.realtime,
@@ -461,6 +469,10 @@ fn run(args: Args) -> Result<()> {
         Some(size) => size,
         None => ffmpeg::probe_size(&input)?,
     };
+    if opts.vf.is_some() {
+        // The filters may change the size (crop, pad): scale back to the arena's
+        opts.size = Some((width, height));
+    }
     let shape = [height, width, CHANNELS];
     let frame_bytes = (width as usize) * (height as usize) * (CHANNELS as usize);
 
@@ -477,6 +489,9 @@ fn run(args: Args) -> Result<()> {
         arena.num_slots(),
         human_bytes(arena.num_slots() * arena.slot_stride())
     );
+    if let Some(vf) = &opts.vf {
+        eprintln!("vpipe-source: ffmpeg filters (--vf): {}", vf);
+    }
 
     let mut ffmpeg = Command::new("ffmpeg")
         .args(ffmpeg::ffmpeg_args(&input, &opts))
@@ -623,5 +638,7 @@ mod tests {
         assert!(parse(&["--realtime"]).is_err());
         assert!(parse(&["--pool-size", "0"]).is_err());
         assert!(parse(&["--width", "640", "--height", "480"]).is_ok());
+        let args = parse(&["--vf", "mpdecimate=max=25"]).unwrap();
+        assert_eq!(args.vf.as_deref(), Some("mpdecimate=max=25"));
     }
 }
