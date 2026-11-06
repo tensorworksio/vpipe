@@ -158,6 +158,7 @@ mod tests {
             class: class.to_string(),
             score: 0.5,
             bbox,
+            track_id: None,
         }
     }
 

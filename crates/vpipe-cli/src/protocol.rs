@@ -109,6 +109,8 @@ pub struct Detection {
     pub score: f64,
     /// `[x1, y1, x2, y2]` in pixels of the frame in shared memory
     pub bbox: [f64; 4],
+    /// The same for one object across the frames of a source (a tracker)
+    pub track_id: Option<u64>,
 }
 
 impl Detection {
@@ -138,6 +140,10 @@ impl Detection {
             None => None,
             Some(id) => Some(id.as_str().context("id is not a string")?.to_string()),
         };
+        let track_id = match object.get("track_id") {
+            None => None,
+            Some(id) => Some(id.as_u64().context("track_id is not an unsigned integer")?),
+        };
         if let Some(attributes) = object.get("attributes") {
             ensure!(attributes.is_object(), "attributes is not an object");
         }
@@ -146,6 +152,7 @@ impl Detection {
             class: class.to_string(),
             score,
             bbox,
+            track_id,
         })
     }
 }
@@ -231,6 +238,7 @@ mod tests {
             assert_eq!(detection.class, value["class"].as_str().unwrap());
             assert_eq!(detection.score, value["score"].as_f64().unwrap());
             assert_eq!(detection.id.as_deref(), value["id"].as_str());
+            assert_eq!(detection.track_id, value["track_id"].as_u64());
         }
     }
 
