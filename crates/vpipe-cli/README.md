@@ -287,7 +287,7 @@ vpipe-source --device /dev/video0 | vpipe-detect --onnx yolo26n.onnx | vpipe-vie
 ... | vpipe-view --out run.mp4 --fps 15 -- -c:v libx264 -pix_fmt yuv420p | vpipe-sink
 ```
 
-It draws a box per entry of `detections`, with a `class score` label, in a color that depends on the class only. It reads detections in the [protocol's format](#the-message-format-jsonl), so it draws those of any plugin. An entry that doesn't follow it (no `score`, say) isn't drawn: the first one is reported on `stderr`, and the total at the end.
+It draws a box per entry of `detections`, with a `class score` label (`class #track_id score` for an object followed by [`vpipe-track`](../../python/vpipe/plugins/README.md#vpipe-track)), in a color that depends on the class only. It reads detections in the [protocol's format](#the-message-format-jsonl), so it draws those of any plugin. An entry that doesn't follow it (no `score`, say) isn't drawn: the first one is reported on `stderr`, and the total at the end.
 
 ```mermaid
 flowchart TD
