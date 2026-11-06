@@ -19,6 +19,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const CHANNELS: u32 = 3;
 
+/// Filters of live inputs without --vf: a camera filming a still scene sends the same
+/// image again and again, and the stages would run their models on every copy
+const LIVE_VF: &str = "mpdecimate";
+
 /// Exit code of ffmpeg when it stops on SIGINT / SIGTERM
 const FFMPEG_SIGNALED: i32 = 255;
 
@@ -76,7 +80,8 @@ struct Args {
 
     /// Extra ffmpeg video filters (ffmpeg's -vf syntax), run after --fps and before
     /// scaling, e.g. mpdecimate to skip the frames that barely change. Frames still
-    /// come out at --width x --height, or the input's size
+    /// come out at --width x --height, or the input's size. Default: mpdecimate for
+    /// --rtsp and --device, none otherwise; --vf '' turns it off
     #[arg(long, value_name = "FILTERS")]
     vf: Option<String>,
 
@@ -165,6 +170,18 @@ struct InputArgs {
     /// ffmpeg lavfi graph (synthetic frames), e.g. testsrc2=size=640x480:rate=30
     #[arg(long)]
     lavfi: Option<String>,
+}
+
+/// The ffmpeg filters to run: those of --vf, `LIVE_VF` for a live input without it.
+/// `--vf ''` means none
+fn resolve_vf(arg: Option<String>, input: &Input) -> Option<String> {
+    match arg {
+        Some(vf) if vf.trim().is_empty() => None,
+        Some(vf) => Some(vf),
+        // Files and lavfi wait for the pipeline (--leaky no): every frame is processed
+        None if input.is_live() => Some(LIVE_VF.into()),
+        None => None,
+    }
 }
 
 impl InputArgs {
@@ -451,18 +468,17 @@ fn drain(arena: &ShmArena, timeout: Duration) {
 
 fn run(args: Args) -> Result<()> {
     ctrlc::set_handler(on_signal).context("failed to install the signal handler")?;
+    let input = args.input.into_input();
     let mut opts = DecodeOptions {
         size: args.width.zip(args.height),
         fps: args.fps,
-        // --vf '' means no filters
-        vf: args.vf.filter(|vf| !vf.trim().is_empty()),
+        vf: resolve_vf(args.vf, &input),
         frames: args.frames,
         loop_input: args.loop_input,
         realtime: args.realtime,
     };
     let drain_timeout = Duration::try_from_secs_f64(args.drain_timeout)
         .context("--drain-timeout must be a positive number of seconds")?;
-    let input = args.input.into_input();
     let leaky = Leaky::resolve(args.leaky, &input);
 
     let (width, height) = match opts.size {
@@ -588,6 +604,29 @@ mod tests {
             Leaky::Upstream
         );
         assert_eq!(Leaky::Downstream.as_str(), "downstream");
+    }
+
+    #[test]
+    fn vf_defaults_to_mpdecimate_for_live_inputs_only() {
+        let rtsp = Input::Rtsp("rtsp://cam1".into());
+        let video = Input::Video("in.mp4".into());
+        let mpdecimate = Some("mpdecimate".to_string());
+        assert_eq!(resolve_vf(None, &rtsp), mpdecimate);
+        assert_eq!(
+            resolve_vf(None, &Input::Device("/dev/video0".into())),
+            mpdecimate
+        );
+        assert_eq!(resolve_vf(None, &video), None);
+        assert_eq!(resolve_vf(None, &Input::Lavfi("testsrc2".into())), None);
+
+        // --vf replaces the default, and --vf '' turns it off
+        assert_eq!(
+            resolve_vf(Some("hqdn3d".into()), &rtsp),
+            Some("hqdn3d".into())
+        );
+        assert_eq!(resolve_vf(Some("".into()), &rtsp), None);
+        assert_eq!(resolve_vf(Some(" ".into()), &rtsp), None);
+        assert_eq!(resolve_vf(Some("mpdecimate".into()), &video), mpdecimate);
     }
 
     #[test]

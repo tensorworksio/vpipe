@@ -173,7 +173,8 @@ vpipe-source --rtsp rtsp://cam1/stream --pool-size 32 --shm /vpipe_cam1
 vpipe-source --device /dev/video0 --width 1280 --height 720 --fps 15  # V4L2 (Linux)
 vpipe-source --device 0 --width 1280 --height 720 --fps 15           # AVFoundation camera 0 (macOS)
 vpipe-source --lavfi testsrc2=size=640x480:rate=30 --frames 300  # synthetic frames, no file needed
-vpipe-source --rtsp rtsp://cam1/stream --vf mpdecimate=max=25     # skip the frames that barely change
+vpipe-source --rtsp rtsp://cam1/stream --vf mpdecimate=max=25     # still frames skipped, at most 25 in a row
+vpipe-source --rtsp rtsp://cam1/stream --vf ''                    # every frame, even of a still scene
 ```
 
 ```mermaid
@@ -200,7 +201,7 @@ flowchart TD
 | `--video PATH` / `--rtsp URL` / `--device DEV` / `--lavfi GRAPH` | — | The input, exactly one. RTSP is pulled over TCP. `--device` is a V4L2 path on Linux (`/dev/video0`) and an AVFoundation camera index or name on macOS (`0`). `--lavfi` takes any ffmpeg filter graph, e.g. `testsrc2=size=640x480:rate=30` |
 | `--width W --height H` | input size | Scale frames to W × H. Without them, the size is probed with `ffprobe`. Models don't need it: plugins such as `vpipe-detect` resize on the GPU and report boxes in the frame's pixels, so keep the camera's resolution for the stages that crop or draw. Scale down only when no stage needs the full resolution (a 4K camera, say): the arena and each copy to the GPU shrink with it |
 | `--fps F` | input rate | Resample to F frames per second |
-| `--vf FILTERS` | none | Extra ffmpeg video filters, in ffmpeg's `-vf` syntax, e.g. `mpdecimate`. See *Filters* below |
+| `--vf FILTERS` | `mpdecimate` for `--rtsp` / `--device`, none otherwise | Extra ffmpeg video filters, in ffmpeg's `-vf` syntax. `--vf ''` runs none. See *Filters* below |
 | `--frames N` | all | Stop after N frames |
 | `--loop` | off | Restart the video file when it ends (`--video` only) |
 | `--realtime` | off | Read at the native frame rate (`ffmpeg -re`), like a camera (`--video` and `--lavfi`) |
@@ -216,6 +217,8 @@ flowchart TD
 - It compares each frame with the last frame it **kept**, in blocks of 8 × 8 pixels, by the sum of the absolute differences of their pixels.
 - It drops the frame when no block differs by more than `hi` (default 768, 12 levels per pixel on average) and at most a fraction `frac` of the blocks (default 0.33) differ by more than `lo` (default 320, 5 levels per pixel). A single block that changes a lot keeps the frame, so a small object coming in isn't missed, and a slow change (light, a slow object) adds up until a frame goes through.
 - `max=N` drops at most N frames in a row, e.g. `mpdecimate=max=25`. A noisy camera (low light) may need higher thresholds, e.g. `mpdecimate=lo=640:hi=1536`.
+
+Live inputs (`--rtsp`, `--device`) get `--vf mpdecimate` by default: a camera filming a still scene sends the same image again and again. Files and `--lavfi` get no filter, since they wait for the pipeline (`--leaky no`) and every frame is meant to be processed. Any `--vf` replaces the default (write `--vf mpdecimate,FILTERS` to keep it), and `--vf ''` turns it off. The source logs the filters it runs on `stderr` at startup.
 
 **Backpressure.** Linux pipes buffer 64 KiB (macOS starts at 16 KiB and grows up to 64 KiB). When a stage is slower than the input, its `stdin` fills up, the `write()` before it blocks, and the pressure travels back to the source, until every slot is busy and `acquire_free_slot()` finds none. `--leaky` decides which frames give way. Its values are those of GStreamer's `queue leaky=`:
 
@@ -303,7 +306,7 @@ flowchart TD
 | Option | Default | Description |
 | :--- | :--- | :--- |
 | `--out OUTPUT` | — | Record to this file or URL with `ffmpeg` instead of showing a window. A recording keeps **every** frame: when the encoder is behind, the pipeline waits for it. One arena only: the lines of other arenas just pass through |
-| `--fps F` | 25 | Frame rate written in the recording (use the source's) |
+| `--fps F` | 25 | Frame rate written in the recording (use the source's). Each frame lasts 1/F, so frames skipped before `vpipe-view` (`--leaky`, or `mpdecimate`, on by default for live inputs) make the recording shorter than the capture |
 | `-- OPTIONS…` | — | `ffmpeg` output options, placed before `OUTPUT`: a codec, `-y` to overwrite, … For an MP4 that every player reads, add `-c:v libx264 -pix_fmt yuv420p` |
 
 **Exit.** At the end of `stdin` it lets each child finish (`ffplay -autoexit` closes its window after the last frame) and exits with status 0. Closing the window is not an error: the lines keep going through, without a window. It exits with status 1 if `ffplay` or `ffmpeg` can't start or fails (no display, a bad option, ...): the lines go through anyway, since later stages must release their slots. When the next stage exits, it stops with status 1.
