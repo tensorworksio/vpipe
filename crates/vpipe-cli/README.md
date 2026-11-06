@@ -7,7 +7,7 @@ This README also explains [how a pipeline works](#how-a-pipeline-works), the [me
 | Binary | Status | Role | `ref_count` effect |
 | :--- | :--- | :--- | :--- |
 | [`vpipe-sink`](#vpipe-sink) | ✅ Available | End of the pipeline: releases the slot, passes the line through | −1 |
-| [`vpipe-source`](#vpipe-source) | ✅ Available | Decodes a video, an RTSP stream or a webcam into the ring buffer | 0 → 1 |
+| [`vpipe-source`](#vpipe-source) | ✅ Available | Decodes a webcam, a video file or an RTSP stream into the ring buffer | 0 → 1 |
 | [`vpipe-stats`](#vpipe-stats) | ✅ Available | Passes lines through and reports frame rate, latency, drops and pool occupancy | none |
 | [`vpipe-view`](#vpipe-view) | ✅ Available | Passes lines through and shows their frames with the detections drawn (ffplay), or records them (ffmpeg) | none |
 | [`vpipe-top`](#vpipe-top) | ✅ Available | Shows every arena from outside the pipelines: busy slots, frame rate, processes | none |
@@ -172,8 +172,8 @@ vpipe-source --rtsp rtsp://cam1/stream --pool-size 32 --shm /vpipe_cam1
 vpipe-source --device /dev/video0 --width 1280 --height 720 --fps 15  # V4L2 (Linux)
 vpipe-source --device 0 --width 1280 --height 720 --fps 15           # AVFoundation camera 0 (macOS)
 vpipe-source --lavfi testsrc2=size=640x480:rate=30 --frames 300  # synthetic frames, no file needed
-vpipe-source --rtsp rtsp://cam1/stream --vf mpdecimate=max=25     # still frames skipped, at most 25 in a row
-vpipe-source --rtsp rtsp://cam1/stream --vf ''                    # every frame, even of a still scene
+vpipe-source --device /dev/video0 --vf mpdecimate=max=25          # still frames skipped, at most 25 in a row
+vpipe-source --device /dev/video0 --vf ''                         # every frame, even of a still scene
 ```
 
 ```mermaid
@@ -280,7 +280,7 @@ It maps each arena once, the first time it reports on it, and only reads its `re
 Shows the frames going past it, with their detections drawn, in an `ffplay` window: one per arena, titled `vpipe-view <shm_name>`. Like `vpipe-stats`, it only watches. It passes every line on byte for byte and never retains or releases a slot, so it can go anywhere in a pipeline, as many times as you like:
 
 ```bash
-vpipe-source --rtsp rtsp://cam1/stream | vpipe-detect --onnx yolo26n.onnx | vpipe-view | vpipe-sink > events.jsonl
+vpipe-source --device /dev/video0 | vpipe-detect --onnx yolo26n.onnx | vpipe-view | vpipe-sink > events.jsonl
 
 # Record instead of showing: every frame, at --fps, through ffmpeg
 ... | vpipe-view --out run.mp4 --fps 15 -- -c:v libx264 -pix_fmt yuv420p | vpipe-sink
@@ -360,8 +360,8 @@ Splits a stream into parallel **branches**, like GNU `tee`: each line goes to `s
 
 ```bash
 # Record every frame on one branch, detect objects on the other
-vpipe-source --rtsp rtsp://cam1/stream \
-  | vpipe-tee >(vpipe-view --out cam1.mkv | vpipe-sink > /dev/null) \
+vpipe-source --device /dev/video0 \
+  | vpipe-tee >(vpipe-view --out webcam.mkv | vpipe-sink > /dev/null) \
   | vpipe-detect --onnx yolo26n.onnx \
   | vpipe-sink > events.jsonl
 ```
@@ -454,7 +454,7 @@ The control plane is plain JSONL, so standard tools just work:
 ```mermaid
 flowchart LR
     SRC["vpipe-source<br/>acquire: ref = 1"] --> TEE["vpipe-tee<br/>retain: ref = 2"]
-    TEE -->|">(…)"| VIEW["vpipe-view --out cam1.mkv"]
+    TEE -->|">(…)"| VIEW["vpipe-view --out webcam.mkv"]
     VIEW --> SINK1["vpipe-sink<br/>release: ref − 1"]
     TEE -->|"stdout"| DET["vpipe-detect"]
     DET --> SINK2["vpipe-sink<br/>release: ref − 1"]
@@ -467,15 +467,15 @@ Orange nodes are the binaries of this crate. The others are plugins (Python/Tiny
 
 ```bash
 # bash or zsh: the branch is a process substitution
-vpipe-source --rtsp rtsp://cam1/stream \
-  | vpipe-tee >(vpipe-view --out cam1.mkv | vpipe-sink > /dev/null) \
+vpipe-source --device /dev/video0 \
+  | vpipe-tee >(vpipe-view --out webcam.mkv | vpipe-sink > /dev/null) \
   | vpipe-detect --onnx yolo26n.onnx \
   | vpipe-sink > events.jsonl
 
 # Any shell: the branch reads a FIFO, and starts first
 mkfifo /tmp/vp_rec
-vpipe-view --out cam1.mkv < /tmp/vp_rec | vpipe-sink > /dev/null &
-vpipe-source --rtsp rtsp://cam1/stream \
+vpipe-view --out webcam.mkv < /tmp/vp_rec | vpipe-sink > /dev/null &
+vpipe-source --device /dev/video0 \
   | vpipe-tee /tmp/vp_rec \
   | vpipe-detect --onnx yolo26n.onnx \
   | vpipe-sink > events.jsonl
@@ -491,8 +491,8 @@ The kernel guarantees that a `write()` of at most `PIPE_BUF` bytes to a pipe is 
 > On macOS, `PIPE_BUF` is only 512 bytes. Source lines (~300 bytes) fit, so the pattern below works. But lines enriched by plugins (lists of detections) easily exceed 512 bytes: on macOS, never let several stages that emit enriched lines write into one shared pipe, or their lines can interleave.
 
 ```bash
-( vpipe-source --rtsp rtsp://cam1 --shm /vpipe_cam1 &
-  vpipe-source --rtsp rtsp://cam2 --shm /vpipe_cam2 ) \
+( vpipe-source --device /dev/video0 --shm /vpipe_cam &
+  vpipe-source --video clip.mp4 --realtime --loop --shm /vpipe_clip ) \
   | vpipe-detect --onnx yolo26n.onnx \
   | vpipe-sink
 ```
