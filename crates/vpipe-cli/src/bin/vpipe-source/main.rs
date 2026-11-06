@@ -16,6 +16,7 @@ use std::path::PathBuf;
 use std::process::{Child, Command, ExitCode, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use vpipe_cli::pipe::reader_closed;
 
 const CHANNELS: u32 = 3;
 
@@ -279,18 +280,6 @@ fn now_ns() -> u64 {
 /// is a pipe.
 fn downstream_closed() -> bool {
     reader_closed(libc::STDOUT_FILENO)
-}
-
-/// True when `fd` is the write end of a pipe whose read end is closed: it reports
-/// POLLERR (Linux) or POLLHUP (macOS). macOS only reports it when POLLOUT is requested.
-fn reader_closed(fd: libc::c_int) -> bool {
-    let mut fds = libc::pollfd {
-        fd,
-        events: libc::POLLOUT,
-        revents: 0,
-    };
-    let ready = unsafe { libc::poll(&mut fds, 1, 0) };
-    ready > 0 && fds.revents & (libc::POLLERR | libc::POLLHUP) != 0
 }
 
 /// Claims the next free slot, scanning from `hint` so slots are used round-robin
@@ -635,17 +624,6 @@ mod tests {
         assert!(interrupted(ExitStatus::from_raw(libc::SIGKILL))); // killed
         assert!(!interrupted(ExitStatus::from_raw(254 << 8))); // missing input
         assert!(!interrupted(ExitStatus::from_raw(1 << 8)));
-    }
-
-    #[test]
-    fn reader_closed_detects_a_widowed_pipe() {
-        let mut fds = [0; 2];
-        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
-        let [read_end, write_end] = fds;
-        assert!(!reader_closed(write_end));
-        unsafe { libc::close(read_end) };
-        assert!(reader_closed(write_end));
-        unsafe { libc::close(write_end) };
     }
 
     #[test]
