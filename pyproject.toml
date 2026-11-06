@@ -13,10 +13,13 @@ dependencies = [
     "numpy>=1.26",
     # The tensor bridge relies on Tinygrad internals: raise the bound after testing
     "tinygrad>=0.14,<0.15",
+    # linear_sum_assignment, for vpipe-track (1.11: the first with Python 3.12 wheels)
+    "scipy>=1.11",
 ]
 
 [project.scripts]
 vpipe-detect = "vpipe.plugins.detect:DetectPlugin.main"
+vpipe-track = "vpipe.plugins.track:TrackPlugin.main"
 
 [dependency-groups]
 dev = [

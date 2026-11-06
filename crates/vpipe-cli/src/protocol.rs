@@ -109,7 +109,7 @@ pub struct Detection {
     pub score: f64,
     /// `[x1, y1, x2, y2]` in pixels of the frame in shared memory
     pub bbox: [f64; 4],
-    /// The same for one object across the frames of a source (a tracker)
+    /// The same for one object across the frames of a source (`vpipe-track`)
     pub track_id: Option<u64>,
 }
 

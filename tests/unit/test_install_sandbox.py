@@ -286,7 +286,7 @@ def test_plugins_are_installed_with_uv_next_to_the_tools(
     )
     env = (sandbox.bin / "uv.env").read_text()
     assert f"UV_TOOL_BIN_DIR={prefix}/bin" in env
-    assert f"Installed vpipe-detect into {prefix}/bin." in result.stdout
+    assert f"Installed vpipe-detect vpipe-track into {prefix}/bin." in result.stdout
 
 
 def test_without_plugins_uv_is_not_used(sandbox: Sandbox, tmp_path: Path) -> None:
