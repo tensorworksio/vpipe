@@ -132,10 +132,21 @@ cli_binaries() {
     done
 }
 
-# The commands of the Python plugins: the [project.scripts] of pyproject.toml
-plugin_scripts() {
-    awk '/^\[/ { in_scripts = ($0 == "[project.scripts]"); next }
-         in_scripts && /=/ { print $1 }' "$REPO/pyproject.toml"
+# The official plugins: plugins/<name>/, one Python project each, named after its command
+plugin_names() {
+    local dir
+    for dir in "$REPO"/plugins/*/; do
+        [[ -f "$dir/pyproject.toml" ]] && basename "$dir"
+    done
+}
+
+# The plugins' environments that uv knows of. "vpipe" held all of them, before
+# they were projects of their own.
+installed_plugins() {
+    has uv || return 0
+    local names
+    names=" $(plugin_names | tr '\n' ' ')vpipe "
+    uv tool list 2>/dev/null | awk -v names="$names" 'index(names, " " $1 " ") { print $1 }'
 }
 
 # --- Platform ---------------------------------------------------------------
@@ -353,9 +364,9 @@ uninstall() {
     done
     echo "Removed $removed tool(s) from $BIN_DIR."
     # uv knows where it linked the plugins' commands
-    if has uv && uv tool list 2>/dev/null | awk '$1 == "vpipe" { found = 1 } END { exit !found }'; then
-        run uv tool uninstall vpipe
-    fi
+    for name in $(installed_plugins); do
+        run uv tool uninstall "$name"
+    done
 }
 
 install_requirements() {
@@ -402,14 +413,27 @@ install_tools() {
     esac
 }
 
-# The plugins go into their own environment, managed by uv (uv tool dir), and
-# their commands are linked into BIN_DIR next to the tools
+# Each plugin goes into an environment of its own, managed by uv (uv tool dir),
+# like a plugin of the user's, and its command is linked into BIN_DIR next to the tools
 install_plugins() {
     echo "Installing the Python plugins..."
     [[ -w "$BIN_DIR" ]] || die "$BIN_DIR isn't writable, which the plugins need: choose another --prefix"
-    # uv caches the build of a local package: rebuild it, the sources may have changed
-    run env UV_TOOL_BIN_DIR="$BIN_DIR" uv tool install --force --reinstall-package vpipe "$REPO"
-    echo "Installed $(plugin_scripts | tr '\n' ' ')into $BIN_DIR."
+    if installed_plugins | grep -qx vpipe; then
+        run uv tool uninstall vpipe
+    fi
+    # vpipe comes from this checkout, as a wheel built once, for the Python that the
+    # plugins' environments get (a plugin of the user's takes vpipe from Git instead)
+    local python wheels name
+    python=$(cd "$REPO" && uv python find --show-version) || die "uv found no Python for vpipe: run uv python install"
+    wheels=$(mktemp -d)
+    (cd "$REPO" && run uv build --wheel --package vpipe --python "$python" --out-dir "$wheels")
+    for name in $(plugin_names); do
+        run env UV_TOOL_BIN_DIR="$BIN_DIR" uv tool install --force --python "$python" \
+            --no-sources-package vpipe --with "$wheels"/vpipe-*.whl --reinstall-package vpipe \
+            "$REPO/plugins/$name"
+    done
+    rm -rf "$wheels"
+    echo "Installed $(plugin_names | tr '\n' ' ')into $BIN_DIR."
 }
 
 setup_dev() {

@@ -5,10 +5,11 @@ import gc
 
 import numpy as np
 import pytest
-from conftest import FRAME_BYTES, SHAPE, Arena, acquire
 
 import vpipe.plugin
 from vpipe import PyShmArena, VPipePlugin
+
+from conftest import FRAME_BYTES, SHAPE, Arena, acquire
 
 
 def test_frame_is_a_zero_copy_view(arena: Arena) -> None:

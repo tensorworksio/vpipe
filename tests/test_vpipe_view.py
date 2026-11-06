@@ -4,6 +4,9 @@ import subprocess
 from pathlib import Path
 
 import numpy as np
+
+from vpipe import shm_path
+
 from conftest import (
     DETECT,
     GRAY_RAMP,
@@ -11,10 +14,8 @@ from conftest import (
     VIEW,
     run_pipeline,
     source,
-    tiny_detector_onnx,
 )
-
-from vpipe import shm_path
+from helpers import tiny_detector_onnx
 
 
 def test_vpipe_view_records_the_detections_drawn_on_the_frames(

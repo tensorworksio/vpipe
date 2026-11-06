@@ -3,7 +3,7 @@
 from invoke.context import Context
 from invoke.tasks import task
 
-PY_PATHS = "python tests tasks"
+PY_PATHS = "python tests tasks plugins"
 
 
 @task(help={"check": "Only check the formatting, don't modify any file."})

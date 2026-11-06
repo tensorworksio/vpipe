@@ -4,9 +4,9 @@ import signal
 import subprocess
 from pathlib import Path
 
-from conftest import GRAY_RAMP, SINK, TESTSRC, Pipeline, run_pipeline, source
-
 from vpipe import PyShmArena, shm_path
+
+from conftest import GRAY_RAMP, SINK, TESTSRC, Pipeline, run_pipeline, source
 
 
 def test_a_video_file_through_the_pipeline(

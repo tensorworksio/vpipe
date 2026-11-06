@@ -1,6 +1,6 @@
 # `python/vpipe` — Python Plugin SDK
 
-This package is what plugin authors import. It provides **`VPipePlugin`**, a base class that turns a single `process_frame()` method into a complete pipeline stage, and re-exports the native **`PyShmArena`** from [`vpipe._core`](../../crates/vpipe-py/README.md). The official ONNX plugins running on **Tinygrad** live in [`plugins/`](./plugins/README.md): `vpipe-detect` today, `vpipe-reid` and `vpipe-ocr` later.
+This package is what plugin authors import. It provides **`VPipePlugin`**, a base class that turns a single `process_frame()` method into a complete pipeline stage, and re-exports the native **`PyShmArena`** from [`vpipe._core`](../../crates/vpipe-py/README.md). The official plugins, `vpipe-detect` and `vpipe-track` today, `vpipe-reid` and `vpipe-ocr` later, are projects of their own in [`plugins/`](../../plugins/README.md), built like the plugin of [Writing a plugin](#writing-a-plugin).
 
 | File | Content |
 | :--- | :--- |
@@ -12,7 +12,6 @@ This package is what plugin authors import. It provides **`VPipePlugin`**, a bas
 | `tensor_bridge.py` | `frame_tensor()`, `crop()`, `to_nchw()`, `letterbox()`: frames → `tinygrad.Tensor` model inputs |
 | `_core.pyi` | Type stub for the compiled Rust module |
 | `_core.*.so` | Compiled Rust module (build output, not committed) |
-| `plugins/` | Official Tinygrad ONNX plugins: [`vpipe-detect`](./plugins/README.md#vpipe-detect) |
 
 ---
 
@@ -22,11 +21,12 @@ A plugin is any executable that reads JSONL on `stdin` and writes JSONL on `stdo
 
 ### A plugin as a project of its own
 
-This one adds the mean brightness of each frame to its line, and drops the frames darker than `--min`. The plugin is a package: the plugin class in `__init__.py`, `__main__.py` to run it with `python -m`, and next to them any module that only it uses.
+This one adds the mean brightness of each frame to its line, and drops the frames darker than `--min`. The plugin is a package: the plugin class in `__init__.py`, `__main__.py` to run it with `python -m`, and next to them any module that only it uses. The [official plugins](../../plugins/README.md) are built the same way.
 
 ```text
 vpipe-brightness/
 ├── pyproject.toml           # depends on vpipe, declares the vpipe-brightness command
+├── README.md                # the command: what it adds, its options
 ├── src/vpipe_brightness/
 │   ├── __init__.py          # BrightnessPlugin(VPipePlugin)
 │   └── __main__.py          # python -m vpipe_brightness
@@ -225,7 +225,7 @@ detections.append({"class": "person", "score": 0.9, "bbox": [x1, y1, x2, y2]})
 | `score` | `float` in [0, 1] | Required |
 | `bbox` | `[x1, y1, x2, y2]` | Required. Pixels of the frame in shared memory, with `x1 <= x2` and `y1 <= y2` |
 | `id` | `str` | Optional. Unique within the line (`det_0`, …) |
-| `track_id` | `int` ≥ 0 | Optional. The same for one object across the frames of a source, written by a tracker such as [`vpipe-track`](./plugins/README.md#vpipe-track) |
+| `track_id` | `int` ≥ 0 | Optional. The same for one object across the frames of a source, written by a tracker such as [`vpipe-track`](../../plugins/vpipe-track/README.md) |
 | `attributes` | `dict` | Optional. Per-object results of later stages, such as `reid` |
 
 Keep the keys you don't know, in a detection as in the line. `vpipe.check_detection(d)` returns `d` typed as a `Detection`, or raises `ProtocolError`: call it in your plugin's tests on what it writes. The SDK doesn't check the detections it passes on.
@@ -466,6 +466,6 @@ uv run invoke typecheck   # mypy, strict mode: every function needs full type an
 uv run invoke test        # pytest (and cargo test)
 ```
 
-The Python unit tests live in [`tests/unit/`](../../tests/unit), one file per theme: `test_core.py` covers the `PyShmArena` binding, and `VPipePlugin` is covered by `test_frames.py` (zero-copy views, arena caching), `test_run.py` (the JSONL loop of `run()`, a clean `stdout`, stopping), `test_errors.py` (`on_error`), `test_options.py` and `test_leaky.py`. Use the `arena` fixture from `tests/conftest.py` to get a temporary 64×64×3 arena whose file is always removed afterwards.
+The Python unit tests live in [`tests/unit/`](../../tests/unit), one file per theme: `test_core.py` covers the `PyShmArena` binding, and `VPipePlugin` is covered by `test_frames.py` (zero-copy views, arena caching), `test_run.py` (the JSONL loop of `run()`, a clean `stdout`, stopping), `test_errors.py` (`on_error`), `test_options.py` and `test_leaky.py`. Use the `arena` fixture of [`tests/conftest.py`](../../tests/conftest.py) to get a temporary 64×64×3 arena whose file is always removed afterwards.
 
 If you change the Rust binding, rebuild it (`uv run invoke build`) and update `_core.pyi`. See [`AGENTS.md`](../../AGENTS.md).

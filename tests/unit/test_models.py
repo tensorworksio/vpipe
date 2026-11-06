@@ -1,9 +1,6 @@
 """Where plugins find their models (`vpipe.models`)."""
 
 import argparse
-import os
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -80,18 +77,3 @@ def test_a_missing_model_is_a_usage_error(home: Path) -> None:
     assert parser.parse_args(["--onnx", "a.onnx"]).onnx == str(model)
     with pytest.raises(argparse.ArgumentTypeError, match="model b.onnx not found"):
         model_arg("b.onnx")
-
-
-def test_vpipe_detect_reports_a_missing_model_without_a_traceback(
-    tmp_path: Path,
-) -> None:
-    result = subprocess.run(
-        [sys.executable, "-m", "vpipe.plugins.detect", "--onnx", "missing.onnx"],
-        capture_output=True,
-        text=True,
-        cwd=tmp_path,
-        env={**os.environ, "VPIPE_MODELS": str(tmp_path / "models")},
-    )
-    assert result.returncode == 2
-    assert "error: argument --onnx: model missing.onnx not found" in result.stderr
-    assert "Traceback" not in result.stderr

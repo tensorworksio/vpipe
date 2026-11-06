@@ -6,10 +6,11 @@ import sys
 
 import orjson
 import pytest
-from conftest import FRAME_BYTES, NUM_SLOTS, Arena, acquire
 
 import vpipe.plugin
 from vpipe import PyShmArena, shm_path
+
+from conftest import FRAME_BYTES, NUM_SLOTS, Arena, acquire
 
 BUSY_SCRIPT = """
 import sys, time

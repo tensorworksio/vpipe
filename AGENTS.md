@@ -12,12 +12,13 @@ This file defines the architecture rules, tooling, formatting, typing and testin
 | `crates/vpipe-py/` | Rust (PyO3) | Native Python module `vpipe._core` | [README](./crates/vpipe-py/README.md) |
 | `crates/vpipe-cli/` | Rust | CLI binaries, one folder each (`src/bin/vpipe-<name>/main.rs`): `vpipe-source`, `vpipe-stats`, `vpipe-view`, `vpipe-sink`, `vpipe-top`, `vpipe-tee` | [README](./crates/vpipe-cli/README.md) |
 | `python/vpipe/` | Python | Plugin SDK (`VPipePlugin`, `tensor_bridge`), type stub `_core.pyi` | [README](./python/vpipe/README.md) |
-| `python/vpipe/plugins/` | Python | Official Tinygrad ONNX plugins (`vpipe-detect`), one console script each | [README](./python/vpipe/plugins/README.md) |
-| `tests/` | Python | `pytest` tests, one file per theme, in plain folders (no `__init__.py`): `unit/` needs no binary, and the files directly in `tests/` run whole pipelines, one per stage (`test_vpipe_<stage>.py`). `conftest.py` holds what they share (arenas, Tinygrad devices, tiny ONNX detectors, the pipeline runner); `pytest.ini` declares the `integration` marker that it puts on the pipelines. `fixtures/` holds protocol cases that the Rust tests read too | — |
-| `install.sh` | Bash | Installs the requirements (after asking) and the `vpipe-*` tools into `<prefix>/bin`; `--dev` sets up a development environment, `--check` only reports. Must run on macOS's bash 3.2 | [README](./README.md#install) |
+| `plugins/` | Python | Official plugins (`vpipe-detect`, `vpipe-track`), each a project of its own like a user's plugin (`pyproject.toml`, `src/<package>/`, `tests/`, README), and a member of the uv workspace of the root `pyproject.toml` | [README](./plugins/README.md) |
+| `tests/` | Python | `pytest` tests, one file per theme, in plain folders (no `__init__.py`): `unit/` needs no binary, and the files directly in `tests/` run whole pipelines, one per stage (`test_vpipe_<stage>.py`). `conftest.py` holds their fixtures (arenas, the pipeline runner) and marks the tests directly in `tests/` `integration`; `helpers.py` holds what the plugins' tests need too (test arena names, Tinygrad devices, tiny ONNX detectors). `fixtures/` holds protocol cases that the Rust tests read too | — |
+| `pytest.ini` | — | The pytest config: the test folders (`tests/`, `plugins/`), the path that makes `helpers` importable, and the `integration` marker | — |
+| `install.sh` | Bash | Installs the requirements (after asking) and the `vpipe-*` tools into `<prefix>/bin`; `--plugins` the official plugins, `--dev` sets up a development environment, `--check` only reports. Must run on macOS's bash 3.2 | [README](./README.md#install) |
 | `tasks/` | Python | invoke tasks: `dev.py` (format, lint, type-check, build, test) | [§4](#4-task-runner-tasks) |
 | `Cargo.toml` | — | Rust workspace and shared dependency versions | — |
-| `pyproject.toml` | — | Python package (maturin backend) and the black / isort / mypy / pytest configs | — |
+| `pyproject.toml` | — | Python package `vpipe` (maturin backend), the uv workspace of the plugins, and the black / isort / mypy configs | — |
 | `.python-version` | — | Python version used by `uv` for the dev environment (3.14) | — |
 
 ---
@@ -62,7 +63,7 @@ Never run `pip install` by hand. Python dependencies go through **`uv`**, Rust d
 
 | Task | Command |
 | :--- | :--- |
-| Add a runtime Python dependency | `uv add <package>` |
+| Add a runtime Python dependency | `uv add <package>` (to the SDK), `uv add --package vpipe-<name> <package>` (to an official plugin) |
 | Add a dev-only Python dependency (pytest, linters, …) | `uv add --dev <package>` |
 | Add a Rust dependency to one crate | `cargo add <crate> --package <libvpipe-shm \| vpipe-cli \| vpipe-py>` |
 | Sync the environment after a pull | `uv sync --dev` |
@@ -133,12 +134,13 @@ Run the unit tests with `uv run invoke test` and the integration tests with `uv 
 | Scope | Runner | Where |
 | :--- | :--- | :--- |
 | Rust (ring buffer, atomics, CLI) | `cargo test --workspace` | `#[cfg(test)]` modules, or `tests/` inside each crate |
-| Python (binding, SDK, plugins) | `pytest -m "not integration"` | `tests/unit/test_<theme>.py`: `test_core.py` (the binding), `test_frames.py`, `test_run.py`, `test_errors.py`, `test_leaky.py`, …, `test_detect.py` |
+| Python (binding, SDK) | `pytest -m "not integration"` | `tests/unit/test_<theme>.py`: `test_core.py` (the binding), `test_frames.py`, `test_run.py`, `test_errors.py`, `test_leaky.py`, … |
+| Official plugins | `pytest -m "not integration"` | `plugins/<name>/tests/`, in the plugin's project (`test_detect.py`, `test_track.py`, `test_bytetrack.py`) |
 | Whole pipelines (binaries + plugins) | `pytest -m integration` | `tests/test_vpipe_<stage>.py`, one file per stage (`test_vpipe_source.py`, `test_vpipe_tee.py`, `test_vpipe_detect.py`, …), and `test_plugin.py` for the SDK |
 
-Keep each file to one theme: a test goes in the file of the stage or module it is about, and a new stage or module gets a file of its own. Plain `pytest` runs everything, from any folder. Shared code goes in `tests/conftest.py`, which tests import with `from conftest import ...`, never in a test module.
+Keep each file to one theme: a test goes in the file of the stage or module it is about, and a new stage or module gets a file of its own. Plain `pytest` runs everything, from any folder. Shared code goes in `tests/conftest.py` (fixtures, and code that the tests of `tests/` import with `from conftest import ...`), or in `tests/helpers.py` when the plugins' tests need it too (`from helpers import ...`: `pytest.ini` puts `tests/` on the path), never in a test module. Test file names are unique across the repository, since the folders aren't packages.
 
-- Name test arenas `/vpipe_test_*` and **always remove their files**, even when a test fails: use the `shm_name` / `arena` fixtures of `tests/conftest.py` in Python and a `Drop` guard (`ShmGuard`) in Rust.
+- Name test arenas `/vpipe_test_*` and **always remove their files**, even when a test fails: use the `shm_name` / `arena` fixtures of `tests/conftest.py` (`helpers.temp_shm_name()` in a plugin's tests) in Python and a `Drop` guard (`ShmGuard`) in Rust.
 - Test `VPipePlugin.run()` in a subprocess: it redirects file descriptor 1, which would break `pytest`'s own output capture.
 - Use small frames (e.g. 64×64×3) and few slots to keep tests fast.
 - For CLI binaries, prefer end-to-end tests that pipe JSONL into the binary and check `stdout` and the resulting `ref_count`.
@@ -171,13 +173,14 @@ Keep each file to one theme: a test goes in the file of the stage or module it i
 
 ### Adding a Python plugin
 
-Users write their plugins as projects of their own, following [Writing a plugin](./python/vpipe/README.md#writing-a-plugin), with no fork of vpipe. Keep that guide working when the SDK changes.
+Users write their plugins as projects of their own, following [Writing a plugin](./python/vpipe/README.md#writing-a-plugin), with no fork of vpipe. An official plugin is built the same way, so that the guide and the plugins stay aligned:
 
-1. Subclass `vpipe.VPipePlugin` and override `process_frame(frame, meta) -> meta`.
-2. Never write to `frame`. Add results to `meta` (`detections`, `attributes`). Return `None` to drop a frame: the SDK releases its slot. Never call `release_slot` from a plugin.
-3. Load the ONNX model once, in `__init__`, not on every frame. Build model inputs with `vpipe.tensor_bridge` (`frame_tensor`, `crop`, `to_nchw`): `Tensor(frame)` fails on GPUs because frames are read-only.
-4. Add its options with `add_arguments` / `from_args` (the model is `--onnx PATH` with `type=vpipe.model_arg`, so a bare file name is found in the models folder; the device comes from Tinygrad's `DEV` variable, not a flag), and give the class a docstring: `--help` shows it.
-5. Expose `MyPlugin.main` as a console script in `[project.scripts]` of `pyproject.toml`.
+1. Create the project `plugins/vpipe-<name>/` with the guide's layout: `pyproject.toml` (the command in `[project.scripts]`, and `vpipe = { workspace = true }` in `[tool.uv.sources]` instead of Git), `README.md` for the command, `src/vpipe_<name>/` (the plugin class in `__init__.py`, `__main__.py` to run it, the modules only it uses) and `tests/`. Add it to the `dev` group and the `[tool.uv.sources]` of the root `pyproject.toml`, so `uv sync --dev` installs it, and to the tables of `plugins/README.md` and of the root `README.md`. `./install.sh --plugins` finds it by itself.
+2. Subclass `vpipe.VPipePlugin` and override `process_frame(frame, meta) -> meta`.
+3. Never write to `frame`. Add results to `meta` (`detections`, `attributes`). Return `None` to drop a frame: the SDK releases its slot. Never call `release_slot` from a plugin.
+4. Load the ONNX model once, in `__init__`, not on every frame. Build model inputs with `vpipe.tensor_bridge` (`frame_tensor`, `crop`, `to_nchw`): `Tensor(frame)` fails on GPUs because frames are read-only.
+5. Add its options with `add_arguments` / `from_args` (the model is `--onnx PATH` with `type=vpipe.model_arg`, so a bare file name is found in the models folder; the device comes from Tinygrad's `DEV` variable, not a flag), and give the class a docstring: `--help` shows it.
+6. Add its pipeline test directly in `tests/`, as `test_vpipe_<name>.py`.
 
 ---
 
@@ -185,7 +188,7 @@ Users write their plugins as projects of their own, following [Writing a plugin]
 
 - **Language**: code, comments, docs, commit messages and error messages are written in **English**.
 - **Docs**: every important directory has a `README.md` with a description and Mermaid diagrams. Update them whenever behavior changes.
-- **Root `README.md`**: kept short. It only shows how to use the repository (requirements, install, build, example pipelines, monitoring, testing) and links to the other READMEs. How something works is explained in the README of the directory where it happens (the pipeline and the protocol in `crates/vpipe-cli/`, plugins in `python/vpipe/plugins/`, the SDK in `python/vpipe/`, shared memory in `crates/libvpipe-shm/`).
+- **Root `README.md`**: kept short. It only shows how to use the repository (requirements, install, build, example pipelines, monitoring, testing) and links to the other READMEs. How something works is explained in the README of the directory where it happens (the pipeline and the protocol in `crates/vpipe-cli/`, plugins in `plugins/<name>/`, the SDK in `python/vpipe/`, shared memory in `crates/libvpipe-shm/`).
 - **Logs**: `stderr` only, everywhere (`eprintln!` in Rust, `print(..., file=sys.stderr)` or `logging` in Python).
 - **Files not to commit**: build outputs (`target/`, `*.so`, wheels), `.venv/`, models (`*.onnx`, `*.pt`, `*.safetensors`), test media and arena dumps. They are already listed in `.gitignore`.
 

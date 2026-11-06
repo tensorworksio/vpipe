@@ -1,0 +1,26 @@
+[project]
+name = "vpipe-track"
+version = "0.1.0"
+description = "A vpipe plugin that follows each detected object across frames, with ByteTrack"
+requires-python = ">=3.12"
+dependencies = [
+    "vpipe",
+    # linear_sum_assignment (1.11: the first with Python 3.12 wheels)
+    "scipy>=1.11",
+]
+
+# The commands this package installs: each one is a pipeline stage
+[project.scripts]
+vpipe-track = "vpipe_track:TrackPlugin.main"
+
+[dependency-groups]
+dev = ["pytest>=8.0"]
+
+[build-system]
+requires = ["uv_build>=0.10,<0.11"]
+build-backend = "uv_build"
+
+# vpipe comes from this repository: the plugin is a member of the uv workspace of
+# its pyproject.toml. A plugin of your own takes vpipe from Git instead.
+[tool.uv.sources]
+vpipe = { workspace = true }

@@ -1,0 +1,24 @@
+[project]
+name = "vpipe-detect"
+version = "0.1.0"
+description = "A vpipe plugin that detects objects with an end-to-end ONNX model, such as YOLO26"
+requires-python = ">=3.12"
+dependencies = [
+    "vpipe",  # with Tinygrad and NumPy
+]
+
+# The commands this package installs: each one is a pipeline stage
+[project.scripts]
+vpipe-detect = "vpipe_detect:DetectPlugin.main"
+
+[dependency-groups]
+dev = ["pytest>=8.0", "onnx>=1.23.2"]
+
+[build-system]
+requires = ["uv_build>=0.10,<0.11"]
+build-backend = "uv_build"
+
+# vpipe comes from this repository: the plugin is a member of the uv workspace of
+# its pyproject.toml. A plugin of your own takes vpipe from Git instead.
+[tool.uv.sources]
+vpipe = { workspace = true }

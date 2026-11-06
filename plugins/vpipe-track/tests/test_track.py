@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from vpipe import ProtocolError, check_detection
-from vpipe.plugins.track import TrackPlugin
+from vpipe_track import TrackPlugin
 
 FRAME = np.zeros((1, 1, 3), dtype=np.uint8)  # the plugin never reads pixels
 
@@ -124,7 +124,7 @@ def test_options_are_checked() -> None:
         (["--track-buffer", "0"], "--track-buffer: 0 is not a positive integer"),
     ]:
         result = subprocess.run(
-            [sys.executable, "-m", "vpipe.plugins.track", *argv],
+            [sys.executable, "-m", "vpipe_track", *argv],
             capture_output=True,
             text=True,
         )

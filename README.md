@@ -31,8 +31,8 @@ The frames stay in shared memory, and only one small JSON line per frame goes th
 | Command | Role |
 | :--- | :--- |
 | [`vpipe-source`](./crates/vpipe-cli/README.md#vpipe-source) | Decodes a webcam, a video file or an RTSP stream (with ffmpeg) into shared memory |
-| [`vpipe-detect`](./python/vpipe/plugins/README.md#vpipe-detect) | Detects objects with an end-to-end ONNX model such as YOLO26, on the GPU |
-| [`vpipe-track`](./python/vpipe/plugins/README.md#vpipe-track) | Follows each detected object across frames (ByteTrack), with the same `track_id` on every frame |
+| [`vpipe-detect`](./plugins/vpipe-detect/README.md) | Detects objects with an end-to-end ONNX model such as YOLO26, on the GPU |
+| [`vpipe-track`](./plugins/vpipe-track/README.md) | Follows each detected object across frames (ByteTrack), with the same `track_id` on every frame |
 | [`vpipe-view`](./crates/vpipe-cli/README.md#vpipe-view) | Shows the frames with their detections drawn (`ffplay`), or records them (`--out`) |
 | [`vpipe-tee`](./crates/vpipe-cli/README.md#vpipe-tee) | Splits a pipeline into branches that work on the same frames, each ending with its own `vpipe-sink` |
 | [`vpipe-stats`](./crates/vpipe-cli/README.md#vpipe-stats) | Reports frame rate, latency, dropped frames and busy slots on `stderr` |
@@ -75,7 +75,7 @@ The script checks the [requirements](#requirements) first, and asks before insta
 | Option | Effect |
 | :--- | :--- |
 | `--prefix DIR` | Install into `DIR/bin` instead of `~/.local/bin` (with `sudo`, after asking, when `DIR` isn't writable) |
-| `--plugins` | Also install the Python plugins with `uv tool install`, in their own environment. Run it again after a `git pull` to update them |
+| `--plugins` | Also install the official plugins ([`plugins/`](./plugins/README.md)) with `uv tool install`, each in an environment of its own. Run it again after a `git pull` to update them |
 | `--dev` | Also set up the development environment (`uv sync --dev`, `uv run invoke build`) |
 | `-y`, `--yes` | Install missing requirements without asking |
 | `--no-deps` | Never install a requirement: stop if one is missing |
@@ -100,7 +100,7 @@ Rebuild with `uv run invoke build` after changing Rust code. `uv run invoke --li
 
 ## Run a pipeline
 
-**1. Get a model.** `vpipe-detect` runs end-to-end ONNX models such as YOLO26. Export one with Ultralytics into vpipe's models folder, where `--onnx yolo26n.onnx` finds it from any directory (see [Models](./python/vpipe/plugins/README.md#models)):
+**1. Get a model.** `vpipe-detect` runs end-to-end ONNX models such as YOLO26. Export one with Ultralytics into vpipe's models folder, where `--onnx yolo26n.onnx` finds it from any directory (see [Models](./plugins/vpipe-detect/README.md#models)):
 
 ```bash
 mkdir -p ~/.local/share/vpipe/models && cd ~/.local/share/vpipe/models
@@ -148,7 +148,7 @@ vpipe-source --device /dev/video0 --fps 25 --vf '' \
   | vpipe-detect --onnx yolo26n.onnx | vpipe-view | vpipe-sink > /dev/null
 ```
 
-A network camera works the same way with `--rtsp rtsp://HOST/STREAM`. Tinygrad picks the GPU; set `DEV=CPU` (or `CUDA`, `METAL`, …) to choose. See [`vpipe-source`](./crates/vpipe-cli/README.md#vpipe-source), [`vpipe-detect`](./python/vpipe/plugins/README.md#vpipe-detect), [`vpipe-view`](./crates/vpipe-cli/README.md#vpipe-view) and [`vpipe-tee`](./crates/vpipe-cli/README.md#vpipe-tee) for every option, and [Building pipelines](./crates/vpipe-cli/README.md#building-pipelines) for more shapes of pipeline.
+A network camera works the same way with `--rtsp rtsp://HOST/STREAM`. Tinygrad picks the GPU; set `DEV=CPU` (or `CUDA`, `METAL`, …) to choose. See [`vpipe-source`](./crates/vpipe-cli/README.md#vpipe-source), [`vpipe-detect`](./plugins/vpipe-detect/README.md), [`vpipe-view`](./crates/vpipe-cli/README.md#vpipe-view) and [`vpipe-tee`](./crates/vpipe-cli/README.md#vpipe-tee) for every option, and [Building pipelines](./crates/vpipe-cli/README.md#building-pipelines) for more shapes of pipeline.
 
 > [!WARNING]
 > Filters that drop lines (`jq select`, `grep`) go **after** `vpipe-sink`: a line dropped before it never frees its slot.
@@ -224,7 +224,7 @@ Read [`AGENTS.md`](./AGENTS.md) before changing code: it covers dependencies, fo
 | :--- | :--- |
 | [`crates/vpipe-cli`](./crates/vpipe-cli/README.md) | How a pipeline works, the JSONL message format, the rules of a stage, every `vpipe-*` tool, and building pipelines (fan-out, several cameras, backpressure) |
 | [`python/vpipe`](./python/vpipe/README.md) | The Python SDK: [writing a plugin](./python/vpipe/README.md#writing-a-plugin) as a project of its own, `VPipePlugin`'s execution loop, options, models and the Tinygrad tensor bridge |
-| [`python/vpipe/plugins`](./python/vpipe/plugins/README.md) | The official plugins (`vpipe-detect`, `vpipe-track`) and their models |
+| [`plugins`](./plugins/README.md) | The official plugins (`vpipe-detect`, `vpipe-track`), each a project like a plugin of yours, and their models |
 | [`crates/libvpipe-shm`](./crates/libvpipe-shm/README.md) | The ring buffer in shared memory: memory layout, `ref_count` lifecycle, Linux and macOS |
 | [`crates/vpipe-py`](./crates/vpipe-py/README.md) | The Rust → Python binding (`vpipe._core`) |
 

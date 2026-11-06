@@ -4,6 +4,8 @@ skipped (leaky downstream), and failures."""
 import re
 from pathlib import Path
 
+from vpipe import shm_path
+
 from conftest import (
     GRAY_RAMP,
     SINK,
@@ -13,8 +15,6 @@ from conftest import (
     source,
     stats_summary,
 )
-
-from vpipe import shm_path
 
 
 def test_frames_flow_from_source_to_sink(

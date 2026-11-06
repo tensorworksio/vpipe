@@ -13,13 +13,7 @@ dependencies = [
     "numpy>=1.26",
     # The tensor bridge relies on Tinygrad internals: raise the bound after testing
     "tinygrad>=0.14,<0.15",
-    # linear_sum_assignment, for vpipe-track (1.11: the first with Python 3.12 wheels)
-    "scipy>=1.11",
 ]
-
-[project.scripts]
-vpipe-detect = "vpipe.plugins.detect:DetectPlugin.main"
-vpipe-track = "vpipe.plugins.track:TrackPlugin.main"
 
 [dependency-groups]
 dev = [
@@ -31,7 +25,18 @@ dev = [
     "invoke>=3.0.3",
     "shellcheck-py>=0.11.0.1",
     "onnx>=1.23.2",
+    # The official plugins, editable: uv run vpipe-detect ...
+    "vpipe-detect",
+    "vpipe-track",
 ]
+
+# The official plugins are projects of their own, in plugins/
+[tool.uv.workspace]
+members = ["plugins/*"]
+
+[tool.uv.sources]
+vpipe-detect = { workspace = true }
+vpipe-track = { workspace = true }
 
 [tool.maturin]
 manifest-path = "crates/vpipe-py/Cargo.toml"
@@ -45,7 +50,9 @@ target-version = ["py312", "py313", "py314"]
 [tool.isort]
 profile = "black"
 line_length = 88
-known_first_party = ["vpipe"]
+known_first_party = ["vpipe", "vpipe_detect", "vpipe_track"]
+# The modules the tests share, in tests/
+known_local_folder = ["conftest", "helpers"]
 
 [tool.mypy]
 python_version = "3.12"
