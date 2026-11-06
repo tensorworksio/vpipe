@@ -52,10 +52,3 @@ python_version = "3.12"
 strict = true
 ignore_missing_imports = true
 mypy_path = "python"
-
-[tool.pytest.ini_options]
-testpaths = ["tests"]
-pythonpath = ["."]  # lets tests import the tasks package
-markers = [
-    "integration: whole pipelines with the release binaries and ffmpeg (uv run invoke integration)",
-]

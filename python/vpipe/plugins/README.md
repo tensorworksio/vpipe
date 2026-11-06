@@ -111,7 +111,7 @@ vpipe-source --video photo.jpg --drain-timeout 60 | vpipe-detect --onnx yolo26n.
 
 ### Testing
 
-`tests/unit/test_detect.py` builds tiny end-to-end models with the `onnx` package (a dev dependency, see `tests/tiny_detector.py`), so no model file is needed. Their first detection is scored with the mean of the model's input, which checks that every frame reaches the model, including when `TinyJit` replays its kernels on the CPU's zero-copy tensors. `tests/integration/` runs the `vpipe-detect` command between `vpipe-source` and `vpipe-sink`, and checks the boxes in frame pixels.
+`tests/unit/test_detect.py` builds tiny end-to-end models with the `onnx` package (a dev dependency, see `tiny_detector_onnx` in `tests/conftest.py`), so no model file is needed. Their first detection is scored with the mean of the model's input, which checks that every frame reaches the model, including when `TinyJit` replays its kernels on the CPU's zero-copy tensors. `tests/test_vpipe_detect.py` runs the `vpipe-detect` command between `vpipe-source` and `vpipe-sink`, and checks the boxes in frame pixels.
 
 ---
 
@@ -176,7 +176,7 @@ The defaults are those of the [reference implementation](https://github.com/ifzh
 
 ### Testing
 
-`tests/unit/test_track.py` runs the tracker on synthetic boxes: objects that move, cross, get occluded, blurred (low scores) or seen only every third frame, in one source or several. The port was also checked against [supervision](https://github.com/roboflow/supervision)'s ByteTrack, another port of the reference: on 20 random scenes of 6 moving objects, with missed detections, low scores and false positives, both gave the same tracks to all 24,086 detections. `tests/integration/` runs the `vpipe-track` command after `vpipe-detect`, on one source and on two, and checks that each source's object keeps one id of its own.
+`tests/unit/test_bytetrack.py` runs the tracker on synthetic boxes: objects that move, cross, get occluded, blurred (low scores) or seen only every third frame. `tests/unit/test_track.py` runs the plugin on JSON lines: one source or several, `frame_id` gaps, a source that restarts, bad detections. The port was also checked against [supervision](https://github.com/roboflow/supervision)'s ByteTrack, another port of the reference: on 20 random scenes of 6 moving objects, with missed detections, low scores and false positives, both gave the same tracks to all 24,086 detections. `tests/test_vpipe_track.py` runs the `vpipe-track` command after `vpipe-detect`, on one source and on two, and checks that each source's object keeps one id of its own.
 
 ---
 

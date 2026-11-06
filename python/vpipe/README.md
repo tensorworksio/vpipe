@@ -466,6 +466,6 @@ uv run invoke typecheck   # mypy, strict mode: every function needs full type an
 uv run invoke test        # pytest (and cargo test)
 ```
 
-The Python unit tests live in [`tests/unit/`](../../tests/unit). `test_core.py` covers the `PyShmArena` binding and `test_plugin.py` covers `VPipePlugin` (zero-copy views, arena caching, the JSONL loop of `run()`). Use the `arena` fixture from `tests/conftest.py` to get a temporary 64×64×3 arena whose file is always removed afterwards.
+The Python unit tests live in [`tests/unit/`](../../tests/unit), one file per theme: `test_core.py` covers the `PyShmArena` binding, and `VPipePlugin` is covered by `test_frames.py` (zero-copy views, arena caching), `test_run.py` (the JSONL loop of `run()`, a clean `stdout`, stopping), `test_errors.py` (`on_error`), `test_options.py` and `test_leaky.py`. Use the `arena` fixture from `tests/conftest.py` to get a temporary 64×64×3 arena whose file is always removed afterwards.
 
 If you change the Rust binding, rebuild it (`uv run invoke build`) and update `_core.pyi`. See [`AGENTS.md`](../../AGENTS.md).
