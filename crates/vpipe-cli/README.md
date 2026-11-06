@@ -1,4 +1,4 @@
-# `vpipe-cli` — Unix Orchestration Tools (SISO & MIMO)
+# `vpipe-cli` — Unix Orchestration Tools
 
 This crate holds the native binaries that do the **plumbing** of a pipeline: they bring frames into shared memory, route JSONL lines between parallel branches, and give slots back to the pool. They run no inference, start in milliseconds, and only touch shared memory through [`libvpipe-shm`](../libvpipe-shm/README.md).
 
@@ -12,7 +12,6 @@ This README also explains [how a pipeline works](#how-a-pipeline-works), the [me
 | [`vpipe-view`](#vpipe-view) | ✅ Available | Passes lines through and shows their frames with the detections drawn (ffplay), or records them (ffmpeg) | none |
 | [`vpipe-top`](#vpipe-top) | ✅ Available | Shows every arena from outside the pipelines: busy slots, frame rate, processes | none |
 | [`vpipe-tee`](#vpipe-tee-planned) | 🚧 Planned | Copies each line to N outputs | +(N − 1) |
-| [`vpipe-join`](#vpipe-join-planned) | 🚧 Planned | Merges the N copies of a frame back into one line | −(N − 1) |
 
 ---
 
@@ -92,7 +91,7 @@ One line = one frame = one JSON object, ending with `\n`.
 | `memory.slot_id` | ✅ | Slot that holds this frame. Stages reject an id outside the arena |
 | `memory.shape` | ✅ | `[height, width, channels]`, with 3 channels (RGB). H × W × C must equal the slot size stored in the arena header |
 | `memory.num_slots` | — | Informational. Stages read the layout from the arena header, not from this field |
-| `frame_id` | Recommended | Monotonic frame counter per source. `vpipe-join` uses it as the merge key |
+| `frame_id` | Recommended | Monotonic frame counter per source |
 | `timestamp_ns` | Recommended | Capture time in nanoseconds |
 | `leaky` | Optional | Which frames give way when the pipeline is slower than the source (`vpipe-source --leaky`): `no`, `upstream` or `downstream`. With `downstream`, a stage may skip this frame, and release its slot, when a newer frame of the same arena is already waiting. Stages that never skip frames ignore it. Rewrite it with `jq` to change the mode of one part of a pipeline |
 | `vpipe_version` | Recommended | Protocol version. `1.1` added the arena header (`LAYOUT_VERSION` 1): 1.0 and 1.1 stages can't share an arena |
@@ -112,7 +111,7 @@ Stages that read pixels (Python plugins, `vpipe-view`) check each line before re
 
 1. **`stdout` is JSONL only.** Logs, progress bars and warnings go to `stderr`.
 2. **Never write to the frame.** Plugins enrich the JSON. The pixels are shared and read-only.
-3. **Each reference is released exactly once.** Only the sink (or `vpipe-join` for extra branches) releases. A second release on a free slot is reported as a *double free*.
+3. **Each reference is released exactly once.** Only the sink releases, apart from a stage that drops a line (rule 4). A second release on a free slot is reported as a *double free*.
 4. **Never drop a line before the sink** unless your stage releases the slot itself (see [Mixing in standard Unix tools](#mixing-in-standard-unix-tools)). A Python plugin drops a frame by returning `None` from `process_frame`, and the SDK releases the slot for it.
 5. **Keep unknown fields.** Pass through everything you don't understand.
 6. **Models are ONNX**, run through Tinygrad (`OnnxRunner` + `@TinyJit`) so the same plugin works on CUDA, Metal, AMD, OpenCL or CPU.
@@ -364,14 +363,6 @@ mkfifo /tmp/vp_a /tmp/vp_b
 ... | vpipe-detect --onnx yolo26n.onnx | vpipe-tee /tmp/vp_a /tmp/vp_b
 ```
 
-## `vpipe-join` *(planned)*
-
-Reads N inputs and buffers lines in a hash map keyed by `(shm_name, frame_id)`. When all N copies of a frame have arrived, it merges their `detections` (and other added fields) into one object, calls `release_slot` N − 1 times, and writes the merged line to `stdout`. The last reference stays with the merged line for `vpipe-sink` to release.
-
-```bash
-vpipe-join /tmp/vp_a_out /tmp/vp_b_out | vpipe-sink > events.jsonl
-```
-
 ---
 
 ## Building pipelines
@@ -406,42 +397,6 @@ The control plane is plain JSONL, so standard tools just work:
 > [!WARNING]
 > A filter that **drops** a line (like `jq select` or `grep`) also drops the only reference to that slot, so the slot is never released. Until a release-aware filter exists, put such filters **after** `vpipe-sink`. Rewriting a line is safe; dropping one isn't. A Python plugin can drop frames safely, by returning `None`.
 
-### Parallel branches: fan-out and join (MIMO) *(planned)*
-
-To run two heavy models on the same frame **in parallel**, split the stream with `vpipe-tee` and merge it back with `vpipe-join`. Named pipes (`mkfifo`) connect the branches.
-
-```mermaid
-flowchart LR
-    SRC["vpipe-source<br/>acquire: ref = 1"] --> DET["vpipe-detect"]
-    DET --> TEE["vpipe-tee A B<br/>retain: ref = 2"]
-    TEE -->|"FIFO A"| REID["vpipe-reid"]
-    TEE -->|"FIFO B"| OCR["vpipe-ocr"]
-    REID --> JOIN["vpipe-join<br/>merge by frame_id<br/>release: ref = 1"]
-    OCR --> JOIN
-    JOIN --> SINK["vpipe-sink<br/>release: ref = 0"]
-
-    classDef rust fill:#dea584,stroke:#8b4513,color:#000
-    class SRC,TEE,JOIN,SINK rust
-```
-
-Orange nodes are the binaries of this crate. The others are plugins (Python/Tinygrad).
-
-```bash
-mkfifo /tmp/vp_a /tmp/vp_b /tmp/vp_a_out /tmp/vp_b_out
-
-# Start the branches and the join first (they block on their FIFOs)
-vpipe-reid --onnx osnet.onnx < /tmp/vp_a > /tmp/vp_a_out &
-vpipe-ocr  --onnx ppocr.onnx < /tmp/vp_b > /tmp/vp_b_out &
-vpipe-join /tmp/vp_a_out /tmp/vp_b_out | vpipe-sink > events.jsonl &
-
-# Then feed the tee
-vpipe-source --rtsp rtsp://cam1 \
-  | vpipe-detect --onnx yolo26n.onnx \
-  | vpipe-tee /tmp/vp_a /tmp/vp_b
-```
-
-How the slot stays safe: before duplicating a line to N branches, `vpipe-tee` adds N − 1 references. `vpipe-join` waits for all N copies of the same `(shm_name, frame_id)`, merges them into one line and releases N − 1 references. `vpipe-sink` releases the last one.
-
 ### Several cameras into one model (MISO)
 
 The kernel guarantees that a `write()` of at most `PIPE_BUF` bytes to a pipe is atomic. On Linux, `PIPE_BUF` is 4096 bytes. A JSON line is far smaller, so several sources can share one pipe without their lines ever getting interleaved. Each source owns its own arena.
@@ -463,9 +418,8 @@ The kernel guarantees that a `write()` of at most `PIPE_BUF` bytes to a pipe is 
 | Topology | Shell pattern | `ref_count` mechanism | Typical use |
 | :--- | :--- | :--- | :--- |
 | **SISO** (linear) | `src \| detect \| reid \| sink` | Stays at 1 | One stream, chain of models |
-| **SIMO** (fan-out) | `... \| vpipe-tee A B` | +N − 1 before the split, each branch's copy gets released downstream | Pose, Re-ID and OCR at the same time on the same frame |
+| **SIMO** (fan-out) | `... \| vpipe-tee A B` | +N − 1 before the split, each branch's copy gets released downstream | Record or show a stream while plugins work on it |
 | **MISO** (multi-camera) | `(src1 & src2) \| detect` | One arena per source | Batch several cameras onto one GPU |
-| **MIMO** (diamond) | `vpipe-tee` + FIFOs + `vpipe-join` | `join` waits for N copies and releases N − 1 | Run two heavy models in parallel, emit one merged line |
 
 ---
 

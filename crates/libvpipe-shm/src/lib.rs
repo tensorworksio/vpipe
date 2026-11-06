@@ -412,7 +412,7 @@ impl ShmArena {
         None
     }
 
-    /// Used by vpipe-tee (MIMO) to add parallel readers
+    /// Used by vpipe-tee to give each branch its own reference
     pub fn retain_slot(&self, slot_id: usize, extra_refs: u32) -> Result<()> {
         self.header(slot_id)?
             .ref_count
@@ -420,7 +420,7 @@ impl ShmArena {
         Ok(())
     }
 
-    /// Used by vpipe-sink or vpipe-join when a branch is done
+    /// Used by vpipe-sink, and by a stage that drops a line
     pub fn release_slot(&self, slot_id: usize) -> Result<u32> {
         // Never decrements below 0: a double free must not wrap ref_count to u32::MAX
         match self
