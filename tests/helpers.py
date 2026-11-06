@@ -8,7 +8,7 @@ tests of tests/ see.
 
 import functools
 import uuid
-from collections.abc import Iterator, Sequence
+from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -23,7 +23,7 @@ from vpipe import shm_path
 
 
 @contextmanager
-def temp_shm_name() -> Iterator[str]:
+def temp_shm_name() -> Generator[str]:
     """A unique `/vpipe_test_*` arena name, whose file is removed on exit."""
     name = f"/vpipe_test_{uuid.uuid4().hex}"
     try:
