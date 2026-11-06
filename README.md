@@ -39,7 +39,7 @@ The frames stay in shared memory, and only one small JSON line per frame goes th
 | [`vpipe-sink`](./crates/vpipe-cli/README.md#vpipe-sink) | Ends every pipeline: frees each frame's slot and prints its line |
 | [`vpipe-top`](./crates/vpipe-cli/README.md#vpipe-top) | Shows the running pipelines from outside: their arenas, busy slots, frame rate and processes |
 
-To write your own stage, see [Writing a plugin](./python/vpipe/plugins/README.md#writing-a-plugin).
+To write your own stage, see [Writing a plugin](./python/vpipe/README.md#writing-a-plugin): a project of its own that installs its command next to these, with no fork of vpipe.
 
 ---
 
@@ -223,9 +223,8 @@ Read [`AGENTS.md`](./AGENTS.md) before changing code: it covers dependencies, fo
 | README | What it covers |
 | :--- | :--- |
 | [`crates/vpipe-cli`](./crates/vpipe-cli/README.md) | How a pipeline works, the JSONL message format, the rules of a stage, every `vpipe-*` tool, and building pipelines (fan-out, several cameras, backpressure) |
-| [`python/vpipe/plugins`](./python/vpipe/plugins/README.md) | The official plugins (`vpipe-detect`), their models, and writing a plugin |
-| [`python/vpipe`](./python/vpipe/README.md) | The Python SDK: `VPipePlugin`, its execution loop, options, models and the Tinygrad tensor bridge |
-| [`examples/plugin-template`](./examples/plugin-template/README.md) | A plugin as a project of its own, to copy out of this repository |
+| [`python/vpipe`](./python/vpipe/README.md) | The Python SDK: [writing a plugin](./python/vpipe/README.md#writing-a-plugin) as a project of its own, `VPipePlugin`'s execution loop, options, models and the Tinygrad tensor bridge |
+| [`python/vpipe/plugins`](./python/vpipe/plugins/README.md) | The official plugins (`vpipe-detect`, `vpipe-track`) and their models |
 | [`crates/libvpipe-shm`](./crates/libvpipe-shm/README.md) | The ring buffer in shared memory: memory layout, `ref_count` lifecycle, Linux and macOS |
 | [`crates/vpipe-py`](./crates/vpipe-py/README.md) | The Rust → Python binding (`vpipe._core`) |
 
