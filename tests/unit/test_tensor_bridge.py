@@ -1,40 +1,13 @@
 import ctypes
-import functools
 
 import numpy as np
 import pytest
-from conftest import FRAME_BYTES, SHAPE, Arena
+from conftest import DEVICES, FRAME_BYTES, SHAPE, Arena
 from tinygrad.device import Device
 
 from vpipe import VPipePlugin
 from vpipe.plugin import Frame
 from vpipe.tensor_bridge import Letterbox, crop, frame_tensor, letterbox, to_nchw
-
-
-@functools.cache
-def _works(device: str) -> bool:
-    """Whether Tinygrad can compile and run a kernel on `device`."""
-    try:
-        from tinygrad.tensor import Tensor
-
-        return bool((Tensor([1, 2], device=device) + 1).tolist() == [2, 3])
-    except Exception:
-        return False
-
-
-def _device_param(device: str) -> object:
-    # The CPU device needs clang; GPUs need their driver
-    return pytest.param(
-        device,
-        marks=pytest.mark.skipif(
-            not _works(device), reason=f"Tinygrad can't run kernels on {device}"
-        ),
-    )
-
-
-DEVICES = [_device_param("CPU")] + (
-    [_device_param(Device.DEFAULT)] if Device.DEFAULT != "CPU" else []
-)
 
 
 def _gradient_frame(arena: Arena) -> Frame:

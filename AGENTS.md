@@ -13,7 +13,7 @@ This file defines the architecture rules, tooling, formatting, typing and testin
 | `crates/vpipe-cli/` | Rust | CLI binaries, one folder each (`src/bin/vpipe-<name>/main.rs`): `vpipe-source`, `vpipe-stats`, `vpipe-view`, `vpipe-sink`, `vpipe-top`, `vpipe-tee` | [README](./crates/vpipe-cli/README.md) |
 | `python/vpipe/` | Python | Plugin SDK (`VPipePlugin`, `tensor_bridge`), type stub `_core.pyi` | [README](./python/vpipe/README.md) |
 | `python/vpipe/plugins/` | Python | Official Tinygrad ONNX plugins (`vpipe-detect`), one console script each | [README](./python/vpipe/plugins/README.md) |
-| `tests/` | Python | `pytest` tests: `unit/` (fast, no binary needed) and `integration/` (whole pipelines). `fixtures/` holds protocol cases that the Rust tests read too. `conftest.py` provides the `shm_name` / `arena` fixtures to both | — |
+| `tests/` | Python | `pytest` tests, one file per theme, in plain folders (no `__init__.py`): `unit/` needs no binary, and the files directly in `tests/` run whole pipelines, one per stage (`test_vpipe_<stage>.py`). `conftest.py` holds what they share (arenas, Tinygrad devices, tiny ONNX detectors, the pipeline runner); `pytest.ini` declares the `integration` marker that it puts on the pipelines. `fixtures/` holds protocol cases that the Rust tests read too | — |
 | `install.sh` | Bash | Installs the requirements (after asking) and the `vpipe-*` tools into `<prefix>/bin`; `--dev` sets up a development environment, `--check` only reports. Must run on macOS's bash 3.2 | [README](./README.md#install) |
 | `tasks/` | Python | invoke tasks: `dev.py` (format, lint, type-check, build, test) | [§4](#4-task-runner-tasks) |
 | `Cargo.toml` | — | Rust workspace and shared dependency versions | — |
@@ -90,8 +90,8 @@ uv run invoke                  # default task: fmt, lint, typecheck, build, test
 | `uv run invoke lint` | `cargo clippy --workspace --all-targets -- -D warnings`, then `shellcheck install.sh` | — |
 | `uv run invoke typecheck` | `mypy python tests tasks` (strict) | — |
 | `uv run invoke build [--debug]` | `maturin develop --release` (→ `vpipe._core`) + `cargo build --workspace --release` | build outputs |
-| `uv run invoke test` | `cargo test --workspace` + `pytest tests/unit` | — |
-| `uv run invoke integration` | `build`, then `pytest tests/integration`: whole pipelines with the release binaries (needs `ffmpeg`) | build outputs |
+| `uv run invoke test` | `cargo test --workspace` + `pytest -m "not integration"` | — |
+| `uv run invoke integration` | `build`, then `pytest -m integration`: whole pipelines with the release binaries (needs `ffmpeg`) | build outputs |
 | `uv run invoke check` | `fmt --check`, `lint`, `typecheck`, `build`, `test`, integration tests. Use it in CI and before every commit | — |
 
 When you add a new routine command (a new linter, a benchmark, …), add it as a task rather than documenting a raw command. Put it in the module of `tasks/` it belongs to (or a new module, listed in `tasks/__init__.py`): every task is registered at the top level, so it runs as `uv run invoke <name>`.
@@ -133,15 +133,17 @@ Run the unit tests with `uv run invoke test` and the integration tests with `uv 
 | Scope | Runner | Where |
 | :--- | :--- | :--- |
 | Rust (ring buffer, atomics, CLI) | `cargo test --workspace` | `#[cfg(test)]` modules, or `tests/` inside each crate |
-| Python (SDK, zero copy, plugins) | `pytest tests/unit` | `tests/unit/` |
-| Whole pipelines (binaries + plugins) | `pytest tests/integration` | `tests/integration/` |
+| Python (binding, SDK, plugins) | `pytest -m "not integration"` | `tests/unit/test_<theme>.py`: `test_core.py` (the binding), `test_frames.py`, `test_run.py`, `test_errors.py`, `test_leaky.py`, …, `test_detect.py` |
+| Whole pipelines (binaries + plugins) | `pytest -m integration` | `tests/test_vpipe_<stage>.py`, one file per stage (`test_vpipe_source.py`, `test_vpipe_tee.py`, `test_vpipe_detect.py`, …), and `test_plugin.py` for the SDK |
+
+Keep each file to one theme: a test goes in the file of the stage or module it is about, and a new stage or module gets a file of its own. Plain `pytest` runs everything, from any folder. Shared code goes in `tests/conftest.py`, which tests import with `from conftest import ...`, never in a test module.
 
 - Name test arenas `/vpipe_test_*` and **always remove their files**, even when a test fails: use the `shm_name` / `arena` fixtures of `tests/conftest.py` in Python and a `Drop` guard (`ShmGuard`) in Rust.
 - Test `VPipePlugin.run()` in a subprocess: it redirects file descriptor 1, which would break `pytest`'s own output capture.
 - Use small frames (e.g. 64×64×3) and few slots to keep tests fast.
 - For CLI binaries, prefer end-to-end tests that pipe JSONL into the binary and check `stdout` and the resulting `ref_count`.
 - Tests that need `ffmpeg` skip themselves when it isn't installed.
-- When a feature spans several stages (a new binary, a new plugin), add a scenario to `tests/integration/`, marked `integration`. It generates its input on the fly with ffmpeg (`--lavfi`, or a small file encoded in `tmp_path`): never commit test media. It runs the release binaries from `target/release` (override with `VPIPE_BIN_DIR`), which `uv run invoke integration` rebuilds first.
+- When a feature spans several stages (a new binary, a new plugin), add a scenario directly in `tests/`, in the file of that stage: `conftest.py` marks it `integration`. It generates its input on the fly with ffmpeg (`--lavfi`, or a small file encoded in `tmp_path`): never commit test media. It runs the release binaries from `target/release` (override with `VPIPE_BIN_DIR`), which `uv run invoke integration` rebuilds first.
 
 ---
 

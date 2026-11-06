@@ -8,8 +8,7 @@ from typing import Any
 
 import numpy as np
 import pytest
-from test_tensor_bridge import DEVICES
-from tiny_detector import NAMES, tiny_detector_onnx
+from conftest import DEVICES, NAMES, tiny_detector_onnx
 from tinygrad.helpers import DEBUG, Context
 
 from vpipe import Detection, PyShmArena, VPipePlugin, check_detection
