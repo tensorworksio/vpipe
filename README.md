@@ -30,7 +30,7 @@ The frames stay in shared memory, and only one small JSON line per frame goes th
 
 | Command | Role |
 | :--- | :--- |
-| [`vpipe-source`](./crates/vpipe-cli/README.md#vpipe-source) | Decodes a video, an RTSP stream or a webcam (with ffmpeg) into shared memory |
+| [`vpipe-source`](./crates/vpipe-cli/README.md#vpipe-source) | Decodes a webcam, a video file or an RTSP stream (with ffmpeg) into shared memory |
 | [`vpipe-detect`](./python/vpipe/plugins/README.md#vpipe-detect) | Detects objects with an end-to-end ONNX model such as YOLO26, on the GPU |
 | [`vpipe-view`](./crates/vpipe-cli/README.md#vpipe-view) | Shows the frames with their detections drawn (`ffplay`), or records them (`--out`) |
 | [`vpipe-tee`](./crates/vpipe-cli/README.md#vpipe-tee) | Splits a pipeline into branches that work on the same frames, each ending with its own `vpipe-sink` |
@@ -118,26 +118,31 @@ vpipe-source --device 0           | vpipe-detect --onnx yolo26n.onnx | vpipe-vie
 **3. Change the input or the output:**
 
 ```bash
-# A video file, played at its frame rate, or an RTSP camera
+# A video file, played at its frame rate (--loop replays it forever)
 vpipe-source --video clip.mp4 --realtime | vpipe-detect --onnx yolo26n.onnx | vpipe-view | vpipe-sink > /dev/null
-vpipe-source --rtsp rtsp://cam1/stream   | vpipe-detect --onnx yolo26n.onnx | vpipe-view | vpipe-sink > /dev/null
 
 # Keep only some classes, and save the detections of each frame
 vpipe-source --device /dev/video0 | vpipe-detect --onnx yolo26n.onnx --classes person,car \
   | vpipe-sink | jq -c '{frame_id, detections}' > events.jsonl
 
+# Publish them to an MQTT broker, one message per frame that has detections (mosquitto_pub
+# comes with the mosquitto-clients package; jq --unbuffered sends each line at once)
+vpipe-source --device /dev/video0 | vpipe-detect --onnx yolo26n.onnx \
+  | vpipe-sink | jq -c --unbuffered 'select(.detections | length > 0) | {frame_id, detections}' \
+  | mosquitto_pub -h localhost -t vpipe/detections -l
+
 # Record the boxes to a video file instead of showing them
 vpipe-source --video clip.mp4 | vpipe-detect --onnx yolo26n.onnx \
   | vpipe-view --out boxes.mp4 --fps 25 -- -c:v libx264 -pix_fmt yuv420p | vpipe-sink > /dev/null
 
-# Record a camera on one branch while detecting on the other (bash or zsh): --vf '' keeps
+# Record a webcam on one branch while detecting on the other (bash or zsh): --vf '' keeps
 # the still frames that a live input skips by default, so the recording lasts as long as the capture
-vpipe-source --rtsp rtsp://cam1/stream --fps 25 --vf '' \
-  | vpipe-tee >(vpipe-view --out cam1.mp4 --fps 25 -- -c:v libx264 -pix_fmt yuv420p | vpipe-sink > /dev/null) \
+vpipe-source --device /dev/video0 --fps 25 --vf '' \
+  | vpipe-tee >(vpipe-view --out webcam.mp4 --fps 25 -- -c:v libx264 -pix_fmt yuv420p | vpipe-sink > /dev/null) \
   | vpipe-detect --onnx yolo26n.onnx | vpipe-view | vpipe-sink > /dev/null
 ```
 
-Tinygrad picks the GPU; set `DEV=CPU` (or `CUDA`, `METAL`, …) to choose. See [`vpipe-source`](./crates/vpipe-cli/README.md#vpipe-source), [`vpipe-detect`](./python/vpipe/plugins/README.md#vpipe-detect), [`vpipe-view`](./crates/vpipe-cli/README.md#vpipe-view) and [`vpipe-tee`](./crates/vpipe-cli/README.md#vpipe-tee) for every option, and [Building pipelines](./crates/vpipe-cli/README.md#building-pipelines) for more shapes of pipeline.
+A network camera works the same way with `--rtsp rtsp://HOST/STREAM`. Tinygrad picks the GPU; set `DEV=CPU` (or `CUDA`, `METAL`, …) to choose. See [`vpipe-source`](./crates/vpipe-cli/README.md#vpipe-source), [`vpipe-detect`](./python/vpipe/plugins/README.md#vpipe-detect), [`vpipe-view`](./crates/vpipe-cli/README.md#vpipe-view) and [`vpipe-tee`](./crates/vpipe-cli/README.md#vpipe-tee) for every option, and [Building pipelines](./crates/vpipe-cli/README.md#building-pipelines) for more shapes of pipeline.
 
 > [!WARNING]
 > Filters that drop lines (`jq select`, `grep`) go **after** `vpipe-sink`: a line dropped before it never frees its slot.
@@ -162,9 +167,9 @@ vpipe-top  /dev/shm  74.7 MiB of 7.8 GiB used  ░░░░░░░░░░░
     69974  vpipe-detect --onnx yolo26n.onnx
     69977  vpipe-sink
 
-/vpipe_cam2  640×480 · 8 slots · 7.0 MiB · 10.0 fps · newest frame #50, 20 ms old
+/vpipe_clip  640×480 · 8 slots · 7.0 MiB · 30.0 fps · newest frame #150, 20 ms old
   slots  ░░░█░░░░  1/8 busy
-    69975  vpipe-source --rtsp rtsp://cam2/stream --shm /vpipe_cam2 --pool-size 8
+    69975  vpipe-source --video clip.mp4 --realtime --loop --shm /vpipe_clip --pool-size 8
     69978  vpipe-sink
 ```
 
