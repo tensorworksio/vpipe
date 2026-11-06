@@ -4,6 +4,16 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
+/// The command name of vpipe-top. Every vpipe-top maps every arena only to read
+/// it: none counts as a process of the pipelines, or one would keep a stale arena
+/// from being reported, and show up under every arena of another vpipe-top.
+const MONITOR: &str = "vpipe-top";
+
+/// Whether a process that maps arenas is left out: this one, or another vpipe-top
+fn is_monitor(pid: u32, comm: &str, own_pid: u32) -> bool {
+    pid == own_pid || comm == MONITOR
+}
+
 /// One process that maps an arena
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Process {
@@ -12,8 +22,8 @@ pub struct Process {
     pub command: String,
 }
 
-/// Arena file name (in `dir`) → the processes that map it, by pid. Leaves this
-/// process out: it maps every arena to read it.
+/// Arena file name (in `dir`) → the processes that map it, by pid. Leaves every
+/// vpipe-top out, this one included (see [`MONITOR`]).
 pub fn mapping_processes(dir: &Path) -> HashMap<String, Vec<Process>> {
     let users = users(dir, std::process::id());
     users
@@ -47,21 +57,19 @@ fn users(dir: &Path, own_pid: u32) -> Users {
         else {
             continue;
         };
-        if pid == own_pid {
+        // Gone, or another user's: skipped
+        let Ok(comm) = std::fs::read_to_string(entry.path().join("comm")) else {
+            continue;
+        };
+        let comm = comm.trim();
+        if is_monitor(pid, comm, own_pid) {
             continue;
         }
-        // Gone, or another user's: skipped
-        let (Ok(maps), Ok(comm)) = (
-            std::fs::read_to_string(entry.path().join("maps")),
-            std::fs::read_to_string(entry.path().join("comm")),
-        ) else {
+        let Ok(maps) = std::fs::read_to_string(entry.path().join("maps")) else {
             continue;
         };
         for name in arenas_in_maps(&maps, dir) {
-            users
-                .entry(name)
-                .or_default()
-                .insert(pid, comm.trim().to_string());
+            users.entry(name).or_default().insert(pid, comm.to_string());
         }
     }
     users
@@ -122,7 +130,7 @@ fn parse_lsof(out: &str, dir: &Path, own_pid: u32) -> Users {
         match field {
             'p' => (pid, comm) = (value.parse().unwrap_or(0), String::new()),
             'c' => comm = value.to_string(),
-            'n' if pid != 0 && pid != own_pid => {
+            'n' if pid != 0 && !is_monitor(pid, &comm, own_pid) => {
                 let path = Path::new(value);
                 if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
                     if parent == dir {
@@ -193,7 +201,8 @@ mod tests {
         let out = format!(
             "p100\ncvpipe-source\nftxt\nn{d}/vpipe_cam1\nf3\nn{d}/other.lock\n\
              p200\ncpython3.14\nftxt\nn{d}/vpipe_cam1\nftxt\nn/usr/lib/dyld\n\
-             p300\ncvpipe-top\nftxt\nn{d}/vpipe_cam1\n",
+             p300\ncvpipe-top\nftxt\nn{d}/vpipe_cam1\n\
+             p400\ncvpipe-top\nftxt\nn{d}/vpipe_cam1\nftxt\nn{d}/vpipe_old\n",
             d = dir.display()
         );
         let users = parse_lsof(&out, dir, 300);
@@ -206,6 +215,13 @@ mod tests {
             users["other.lock"],
             BTreeMap::from([(100, "vpipe-source".into())])
         );
+    }
+
+    #[test]
+    fn every_vpipe_top_is_left_out() {
+        assert!(is_monitor(300, "vpipe-source", 300));
+        assert!(is_monitor(400, "vpipe-top", 300));
+        assert!(!is_monitor(400, "vpipe-source", 300));
     }
 
     #[test]

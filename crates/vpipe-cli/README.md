@@ -346,7 +346,7 @@ Each source has its own arena, so each pipeline gets one block. A stage that rea
 | `slots` | One cell per slot (64 per row): free `░`, busy `█` (green: one reference, yellow: more, after a `vpipe-tee`) |
 | Processes | One line per process that maps the arena, with its command line: `/proc/<pid>/maps` on Linux, `lsof` and `ps` on macOS. None means the arena is **stale** (its source was killed with `SIGKILL`), and the `rm` command that removes it is shown |
 
-It maps each arena once and only reads it: like `vpipe-stats`, it never retains or releases a slot. It leaves itself out of the processes, and drops its mapping as soon as the arena's file is gone, so the memory is given back. Files that aren't vpipe arenas, or belong to another user, are skipped.
+It maps each arena once and only reads it: like `vpipe-stats`, it never retains or releases a slot. It leaves itself out of the processes, and any other `vpipe-top` too: they map every arena only to read it, so an arena that only they map is still reported stale. It drops its mapping as soon as the arena's file is gone, so the memory is given back. Files that aren't vpipe arenas, or belong to another user, are skipped.
 
 | Option | Default | Description |
 | :--- | :--- | :--- |
