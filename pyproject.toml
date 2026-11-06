@@ -58,4 +58,5 @@ known_local_folder = ["conftest", "helpers"]
 python_version = "3.12"
 strict = true
 ignore_missing_imports = true
-mypy_path = "python"
+# tests/: conftest.py and helpers.py, which the tests import
+mypy_path = "python:tests"
