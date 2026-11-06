@@ -14,6 +14,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Iterator, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO, Any
@@ -31,6 +32,7 @@ SOURCE = str(BIN_DIR / "vpipe-source")
 SINK = str(BIN_DIR / "vpipe-sink")
 STATS = str(BIN_DIR / "vpipe-stats")
 VIEW = str(BIN_DIR / "vpipe-view")
+TEE = str(BIN_DIR / "vpipe-tee")
 # The console script of the Python plugin, next to the interpreter
 DETECT = str(Path(sys.executable).parent / "vpipe-detect")
 
@@ -40,7 +42,7 @@ pytestmark = [
         shutil.which("ffmpeg") is None, reason="ffmpeg is not installed"
     ),
     pytest.mark.skipif(
-        not all(Path(b).exists() for b in (SOURCE, SINK, STATS, VIEW)),
+        not all(Path(b).exists() for b in (SOURCE, SINK, STATS, VIEW, TEE)),
         reason=f"binaries not built in {BIN_DIR}: run `uv run invoke integration`",
     ),
 ]
@@ -366,6 +368,76 @@ def test_two_sources_share_one_plugin(
         assert not shm_path(second).exists()
     finally:
         shm_path(second).unlink(missing_ok=True)
+
+
+def _fifo_branch(
+    tmp_path: Path, stages: Sequence[list[str]], env: dict[str, str] | None = None
+) -> tuple[Path, Pipeline]:
+    """A branch of a vpipe-tee: a FIFO, and the stages that read it. The first
+    stage opens the FIFO itself, like `stage < fifo` in a shell: so the test never
+    blocks on it, and the tee sees the branch exit when that stage does."""
+    fifo = tmp_path / "branch.fifo"
+    os.mkfifo(fifo)
+    branch_dir = tmp_path / "branch"
+    branch_dir.mkdir()
+    first = ["sh", "-c", 'fifo=$1; shift; exec "$@" < "$fifo"', "sh", str(fifo)]
+    stages = [first + stages[0], *stages[1:]]
+    # The branch has no source of its own: `true` writes nothing
+    return fifo, Pipeline.start(branch_dir, [["true"]], stages, env)
+
+
+def test_each_branch_of_a_tee_gets_every_frame_and_releases_it(
+    tmp_path: Path, shm_name: str, plugin: list[str]
+) -> None:
+    # The plugin's branch is the slow one: the pool fills up behind it
+    fifo, branch = _fifo_branch(tmp_path, [[SINK]])
+    src = source(shm_name, "--lavfi", GRAY_RAMP, "--frames", "50", "--pool-size", "4")
+    with ThreadPoolExecutor(1) as pool:
+        branch_lines = pool.submit(lambda: list(branch.lines()))
+        lines, codes, pipeline = run_pipeline(
+            tmp_path,
+            [src],
+            [[TEE, str(fifo)], plugin, [SINK]],
+            env={"PLUGIN_DELAY": "0.005"},
+        )
+        copies = branch_lines.result(timeout=60)
+
+    assert codes == [0, 0, 0, 0], [pipeline.stderr(i) for i in range(4)]
+    assert branch.wait() == [0, 0], branch.stderr(1)
+    assert [line["frame_id"] for line in lines] == list(range(50))
+    assert all(line["plugin"]["mean"] == line["frame_id"] for line in lines)
+    # The other branch got the lines as they left the source
+    assert [line["frame_id"] for line in copies] == list(range(50))
+    assert not any("plugin" in line for line in copies)
+    # Both sinks released their references: the source drained without waiting
+    assert "still held" not in pipeline.stderr(0)
+    assert not shm_path(shm_name).exists()
+
+
+def test_a_branch_that_exits_stops_the_tee(
+    tmp_path: Path, shm_name: str, plugin: list[str]
+) -> None:
+    fifo, branch = _fifo_branch(
+        tmp_path,
+        [plugin + ["--on-error", "raise"], [SINK]],
+        env={"PLUGIN_CRASH_AFTER": "5"},
+    )
+    # A live input: the pipeline only stops because the branch does
+    src = source(
+        shm_name, "--lavfi", TESTSRC, "--pool-size", "4", "--drain-timeout", "0.5"
+    )
+    _, codes, pipeline = run_pipeline(tmp_path, [src], [[TEE, str(fifo)], [SINK]])
+    branch_codes = branch.wait()
+
+    assert branch_codes[1] != 0
+    assert "plugin crashed on purpose" in branch.stderr(1)
+    assert codes[1] == 1
+    assert "closed by its branch" in pipeline.stderr(1)
+    # The source noticed, gave up on the slots the crashed plugin held, and
+    # cleaned up
+    assert codes[0] == 0, pipeline.stderr(0)
+    assert "downstream exited" in pipeline.stderr(0)
+    assert not shm_path(shm_name).exists()
 
 
 def test_a_crashing_plugin_does_not_leak_the_arena(
