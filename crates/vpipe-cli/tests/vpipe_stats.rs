@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, Command, Output, Stdio};
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const FRAME_BYTES: usize = 64 * 64 * 3;
 const NUM_SLOTS: usize = 4;
@@ -190,10 +190,17 @@ fn stays_quiet_until_the_first_line() {
 fn stops_when_the_next_stage_exits() {
     let mut child = spawn_stats(&[]);
     drop(child.stdout.take());
-    // vpipe-stats may already be gone when the second line is written
+    // Lines until vpipe-stats is gone. Its first write can still find a reader: a
+    // child that another test spawns holds a copy of every pipe between its fork
+    // and its exec
     let mut stdin = child.stdin.take().unwrap();
-    let _ = writeln!(stdin, "{}", json!({"frame_id": 0}));
-    let _ = writeln!(stdin, "{}", json!({"frame_id": 1}));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut frame_id = 0;
+    while writeln!(stdin, "{}", json!({"frame_id": frame_id})).is_ok() && Instant::now() < deadline
+    {
+        frame_id += 1;
+        thread::sleep(Duration::from_millis(10));
+    }
     drop(stdin);
     let output = child.wait_with_output().unwrap();
 
@@ -203,20 +210,26 @@ fn stops_when_the_next_stage_exits() {
         stderr.contains("vpipe-stats: stdout closed by the next stage, stopping"),
         "{stderr}"
     );
-    assert!(stderr.contains("vpipe-stats: 0 line(s)"), "{stderr}");
+    // The summary still comes, after the message
+    assert!(stderr.ends_with(", 0 dropped\n"), "{stderr}");
 }
 
 #[test]
 fn prints_the_summary_on_ctrl_c() {
     let mut child = spawn_stats(&["--name", "live"]);
     let mut stdin = child.stdin.take().unwrap();
-    writeln!(stdin, "{}", json!({"frame_id": 7})).unwrap();
+    // A blank line, which is never counted, after the line
+    writeln!(stdin, "{}\n", json!({"frame_id": 7})).unwrap();
     stdin.flush().unwrap();
-    // Once the line came out, it has been counted
+    // Each line is forwarded before it is counted, and counted before the next one is
+    // read: once the blank line came out, the summary counts exactly one line
     let mut stdout = BufReader::new(child.stdout.take().unwrap());
     let mut line = String::new();
     stdout.read_line(&mut line).unwrap();
     assert_eq!(line, "{\"frame_id\":7}\n");
+    line.clear();
+    stdout.read_line(&mut line).unwrap();
+    assert_eq!(line, "\n");
 
     unsafe { libc::kill(child.id() as i32, libc::SIGINT) };
     let output = child.wait_with_output().unwrap();
