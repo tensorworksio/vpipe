@@ -79,6 +79,7 @@ One line = one frame = one JSON object, ending with `\n`.
       "class": "person",
       "score": 0.94,
       "bbox": [120, 80, 240, 510],
+      "track_id": 7,
       "attributes": { "reid": [0.021, -0.114, 0.882] }
     }
   ]
@@ -96,7 +97,7 @@ One line = one frame = one JSON object, ending with `\n`.
 | `leaky` | Optional | Which frames give way when the pipeline is slower than the source (`vpipe-source --leaky`): `no`, `upstream` or `downstream`. With `downstream`, a stage may skip this frame, and release its slot, when a newer frame of the same arena is already waiting. Stages that never skip frames ignore it. Rewrite it with `jq` to change the mode of one part of a pipeline |
 | `vpipe_version` | Recommended | Protocol version. `1.1` added the arena header (`LAYOUT_VERSION` 1): 1.0 and 1.1 stages can't share an arena |
 | `memory.type`, `dtype`, `layout`, `color` | Recommended | Describe the pixel buffer. Only `posix_shm` / `uint8` / `HWC` / `RGB` exist today |
-| `detections[]` | Optional | Results added by plugins. Each one has a `class` (string), a `score` in [0, 1] and a `bbox` as `[x1, y1, x2, y2]` with `x1 <= x2` and `y1 <= y2`, plus an optional `id` (string, unique in the line) and optional free-form `attributes` (an object). A `bbox` is always in **pixels of the frame in shared memory** (`memory.shape`), whatever size a model resized it to: a plugin maps its boxes back (`Letterbox.to_frame`), so the next stages can crop and draw without knowing what another stage did. `vpipe.check_detection` (Python) and `vpipe_cli::protocol::Detection` (Rust) check an entry, with the same rules |
+| `detections[]` | Optional | Results added by plugins. Each one has a `class` (string), a `score` in [0, 1] and a `bbox` as `[x1, y1, x2, y2]` with `x1 <= x2` and `y1 <= y2`, plus an optional `id` (string, unique in the line), an optional `track_id` (an unsigned integer, the same for one object across the frames of a source, written by a tracker) and optional free-form `attributes` (an object). A `bbox` is always in **pixels of the frame in shared memory** (`memory.shape`), whatever size a model resized it to: a plugin maps its boxes back (`Letterbox.to_frame`), so the next stages can crop and draw without knowing what another stage did. `vpipe.check_detection` (Python) and `vpipe_cli::protocol::Detection` (Rust) check an entry, with the same rules |
 | `errors[]` | Optional | Added by a Python plugin that failed on this frame and passed it on: `{"stage": "MyPlugin", "error": "RuntimeError: ..."}`. See [When a line fails](../../python/vpipe/README.md#when-a-line-fails) |
 
 Stages must **pass through every field they don't know**, so that plugins from different authors can be combined.

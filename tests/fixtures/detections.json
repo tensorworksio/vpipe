@@ -9,7 +9,8 @@
       "attributes": {"reid": [0.021, -0.114], "text": "AB-123"},
       "track_id": 7
     },
-    {"class": "", "score": 0, "bbox": [0, 0, 0, 0]}
+    {"class": "", "score": 0, "bbox": [0, 0, 0, 0]},
+    {"class": "person", "score": 0.5, "bbox": [0, 0, 1, 1], "track_id": 0}
   ],
   "invalid": [
     {"detection": [0, 0, 1, 1], "error": "not a JSON object"},
@@ -27,6 +28,12 @@
     {"detection": {"class": "a", "score": 0.5, "bbox": [2, 0, 1, 1]}, "error": "bbox must be [x1, y1, x2, y2], numbers with x1 <= x2 and y1 <= y2"},
     {"detection": {"class": "a", "score": 0.5, "bbox": [0, 2, 1, 1]}, "error": "bbox must be [x1, y1, x2, y2], numbers with x1 <= x2 and y1 <= y2"},
     {"detection": {"id": 0, "class": "a", "score": 0.5, "bbox": [0, 0, 1, 1]}, "error": "id is not a string"},
+    {"detection": {"class": "a", "score": 0.5, "bbox": [0, 0, 1, 1], "track_id": -1}, "error": "track_id is not an unsigned integer"},
+    {"detection": {"class": "a", "score": 0.5, "bbox": [0, 0, 1, 1], "track_id": "7"}, "error": "track_id is not an unsigned integer"},
+    {"detection": {"class": "a", "score": 0.5, "bbox": [0, 0, 1, 1], "track_id": true}, "error": "track_id is not an unsigned integer"},
+    {"detection": {"class": "a", "score": 0.5, "bbox": [0, 0, 1, 1], "track_id": 7.5}, "error": "track_id is not an unsigned integer"},
+    {"detection": {"class": "a", "score": 0.5, "bbox": [0, 0, 1, 1], "track_id": null}, "error": "track_id is not an unsigned integer"},
+    {"detection": {"class": "a", "score": 0.5, "bbox": [0, 0, 1, 1], "track_id": 7.0}, "error": "track_id is not an unsigned integer"},
     {"detection": {"class": "a", "score": 0.5, "bbox": [0, 0, 1, 1], "attributes": []}, "error": "attributes is not an object"}
   ]
 }
