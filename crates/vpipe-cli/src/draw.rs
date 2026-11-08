@@ -167,6 +167,8 @@ mod tests {
             score: 0.5,
             bbox,
             track_id: None,
+            text: None,
+            text_score: None,
         }
     }
 
