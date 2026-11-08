@@ -6,7 +6,14 @@ from tinygrad.device import Device
 
 from vpipe import VPipePlugin
 from vpipe.plugin import Frame
-from vpipe.tensor_bridge import Letterbox, crop, frame_tensor, letterbox, to_nchw
+from vpipe.tensor_bridge import (
+    Letterbox,
+    crop,
+    crop_batch,
+    frame_tensor,
+    letterbox,
+    to_nchw,
+)
 
 from conftest import FRAME_BYTES, SHAPE, Arena
 from helpers import DEVICES
@@ -182,3 +189,56 @@ def test_letterbox_keeps_the_pixels_when_no_resize_is_needed(
     expected = frame[0:32].transpose(2, 0, 1)[None] / 255
     np.testing.assert_allclose(batch.numpy()[:, :, 16:48], expected, rtol=1e-6)
     assert (batch.numpy()[:, :, :16] == 0).all()
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_crop_batch_crops_on_the_host_and_copies_the_crops(
+    arena: Arena, device: str
+) -> None:
+    frame = _gradient_frame(arena)
+    # A box of the output's size, on whole pixels, is a plain copy of its pixels
+    crops = crop_batch(frame, [[10, 5, 18, 9], [0, 0, 8, 4]], (4, 8), device=device)
+
+    assert crops.shape == (2, 4, 8, 3)
+    assert crops.device == Device.canonicalize(device)
+    assert (crops.numpy()[0] == frame[5:9, 10:18]).all()
+    assert (crops.numpy()[1] == frame[0:4, 0:8]).all()
+
+
+def test_crop_batch_interpolates_and_stretches(arena: Arena) -> None:
+    frame = _gradient_frame(arena)
+    # Half the size: each pixel is the mean of a 2x2 block, (y + x + c) + 1 on the
+    # gradient (no wrap below 256 here)
+    (half,) = crop_batch(frame, [[0, 0, 16, 8]], (4, 8)).numpy()
+    y, x, c = np.indices((4, 8, 3))
+    assert (half == 2 * y + 2 * x + c + 1).all()
+    # A 16x8 box into a square: x is squeezed twice as much as y
+    (square,) = crop_batch(frame, [[0, 0, 16, 8]], (8, 8)).numpy()
+    y, x, c = np.indices((8, 8, 3))
+    assert (square == np.rint(y + 2 * x + 0.5 + c)).all()
+
+
+def test_crop_batch_repeats_the_border_pixels(arena: Arena) -> None:
+    frame = _gradient_frame(arena)
+    # A box half outside the left border: its left half repeats column 0
+    (crop_,) = crop_batch(frame, [[-4, 10, 4, 12]], (2, 8)).numpy()
+    assert (crop_[:, :4] == frame[10:12, 0:1]).all()
+    assert (crop_[:, 4:] == frame[10:12, 0:4]).all()
+
+
+def test_crop_batch_pads_to_a_fixed_batch(arena: Arena) -> None:
+    frame = _gradient_frame(arena)
+
+    crops = crop_batch(frame, [[0, 0, 8, 4]], (4, 8), batch=3).numpy()
+    assert crops.shape == (3, 4, 8, 3)
+    assert (crops[0] == frame[0:4, 0:8]).all()
+    assert (crops[1:] == 0).all()
+    assert crop_batch(frame, np.zeros((0, 4)), (4, 8), batch=2).shape == (2, 4, 8, 3)
+    with pytest.raises(ValueError, match="3 boxes don't fit in a batch of 2"):
+        crop_batch(frame, [[0, 0, 1, 1]] * 3, (4, 8), batch=2)
+
+
+def test_crop_batch_takes_a_whole_frame(arena: Arena) -> None:
+    frame = _gradient_frame(arena)
+    with pytest.raises(ValueError, match=r"expected a whole \(H, W, C\) uint8 frame"):
+        crop_batch(frame[:, :, 0], [[0, 0, 1, 1]], (4, 8))
