@@ -6,8 +6,8 @@ Pipeline stages built on the [Python SDK](../python/vpipe/README.md). Each one i
 | :--- | :--- | :--- | :--- |
 | `vpipe-detect` | [`vpipe-detect/`](./vpipe-detect/README.md) | ✅ Available | `detections[]` from a YOLO model in ONNX: end-to-end, such as YOLO26, or a raw head, through NMS |
 | `vpipe-track` | [`vpipe-track/`](./vpipe-track/README.md) | ✅ Available | A `track_id` per detection, the same for one object on every frame (ByteTrack) |
+| `vpipe-ocr` | [`vpipe-ocr/`](./vpipe-ocr/README.md) | ✅ Available | The text read inside detections (`attributes.text`), such as license plates |
 | `vpipe-reid` | — | 🚧 Planned | A Re-ID embedding per detection |
-| `vpipe-ocr` | — | 🚧 Planned | Text read inside detections |
 
 ```text
 plugins/
@@ -19,6 +19,15 @@ plugins/
 │   │   └── __main__.py          # python -m vpipe_detect
 │   └── tests/
 │       └── test_detect.py
+├── vpipe-ocr/
+│   ├── pyproject.toml           # depends on vpipe, declares vpipe-ocr
+│   ├── README.md
+│   ├── src/vpipe_ocr/
+│   │   ├── __init__.py          # OcrPlugin(VPipePlugin)
+│   │   ├── __main__.py          # python -m vpipe_ocr
+│   │   └── decode.py            # characters from the model's probabilities
+│   └── tests/
+│       └── test_ocr.py
 └── vpipe-track/
     ├── pyproject.toml           # depends on vpipe and SciPy, declares vpipe-track
     ├── README.md
@@ -34,7 +43,7 @@ plugins/
 Living in vpipe's repository makes two differences with a plugin of yours:
 
 - **vpipe comes from this checkout.** The plugins are members of the uv workspace that the repository's `pyproject.toml` declares, and take `vpipe = { workspace = true }` instead of a Git source. `uv sync --dev` installs them in the development environment, editable: run them with `uv run vpipe-detect ...`, or put `.venv/bin` on your `PATH`.
-- **Their tests run with vpipe's.** They import what they share with vpipe's tests from the repository's [`tests/helpers.py`](../tests/helpers.py) (test arena names, Tinygrad devices, tiny ONNX detectors), and `uv run invoke test` runs them. The pipelines that run their commands are in the repository's [`tests/`](../tests), one file per command (`test_vpipe_detect.py`, `test_vpipe_track.py`).
+- **Their tests run with vpipe's.** They import what they share with vpipe's tests from the repository's [`tests/helpers.py`](../tests/helpers.py) (test arena names, Tinygrad devices, tiny ONNX detectors), and `uv run invoke test` runs them. The pipelines that run their commands are in the repository's [`tests/`](../tests), one file per command (`test_vpipe_detect.py`, `test_vpipe_ocr.py`, `test_vpipe_track.py`).
 
 `./install.sh --plugins` installs each one as you would install yours, with `uv tool install plugins/<name>`: in an environment of its own, with its command linked into `~/.local/bin` (`<prefix>/bin`), next to the `vpipe-*` tools. vpipe goes into these environments as a wheel built from this checkout, not as a link to it, so run `./install.sh --plugins` again after a `git pull`.
 
