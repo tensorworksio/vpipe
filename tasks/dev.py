@@ -1,5 +1,7 @@
 """Format, lint, type-check, build and test tasks."""
 
+from pathlib import Path
+
 from invoke.context import Context
 from invoke.tasks import task
 
@@ -22,9 +24,11 @@ def fmt(c: Context, check: bool = False) -> None:
 
 @task
 def lint(c: Context) -> None:
-    """Lint Rust code with clippy (warnings are errors) and install.sh with shellcheck."""
+    """Lint Rust code with clippy (warnings are errors), and install.sh and the
+    examples' scripts with shellcheck."""
     c.run("cargo clippy --workspace --all-targets -- -D warnings", echo=True)
-    c.run("shellcheck install.sh", echo=True)
+    scripts = ["install.sh", *sorted(map(str, Path("examples").glob("**/*.sh")))]
+    c.run(f"shellcheck {' '.join(scripts)}", echo=True)
 
 
 @task
