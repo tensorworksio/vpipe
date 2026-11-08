@@ -31,7 +31,7 @@ The frames stay in shared memory, and only one small JSON line per frame goes th
 | Command | Role |
 | :--- | :--- |
 | [`vpipe-source`](./crates/vpipe-cli/README.md#vpipe-source) | Decodes a webcam, a video file or an RTSP stream (with ffmpeg) into shared memory |
-| [`vpipe-detect`](./plugins/vpipe-detect/README.md) | Detects objects with an end-to-end ONNX model such as YOLO26, on the GPU |
+| [`vpipe-detect`](./plugins/vpipe-detect/README.md) | Detects objects with a YOLO model in ONNX, such as YOLO26 or YOLO11, on the GPU |
 | [`vpipe-track`](./plugins/vpipe-track/README.md) | Follows each detected object across frames (ByteTrack), with the same `track_id` on every frame |
 | [`vpipe-view`](./crates/vpipe-cli/README.md#vpipe-view) | Shows the frames with their detections drawn (`ffplay`), or records them (`--out`) |
 | [`vpipe-tee`](./crates/vpipe-cli/README.md#vpipe-tee) | Splits a pipeline into branches that work on the same frames, each ending with its own `vpipe-sink` |
@@ -100,7 +100,7 @@ Rebuild with `uv run invoke build` after changing Rust code. `uv run invoke --li
 
 ## Run a pipeline
 
-**1. Get a model.** `vpipe-detect` runs end-to-end ONNX models such as YOLO26. Export one with Ultralytics into vpipe's models folder, where `--onnx yolo26n.onnx` finds it from any directory (see [Models](./plugins/vpipe-detect/README.md#models)):
+**1. Get a model.** `vpipe-detect` runs YOLO models in ONNX: end-to-end ones such as YOLO26, and raw heads such as YOLO11 or most detectors published as ONNX, on which it runs NMS. Export YOLO26 with Ultralytics into vpipe's models folder, where `--onnx yolo26n.onnx` finds it from any directory (see [Models](./plugins/vpipe-detect/README.md#models)):
 
 ```bash
 mkdir -p ~/.local/share/vpipe/models && cd ~/.local/share/vpipe/models

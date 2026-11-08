@@ -1,7 +1,7 @@
 [project]
 name = "vpipe-detect"
 version = "0.1.0"
-description = "A vpipe plugin that detects objects with an end-to-end ONNX model, such as YOLO26"
+description = "A vpipe plugin that detects objects with a YOLO model in ONNX, such as YOLO26 or YOLO11"
 requires-python = ">=3.12"
 dependencies = [
     "vpipe",  # with Tinygrad and NumPy
