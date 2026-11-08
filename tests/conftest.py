@@ -13,6 +13,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
@@ -87,6 +88,9 @@ TRACK = str(Path(sys.executable).parent / "vpipe-track")
 # Every pixel of frame N has the value N % 256: plugins can check what they read
 GRAY_RAMP = "nullsrc=size=64x48:rate=25,format=gbrp,geq=r=N:g=N:b=N"
 TESTSRC = "testsrc2=size=64x48:rate=25"
+# A pipeline still running after this long is killed: a hung pipeline fails its
+# test instead of blocking the run
+PIPELINE_TIMEOUT = 60.0
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
@@ -146,11 +150,16 @@ def plugin(tmp_path: Path) -> list[str]:
 class Pipeline:
     """Processes connected by pipes, all in one process group (like a shell pipeline).
 
-    Every source writes to the same pipe, which feeds the first stage.
+    Every source writes to the same pipe, which feeds the first stage. A watchdog
+    kills the group after `timeout` seconds: the reads of its output then end, and
+    `lines()` and `wait()` fail the test.
     """
 
+    timeout: float = PIPELINE_TIMEOUT
     procs: list["subprocess.Popen[bytes]"] = field(default_factory=list)
     stderr_files: list[IO[bytes]] = field(default_factory=list)
+    timed_out: bool = False
+    watchdog: threading.Timer | None = None
 
     @classmethod
     def start(
@@ -159,8 +168,9 @@ class Pipeline:
         sources: Sequence[list[str]],
         stages: Sequence[list[str]],
         env: dict[str, str] | None = None,
+        timeout: float = PIPELINE_TIMEOUT,
     ) -> "Pipeline":
-        pipeline = cls()
+        pipeline = cls(timeout)
         full_env = {**os.environ, **(env or {})}
         read_end, write_end = os.pipe()
         for command in sources:
@@ -178,7 +188,23 @@ class Pipeline:
             if not last:
                 assert proc.stdout is not None
                 stdin = proc.stdout
+        pipeline.watchdog = threading.Timer(timeout, pipeline._expire)
+        pipeline.watchdog.daemon = True
+        pipeline.watchdog.start()
         return pipeline
+
+    def _expire(self) -> None:
+        if all(p.poll() is not None for p in self.procs):
+            return
+        self.timed_out = True
+        try:
+            self.signal_group(signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+    def _fail_if_timed_out(self) -> None:
+        if self.timed_out:
+            pytest.fail(f"pipeline still running after {self.timeout} s: killed")
 
     def _spawn(
         self,
@@ -213,6 +239,7 @@ class Pipeline:
         """JSON lines printed by the last stage, until EOF."""
         for raw in self.stdout:
             yield orjson.loads(raw)
+        self._fail_if_timed_out()
 
     def signal_group(self, sig: int) -> None:
         """Like Ctrl+C in a terminal: the signal reaches every process."""
@@ -221,10 +248,15 @@ class Pipeline:
     def wait(self, timeout: float = 60) -> list[int]:
         deadline = time.monotonic() + timeout
         try:
-            return [p.wait(max(0.1, deadline - time.monotonic())) for p in self.procs]
+            codes = [p.wait(max(0.1, deadline - time.monotonic())) for p in self.procs]
         except subprocess.TimeoutExpired:
             self.signal_group(signal.SIGKILL)
             raise
+        finally:
+            if self.watchdog is not None:
+                self.watchdog.cancel()
+        self._fail_if_timed_out()
+        return codes
 
     def stderr(self, index: int) -> str:
         f = self.stderr_files[index]

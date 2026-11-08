@@ -212,7 +212,7 @@ uv run invoke check         # formatting, clippy, mypy, build and every test: ru
 uv run invoke fmt           # format the Python and Rust code
 ```
 
-The unit tests (`tests/unit/`) need no binary. The integration tests (directly in `tests/`, one file per stage) run real pipelines of release binaries and plugins on inputs that ffmpeg generates on the fly, so no test media is needed. Every test checks that no arena file is left behind.
+The unit tests (`tests/unit/`) need no binary. The integration tests (directly in `tests/`, one file per stage) run real pipelines of release binaries and plugins on inputs that ffmpeg generates on the fly, so no test media is needed. Every test checks that no arena file is left behind, and a pipeline still running after 60 s is killed, which fails its test instead of blocking the run.
 
 Read [`AGENTS.md`](./AGENTS.md) before changing code: it covers dependencies, formatting, typing, tests and the git workflow.
 
