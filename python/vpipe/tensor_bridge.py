@@ -3,7 +3,8 @@
 A frame is a read-only NumPy view on a slot, which Tinygrad can't take as it is:
 its copy to a GPU asks for a writable buffer. `frame_tensor` bridges the two
 without an extra copy, then `crop`, `to_nchw` and `letterbox` prepare model inputs on
-the device.
+the device. `crop_batch` is for models that only look at small parts of a frame
+(OCR, Re-ID): it resizes them on the host, and copies only them to the device.
 """
 
 import ctypes
@@ -160,3 +161,58 @@ def letterbox(
         value=fill / 255,
     )
     return padded, box
+
+
+def crop_batch(
+    frame: Frame,
+    boxes: npt.ArrayLike,
+    size: tuple[int, int],
+    batch: int | None = None,
+    device: str | None = None,
+) -> Tensor:
+    """The parts of a frame inside `boxes`, each resized to `size` = (height,
+    width), as an (N, height, width, C) uint8 Tensor on `device`.
+
+    Each box is [x1, y1, x2, y2] in pixels of the frame, like a detection's `bbox`,
+    and is stretched to `size`, with bilinear interpolation (pixel centers at +0.5,
+    like OpenCV's INTER_LINEAR). A box that spills over the border repeats the
+    border pixels. The crops are made on the host, from the frame in shared memory,
+    and only they are copied to the device: a few KB per box, instead of the whole
+    frame, and always the same shape, which a model compiled with TinyJit needs.
+    With `batch`, the crops are padded with black ones up to that many.
+    """
+    _check_whole_frame(frame)
+    rows = np.asarray(boxes, dtype=np.float64).reshape(-1, 4)
+    if batch is not None and len(rows) > batch:
+        raise ValueError(f"{len(rows)} boxes don't fit in a batch of {batch}")
+    crops = np.zeros((batch or len(rows), *size, frame.shape[2]), dtype=np.uint8)
+    if len(rows):
+        crops[: len(rows)] = _sample(frame, rows, size)
+    return Tensor(crops, device=Device.canonicalize(device)).realize()
+
+
+def _sample(
+    frame: Frame, boxes: npt.NDArray[np.float64], size: tuple[int, int]
+) -> npt.NDArray[np.uint8]:
+    """Bilinear samples of (N, 4) boxes on a size grid: (N, height, width, C)."""
+    height, width = size
+    x1, y1, x2, y2 = (boxes[:, i : i + 1] for i in range(4))
+    # The source coordinates of each output pixel's center, per box: (N, width)
+    # and (N, height)
+    xs = x1 + (np.arange(width) + 0.5) * (x2 - x1) / width - 0.5
+    ys = y1 + (np.arange(height) + 0.5) * (y2 - y1) / height - 0.5
+    left, top = np.floor(xs), np.floor(ys)
+    fx = (xs - left)[:, np.newaxis, :, np.newaxis]
+    fy = (ys - top)[:, :, np.newaxis, np.newaxis]
+    # The two neighbors on each axis, clamped to the frame: (N, 1, width) and
+    # (N, height, 1), so that indexing the frame with them gives (N, height, width, C)
+    frame_h, frame_w = frame.shape[:2]
+    x_a = np.clip(left, 0, frame_w - 1).astype(np.intp)[:, np.newaxis, :]
+    x_b = np.clip(left + 1, 0, frame_w - 1).astype(np.intp)[:, np.newaxis, :]
+    y_a = np.clip(top, 0, frame_h - 1).astype(np.intp)[:, :, np.newaxis]
+    y_b = np.clip(top + 1, 0, frame_h - 1).astype(np.intp)[:, :, np.newaxis]
+    above = frame[y_a, x_a] * (1 - fx) + frame[y_a, x_b] * fx
+    below = frame[y_b, x_a] * (1 - fx) + frame[y_b, x_b] * fx
+    sampled = above * (1 - fy) + below * fy
+    crops: npt.NDArray[np.uint8] = np.clip(np.rint(sampled), 0, 255).astype(np.uint8)
+    return crops

@@ -9,7 +9,7 @@ This package is what plugin authors import. It provides **`VPipePlugin`**, a bas
 | `plugin.py` | `VPipePlugin`: stdio loop, `stdout` protection, zero-copy frame view |
 | `models.py` | `models_dir()`, `find_model()`, `model_arg()`: where plugins find their models |
 | `protocol.py` | `check_line()`: checks that a JSONL line points at a frame the SDK can read. `Detection` and `check_detection()`: one entry of `detections` |
-| `tensor_bridge.py` | `frame_tensor()`, `crop()`, `to_nchw()`, `letterbox()`: frames → `tinygrad.Tensor` model inputs |
+| `tensor_bridge.py` | `frame_tensor()`, `crop()`, `to_nchw()`, `letterbox()`, `crop_batch()`: frames → `tinygrad.Tensor` model inputs |
 | `_core.pyi` | Type stub for the compiled Rust module |
 | `_core.*.so` | Compiled Rust module (build output, not committed) |
 
@@ -286,8 +286,8 @@ from typing import Any
 import numpy as np
 from tinygrad.nn.onnx import OnnxRunner
 
-from vpipe import VPipePlugin
-from vpipe.tensor_bridge import crop, frame_tensor, to_nchw
+from vpipe import VPipePlugin, model_arg
+from vpipe.tensor_bridge import crop_batch
 
 
 class ReIDPlugin(VPipePlugin):
@@ -309,9 +309,10 @@ class ReIDPlugin(VPipePlugin):
         people = [d for d in meta.get("detections", []) if d["class"] == "person"]
         if not people:
             return meta
-        image = frame_tensor(frame)                        # one copy to the GPU, as uint8
         for det in people:
-            inp = to_nchw(crop(image, det["bbox"]), size=(256, 128))  # on the GPU
+            # (1, 256, 128, 3) uint8: resized on the host, only the crop goes to the GPU
+            person = crop_batch(frame, [det["bbox"]], (256, 128))
+            inp = person.permute(0, 3, 1, 2).float() / 255  # (1, 3, 256, 128) in [0, 1]
             emb = next(iter(self.runner({"input": inp}).values()))
             det.setdefault("attributes", {})["reid"] = emb.numpy().ravel().tolist()
         return meta
@@ -321,7 +322,7 @@ if __name__ == "__main__":
     ReIDPlugin.main()
 ```
 
-Model-specific normalization (mean, std) goes after `to_nchw`. See below for what the three helpers do.
+Model-specific normalization (mean, std) goes after the division. Every crop has the same shape, whatever the size of the person: the model then runs on fixed shapes, which Tinygrad compiles once. See below for what each helper does.
 
 ### From frames to Tinygrad tensors (`vpipe.tensor_bridge`)
 
@@ -333,8 +334,9 @@ Model-specific normalization (mean, std) goes after `to_nchw`. See below for wha
 | `crop(image, bbox)` | The part of the image inside `[x1, y1, x2, y2]`, widened to whole pixels and clamped to the image. `ValueError` when nothing is left. Lazy: computed on the device, with no copy back to the host |
 | `to_nchw(image, size=None)` | The `(1, C, H, W)` float32 batch most models take, scaled to `[0, 1]`, and resized to `size = (height, width)` with bilinear interpolation when given |
 | `letterbox(image, size, fill=114)` | The same batch, resized to fit `size` **without stretching**: the image is centered and the rest is filled with gray `fill`, as YOLO models expect. Also returns a `Letterbox`, whose `to_frame(boxes)` maps `[x1, y1, x2, y2]` boxes from the model input back to the image's pixels |
+| `crop_batch(frame, boxes, size, batch=None, device=None)` | The parts of the **frame** (not a tensor) inside `boxes`, each stretched to `size = (height, width)` with bilinear interpolation, as an `(N, height, width, C)` uint8 tensor on the device. The crops are made on the host and only they are copied: a few KB per box instead of the whole frame. A box that spills over the border repeats the border pixels. With `batch`, the crops are padded with black ones up to that many, for a model compiled for a fixed batch |
 
-Use `to_nchw` for crops that a model takes stretched (Re-ID), and `letterbox` for detectors. A detector's boxes come out in model-input pixels: map them back with `to_frame` before writing them to `meta`, since every `bbox` in the protocol is in pixels of the frame in shared memory.
+Use `letterbox` for detectors, which look at the whole frame, and `crop_batch` for models that look at small parts of it (OCR, Re-ID). A detector's boxes come out in model-input pixels: map them back with `to_frame` before writing them to `meta`, since every `bbox` in the protocol is in pixels of the frame in shared memory.
 
 ```python
 image = frame_tensor(frame)                    # one uint8 copy to the GPU
@@ -344,7 +346,7 @@ boxes = box.to_frame(model_boxes)              # (N, 4) model pixels -> frame pi
 
 Resizing in the plugin rather than in `vpipe-source` (`--width/--height`) keeps the full-resolution frame in shared memory for the next stages: the sink draws on it, and Re-ID crops it. Once the frame is on the GPU, the resize costs about 0.25 ms for 1080p → 640×640 (RTX 2070, JIT-compiled).
 
-`device` defaults to Tinygrad's default device, set with the `DEV` environment variable. Crop the tensor rather than the frame: `frame_tensor` takes whole frames only, and many crops of one frame then cost a single copy to the GPU.
+`device` defaults to Tinygrad's default device, set with the `DEV` environment variable. `frame_tensor` takes whole frames only: to work on a part of the frame on the device, crop the tensor. For small parts that a model takes at a fixed size, prefer `crop_batch`: copying a 1080p frame (6 MB, about 8 ms on an RTX 2070) to read a few plates of 25 KB wastes time, and `crop`'s shape changes with every box, so Tinygrad compiles new kernels for each new size, while `crop_batch`'s doesn't.
 
 Tinygrad's CPU device needs `clang` to compile its kernels (`apt install clang` on Linux, the Xcode command line tools on macOS).
 
