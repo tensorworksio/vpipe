@@ -69,11 +69,11 @@ The one pre-processing step `vpipe-detect` does is the resize, which can't be in
 
 ## How a frame is processed
 
-Everything up to the model's output runs on the device, in two functions compiled with `TinyJit`. The letterbox is compiled for each frame size. The model, with the candidate selection of a raw head, is compiled once, for its input size, so a camera of a new size doesn't recompile it. Only the 300 × 6 floats of an end-to-end model (7 KB), or the 1000 × 6 of a raw head's candidates (24 KB), come back to the host.
+Everything up to the model's output runs on the device, in two functions compiled with `TinyJit`. The letterbox is compiled for each frame size, and starts with the frame's copy to the device: `frame_tensor` only wraps the slot, and `TinyJit` replays the copy with the kernels (see [Copy inside `TinyJit`](../../python/vpipe/README.md#from-frames-to-tinygrad-tensors-vpipetensor_bridge)). The model, with the candidate selection of a raw head, is compiled once, for its input size, so a camera of a new size doesn't recompile it. Only the 300 × 6 floats of an end-to-end model (7 KB), or the 1000 × 6 of a raw head's candidates (24 KB), come back to the host.
 
 ```mermaid
 flowchart LR
-    SHM[("Frame in shared memory<br/>1920×1080 uint8")] -->|"frame_tensor:<br/>one uint8 copy"| GPU
+    SHM[("Frame in shared memory<br/>1920×1080 uint8")] -->|"frame_tensor wraps it,<br/>the letterbox's TinyJit<br/>copies it as uint8"| GPU
     subgraph GPU ["On the device"]
         direction TB
         LB["letterbox (TinyJit per frame size):<br/>resize to 640×360,<br/>gray bands to 640×640, float"] --> YOLO["model (TinyJit, once)"]
@@ -96,10 +96,10 @@ Measured with YOLO26n on an RTX 2070 (CUDA), 1080p frames:
 
 | Step | Time |
 | :--- | :--- |
-| Copy of the uint8 frame to the GPU | ~8 ms per frame |
-| Letterbox + model + readback | ~16.5 ms per frame |
-| Whole pipeline `vpipe-source --video \| vpipe-detect \| vpipe-stats \| vpipe-sink` | 45 fps |
-| Same pipeline with a raw head, YOLO26n trained on license plates, `(1, 5, 8400)` | 50 fps |
+| Copy of the uint8 frame to the GPU, and letterbox (one `TinyJit`) | ~1.8 ms per frame |
+| Model + readback | ~12.5 ms per frame |
+| Whole pipeline `vpipe-source --video \| vpipe-detect \| vpipe-stats \| vpipe-sink` | 68 fps |
+| Same pipeline with a raw head, YOLO26n trained on license plates, `(1, 5, 8400)` | 68 fps |
 | Warm-up, before the first frame | ~26 s |
 
 **Warm-up.** Tinygrad schedules and compiles the model's kernels the first time it runs it, and `TinyJit` captures them on the second run. `vpipe-detect` does both on a gray image when it starts, before reading `stdin`, and logs how long it took. When `stderr` is a terminal, it shows Tinygrad's own progress meanwhile (`DEBUG=1` for the warm-up only): the kernels scheduled and a `compiling` bar. In a log file it stays quiet, since the bar redraws itself. YOLO26 takes about 26 s, mostly in its `TopK` (YOLOv8 took 8 s). After that, the first frame of each new size takes about 1.5 s, for its letterbox. Live sources drop frames meanwhile (`--leaky`). For a short input, such as a single image, raise the source's `--drain-timeout`: it otherwise gives up on the slots after 2 s without progress and removes the arena before the detector has read the frame.

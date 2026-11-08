@@ -141,7 +141,7 @@ class DetectionModel:
         the second run. Doing it before reading stdin keeps that out of the
         pipeline: the first frame of each size then only compiles its letterbox.
         """
-        gray = Tensor(np.full((*self.size, 3), 114, dtype=np.uint8)).realize()
+        gray = frame_tensor(np.full((*self.size, 3), 114, dtype=np.uint8))
         for _ in range(2):
             self._run(gray)
 
@@ -149,7 +149,8 @@ class DetectionModel:
         return self.names.get(class_id, str(class_id))
 
     def _letterbox(self, image: Tensor) -> Tensor:
-        batch, _ = letterbox(image, self.size)
+        # The frame is copied to the device here, where TinyJit replays the copy
+        batch, _ = letterbox(image.to(Device.DEFAULT), self.size)
         return batch.cast(self.input_dtype).realize()
 
     def _head(self, shape: tuple[int, ...]) -> Head:
@@ -223,7 +224,8 @@ class DetectionModel:
         iou: float = 0.7,
         max_det: int = 300,
     ) -> Detections:
-        """Runs the model on an (H, W, 3) uint8 image (see `frame_tensor`).
+        """Runs the model on an (H, W, 3) uint8 image in host memory, from
+        `frame_tensor`.
 
         Returns at most `max_det` detections scored at least `conf`, of `classes`
         (default: all), as (N, 6) rows in image pixels, in the model's order (best

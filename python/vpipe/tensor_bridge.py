@@ -2,9 +2,15 @@
 
 A frame is a read-only NumPy view on a slot, which Tinygrad can't take as it is:
 its copy to a GPU asks for a writable buffer. `frame_tensor` bridges the two
-without an extra copy, then `crop`, `to_nchw` and `letterbox` prepare model inputs on
-the device. `crop_batch` is for models that only look at small parts of a frame
-(OCR, Re-ID): it resizes them on the host, and copies only them to the device.
+without a copy, as a tensor in host memory that the model's TinyJit function moves
+to the device. There, `crop`, `to_nchw` and `letterbox` prepare model inputs.
+`crop_batch` is for models that only look at small parts of a frame (OCR, Re-ID):
+it resizes them on the host, so that only they are copied to the device.
+
+Why the copy belongs inside TinyJit: realizing a tensor outside of a JIT makes
+Tinygrad look through every live tensor first, which takes milliseconds once a
+model is loaded (12 ms for a 1080p frame next to a YOLO detector, RTX 2070), while
+TinyJit replays the copy with the model's kernels, without scheduling anything.
 """
 
 import ctypes
@@ -14,11 +20,13 @@ from dataclasses import dataclass
 
 import numpy as np
 import numpy.typing as npt
-from tinygrad.device import Device
-from tinygrad.dtype import dtypes
 from tinygrad.tensor import Tensor
 
 from .plugin import Frame
+
+# Tinygrad's device for NumPy arrays: a tensor there wraps the array, already
+# realized, and `.to(device)` copies it
+HOST = "NPY"
 
 
 def _check_whole_frame(frame: Frame) -> None:
@@ -37,22 +45,19 @@ def _writable_alias(frame: Frame) -> npt.NDArray[np.uint8]:
     return np.ctypeslib.as_array(buf).reshape(frame.shape)
 
 
-def frame_tensor(frame: Frame, device: str | None = None) -> Tensor:
-    """The frame as an (H, W, C) uint8 Tensor on `device`.
+def frame_tensor(frame: Frame) -> Tensor:
+    """The frame as an (H, W, C) uint8 Tensor in host memory, which wraps the slot
+    without a copy.
 
-    `device` defaults to Tinygrad's default device (set with the `DEV` environment
-    variable). On the CPU device, the tensor wraps the slot (Tensor.from_blob): no
-    copy, but it shows the slot's current pixels, so use it before process_frame
-    returns. On any other device, the frame is copied once, as uint8, before this
-    function returns: the tensor no longer depends on the slot.
+    Move it to the device inside the TinyJit function that runs the model, with
+    `image.to(Device.DEFAULT)`: TinyJit then copies it at each call, once, as
+    uint8, with no scheduling (see the module's docstring). Tinygrad runs no kernel
+    on the host tensor itself. The copy reads the slot when it runs: do it before
+    process_frame returns, since the source refills the slot after the sink
+    releases it.
     """
     _check_whole_frame(frame)
-    device = Device.canonicalize(device)
-    if device.split(":")[0] == "CPU":
-        return Tensor.from_blob(
-            frame.ctypes.data, frame.shape, dtype=dtypes.uint8, device=device
-        )
-    return Tensor(_writable_alias(frame), device=device).realize()
+    return Tensor(_writable_alias(frame), device=HOST)
 
 
 def crop(image: Tensor, bbox: Sequence[float]) -> Tensor:
@@ -168,18 +173,18 @@ def crop_batch(
     boxes: npt.ArrayLike,
     size: tuple[int, int],
     batch: int | None = None,
-    device: str | None = None,
 ) -> Tensor:
     """The parts of a frame inside `boxes`, each resized to `size` = (height,
-    width), as an (N, height, width, C) uint8 Tensor on `device`.
+    width), as an (N, height, width, C) uint8 Tensor in host memory.
 
     Each box is [x1, y1, x2, y2] in pixels of the frame, like a detection's `bbox`,
     and is stretched to `size`, with bilinear interpolation (pixel centers at +0.5,
     like OpenCV's INTER_LINEAR). A box that spills over the border repeats the
     border pixels. The crops are made on the host, from the frame in shared memory,
-    and only they are copied to the device: a few KB per box, instead of the whole
-    frame, and always the same shape, which a model compiled with TinyJit needs.
-    With `batch`, the crops are padded with black ones up to that many.
+    so that only they are copied to the device: a few KB per box, instead of the
+    whole frame, and always the same shape, which a model compiled with TinyJit
+    needs. Like `frame_tensor`'s, move the tensor to the device inside the TinyJit
+    function. With `batch`, the crops are padded with black ones up to that many.
     """
     _check_whole_frame(frame)
     rows = np.asarray(boxes, dtype=np.float64).reshape(-1, 4)
@@ -188,31 +193,40 @@ def crop_batch(
     crops = np.zeros((batch or len(rows), *size, frame.shape[2]), dtype=np.uint8)
     if len(rows):
         crops[: len(rows)] = _sample(frame, rows, size)
-    return Tensor(crops, device=Device.canonicalize(device)).realize()
+    return Tensor(crops, device=HOST)
 
 
 def _sample(
     frame: Frame, boxes: npt.NDArray[np.float64], size: tuple[int, int]
 ) -> npt.NDArray[np.uint8]:
-    """Bilinear samples of (N, 4) boxes on a size grid: (N, height, width, C)."""
+    """Bilinear samples of (N, 4) boxes on a size grid: (N, height, width, C).
+
+    Each box reads only the rows and the columns it covers, in float32, and is
+    interpolated along y, then along x: a 64x128 crop takes about 0.3 ms, whatever
+    the size of the frame.
+    """
     height, width = size
-    x1, y1, x2, y2 = (boxes[:, i : i + 1] for i in range(4))
-    # The source coordinates of each output pixel's center, per box: (N, width)
-    # and (N, height)
-    xs = x1 + (np.arange(width) + 0.5) * (x2 - x1) / width - 0.5
-    ys = y1 + (np.arange(height) + 0.5) * (y2 - y1) / height - 0.5
-    left, top = np.floor(xs), np.floor(ys)
-    fx = (xs - left)[:, np.newaxis, :, np.newaxis]
-    fy = (ys - top)[:, :, np.newaxis, np.newaxis]
-    # The two neighbors on each axis, clamped to the frame: (N, 1, width) and
-    # (N, height, 1), so that indexing the frame with them gives (N, height, width, C)
     frame_h, frame_w = frame.shape[:2]
-    x_a = np.clip(left, 0, frame_w - 1).astype(np.intp)[:, np.newaxis, :]
-    x_b = np.clip(left + 1, 0, frame_w - 1).astype(np.intp)[:, np.newaxis, :]
-    y_a = np.clip(top, 0, frame_h - 1).astype(np.intp)[:, :, np.newaxis]
-    y_b = np.clip(top + 1, 0, frame_h - 1).astype(np.intp)[:, :, np.newaxis]
-    above = frame[y_a, x_a] * (1 - fx) + frame[y_a, x_b] * fx
-    below = frame[y_b, x_a] * (1 - fx) + frame[y_b, x_b] * fx
-    sampled = above * (1 - fy) + below * fy
-    crops: npt.NDArray[np.uint8] = np.clip(np.rint(sampled), 0, 255).astype(np.uint8)
+    crops = np.empty((len(boxes), height, width, frame.shape[2]), dtype=np.uint8)
+    for crop, (x1, y1, x2, y2) in zip(crops, boxes):
+        # The source coordinates of each output pixel's center
+        xs = x1 + (np.arange(width) + 0.5) * (x2 - x1) / width - 0.5
+        ys = y1 + (np.arange(height) + 0.5) * (y2 - y1) / height - 0.5
+        left, top = np.floor(xs), np.floor(ys)
+        # The two neighbors on each axis, clamped to the frame
+        x_a = np.clip(left, 0, frame_w - 1).astype(np.intp)
+        x_b = np.clip(left + 1, 0, frame_w - 1).astype(np.intp)
+        y_a = np.clip(top, 0, frame_h - 1).astype(np.intp)
+        y_b = np.clip(top + 1, 0, frame_h - 1).astype(np.intp)
+        # Along y, on the columns the box covers: (height, columns, C)
+        first, last = int(x_a.min()), int(x_b.max()) + 1
+        above = frame[y_a, first:last].astype(np.float32)
+        below = frame[y_b, first:last].astype(np.float32)
+        fy = (ys - top).astype(np.float32)[:, np.newaxis, np.newaxis]
+        rows = above + (below - above) * fy
+        # Then along x: (height, width, C)
+        on_left, on_right = rows[:, x_a - first], rows[:, x_b - first]
+        fx = (xs - left).astype(np.float32)[np.newaxis, :, np.newaxis]
+        sampled = on_left + (on_right - on_left) * fx
+        crop[...] = np.clip(np.rint(sampled), 0, 255)
     return crops

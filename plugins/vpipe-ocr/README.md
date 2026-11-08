@@ -69,7 +69,7 @@ flowchart LR
     HOST --> JSON["attributes.text, text_score"]
 ```
 
-The crops are made on the host, from the frame in shared memory, with [`crop_batch`](../../python/vpipe/README.md#from-frames-to-tinygrad-tensors-vpipetensor_bridge): only the plates are copied to the device (24 KB each), not the whole frame, and they always have the model's shape, so the model is compiled once per batch size.
+The crops are made on the host, from the frame in shared memory, with [`crop_batch`](../../python/vpipe/README.md#from-frames-to-tinygrad-tensors-vpipetensor_bridge): only the plates are copied to the device (24 KB each), not the whole frame, and they always have the model's shape, so the model is compiled once per batch size. The copy is the first step of the model's `TinyJit` function, which replays it with the kernels.
 
 ## Speed
 
@@ -77,10 +77,11 @@ Measured with `cct_s_v2_global` on an RTX 2070 (CUDA):
 
 | Step | Time |
 | :--- | :--- |
-| One plate (batch of 1) | ~8 ms |
-| Four plates (batch of 4) | ~16 ms |
-| Warm-up, before the first frame (batches of 1, 2 and 4) | ~17 s |
-| `vpipe-detect` (plates) + `vpipe-track` + `vpipe-ocr` on a 1080p street video | 37 fps |
+| Crops, on the host | ~0.3 ms per plate |
+| One plate (batch of 1): crop, copy, model and readback | ~5 ms |
+| Four plates (batch of 4) | ~13 ms |
+| Warm-up, before the first frame (batches of 1, 2 and 4) | ~14 s |
+| `vpipe-detect` (plates) + `vpipe-track` + `vpipe-ocr` on a 1080p street video | 45 fps |
 
 ## Testing
 
