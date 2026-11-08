@@ -145,3 +145,77 @@ def tiny_raw_detector_onnx(path: Path, names: str | None = NAMES) -> str:
     scores a person with the input's mean."""
     head = np.array(RAW_ANCHORS, dtype=np.float32).T[np.newaxis]
     return tiny_detector_onnx(path, names=names, output=head, mean_at=(0, 4, 0))
+
+
+# --- A tiny ONNX text recognition model for vpipe-ocr --------------------------
+
+# The characters the tiny OCR model scores, the last one being its padding
+OCR_ALPHABET = "ABCD_"
+
+
+def tiny_ocr_onnx(
+    path: Path,
+    layout: str = "NHWC",
+    dtype: str = "uint8",
+    channels: int = 3,
+    batch: int | str = "N",
+    size: tuple[int, int] = (8, 16),
+) -> str:
+    """A model that reads "BC" in bright images and "AC" in dark ones.
+
+    Its input is a batch of `size` images, uint8 (normalized in the model) or float
+    in [0, 1]. Its outputs are a (N, 2) score that vpipe-ocr must ignore, then the
+    probabilities of the 5 characters of OCR_ALPHABET at 4 positions, (N, 4, 5),
+    through a softmax: position 0 reads B when the image's mean is over 0.25, A
+    otherwise, position 1 reads C, and the others the padding.
+    """
+    import onnx
+    from onnx import TensorProto, helper, numpy_helper
+
+    height, width = size
+    if layout == "NHWC":
+        shape: list[int | str] = [batch, height, width, channels]
+    else:
+        shape = [batch, channels, height, width]
+    base = np.zeros((4, 5), dtype=np.float32)
+    base[0, 0] = base[1, 2] = base[2, 4] = base[3, 4] = 5
+    mask = np.zeros((4, 5), dtype=np.float32)
+    mask[0, 1] = 20
+    nodes = []
+    image = "input"
+    if dtype == "uint8":
+        nodes += [
+            helper.make_node("Cast", ["input"], ["as_float"], to=TensorProto.FLOAT),
+            helper.make_node("Div", ["as_float", "max"], ["scaled"]),
+        ]
+        image = "scaled"
+    nodes += [
+        helper.make_node("ReduceMean", [image], ["mean"], axes=[1, 2, 3], keepdims=0),
+        helper.make_node("Reshape", ["mean", "column"], ["mean_3d"]),
+        helper.make_node("Mul", ["mean_3d", "mask"], ["shift"]),
+        helper.make_node("Add", ["base", "shift"], ["logits"]),
+        helper.make_node("Softmax", ["logits"], ["chars"], axis=-1),
+        helper.make_node("Reshape", ["mean", "pair"], ["mean_2d"]),
+        helper.make_node("Mul", ["mean_2d", "two"], ["region"]),
+    ]
+    elem = TensorProto.UINT8 if dtype == "uint8" else TensorProto.FLOAT
+    graph = helper.make_graph(
+        nodes,
+        "tiny_ocr",
+        [helper.make_tensor_value_info("input", elem, shape)],
+        [
+            helper.make_tensor_value_info("region", TensorProto.FLOAT, [batch, 2]),
+            helper.make_tensor_value_info("chars", TensorProto.FLOAT, [batch, 4, 5]),
+        ],
+        [
+            numpy_helper.from_array(np.array(255, dtype=np.float32), "max"),
+            numpy_helper.from_array(base, "base"),
+            numpy_helper.from_array(mask, "mask"),
+            numpy_helper.from_array(np.array([-1, 1, 1], dtype=np.int64), "column"),
+            numpy_helper.from_array(np.array([-1, 1], dtype=np.int64), "pair"),
+            numpy_helper.from_array(np.ones((1, 2), dtype=np.float32), "two"),
+        ],
+    )
+    model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 17)])
+    onnx.save(model, path)
+    return str(path)
