@@ -6,11 +6,12 @@
       "class": "car",
       "score": 1,
       "bbox": [0.5, 0, 0.5, 10.25],
-      "attributes": {"reid": [0.021, -0.114], "text": "AB-123"},
+      "attributes": {"reid": [0.021, -0.114], "text": "AB-123", "text_score": 0.91},
       "track_id": 7
     },
     {"class": "", "score": 0, "bbox": [0, 0, 0, 0]},
-    {"class": "person", "score": 0.5, "bbox": [0, 0, 1, 1], "track_id": 0}
+    {"class": "person", "score": 0.5, "bbox": [0, 0, 1, 1], "track_id": 0},
+    {"class": "plate", "score": 0.5, "bbox": [0, 0, 1, 1], "attributes": {"text": "", "text_score": 0}}
   ],
   "invalid": [
     {"detection": [0, 0, 1, 1], "error": "not a JSON object"},
@@ -34,6 +35,11 @@
     {"detection": {"class": "a", "score": 0.5, "bbox": [0, 0, 1, 1], "track_id": 7.5}, "error": "track_id is not an unsigned integer"},
     {"detection": {"class": "a", "score": 0.5, "bbox": [0, 0, 1, 1], "track_id": null}, "error": "track_id is not an unsigned integer"},
     {"detection": {"class": "a", "score": 0.5, "bbox": [0, 0, 1, 1], "track_id": 7.0}, "error": "track_id is not an unsigned integer"},
-    {"detection": {"class": "a", "score": 0.5, "bbox": [0, 0, 1, 1], "attributes": []}, "error": "attributes is not an object"}
+    {"detection": {"class": "a", "score": 0.5, "bbox": [0, 0, 1, 1], "attributes": []}, "error": "attributes is not an object"},
+    {"detection": {"class": "a", "score": 0.5, "bbox": [0, 0, 1, 1], "attributes": {"text": 7}}, "error": "attributes.text is not a string"},
+    {"detection": {"class": "a", "score": 0.5, "bbox": [0, 0, 1, 1], "attributes": {"text": null}}, "error": "attributes.text is not a string"},
+    {"detection": {"class": "a", "score": 0.5, "bbox": [0, 0, 1, 1], "attributes": {"text": "A", "text_score": 1.5}}, "error": "attributes.text_score is not a number between 0 and 1"},
+    {"detection": {"class": "a", "score": 0.5, "bbox": [0, 0, 1, 1], "attributes": {"text_score": "0.9"}}, "error": "attributes.text_score is not a number between 0 and 1"},
+    {"detection": {"class": "a", "score": 0.5, "bbox": [0, 0, 1, 1], "attributes": {"text_score": true}}, "error": "attributes.text_score is not a number between 0 and 1"}
   ]
 }

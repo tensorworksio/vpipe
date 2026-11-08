@@ -111,6 +111,10 @@ pub struct Detection {
     pub bbox: [f64; 4],
     /// The same for one object across the frames of a source (`vpipe-track`)
     pub track_id: Option<u64>,
+    /// `attributes.text`: the text read inside the box (`vpipe-ocr`)
+    pub text: Option<String>,
+    /// `attributes.text_score`: the confidence of `text`, in [0, 1]
+    pub text_score: Option<f64>,
 }
 
 impl Detection {
@@ -144,8 +148,22 @@ impl Detection {
             None => None,
             Some(id) => Some(id.as_u64().context("track_id is not an unsigned integer")?),
         };
+        let (mut text, mut text_score) = (None, None);
         if let Some(attributes) = object.get("attributes") {
-            ensure!(attributes.is_object(), "attributes is not an object");
+            let attributes = attributes
+                .as_object()
+                .context("attributes is not an object")?;
+            if let Some(value) = attributes.get("text") {
+                let value = value.as_str().context("attributes.text is not a string")?;
+                text = Some(value.to_string());
+            }
+            if let Some(value) = attributes.get("text_score") {
+                let value = value
+                    .as_f64()
+                    .filter(|score| (0.0..=1.0).contains(score))
+                    .context("attributes.text_score is not a number between 0 and 1")?;
+                text_score = Some(value);
+            }
         }
         Ok(Self {
             id,
@@ -153,6 +171,8 @@ impl Detection {
             score,
             bbox,
             track_id,
+            text,
+            text_score,
         })
     }
 }
@@ -239,6 +259,9 @@ mod tests {
             assert_eq!(detection.score, value["score"].as_f64().unwrap());
             assert_eq!(detection.id.as_deref(), value["id"].as_str());
             assert_eq!(detection.track_id, value["track_id"].as_u64());
+            let attributes = &value["attributes"];
+            assert_eq!(detection.text.as_deref(), attributes["text"].as_str());
+            assert_eq!(detection.text_score, attributes["text_score"].as_f64());
         }
     }
 
