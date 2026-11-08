@@ -83,6 +83,8 @@ Measured with `cct_s_v2_global` on an RTX 2070 (CUDA):
 | Warm-up, before the first frame (batches of 1, 2 and 4) | ~14 s |
 | `vpipe-detect` (plates) + `vpipe-track` + `vpipe-ocr` on a 1080p street video | 45 fps |
 
+With `JITBEAM=2`, Tinygrad searches faster kernels, once, and caches them: one plate then takes ~2 ms and four ~5 ms, after a 25-minute first start. See the [ALPR example](../../examples/alpr/README.md#speed).
+
 ## Testing
 
 [`tests/test_ocr.py`](./tests/test_ocr.py) builds a tiny text recognition model with the `onnx` package (`tiny_ocr_onnx` in the repository's [`tests/helpers.py`](../../tests/helpers.py)): it reads `BC` in bright crops and `AC` in dark ones, which checks that each box's own pixels reach the model, in every batch size and input layout. The repository's [`tests/test_vpipe_ocr.py`](../../tests/test_vpipe_ocr.py) runs the `vpipe-ocr` command after `vpipe-detect`, between `vpipe-source` and `vpipe-sink`.

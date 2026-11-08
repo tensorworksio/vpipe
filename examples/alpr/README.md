@@ -66,6 +66,30 @@ Those are the six plates readable in `paris.mp4`. The tracks dropped by `select`
 
 `jq` comes **after** `vpipe-sink`, since it drops lines: see [Building pipelines](../../crates/vpipe-cli/README.md#building-pipelines).
 
+## Speed
+
+Measured on an RTX 2070 (CUDA) with `paris.mp4` (1080p), without `vpipe-view`:
+
+| | Default | `JITBEAM=2` |
+| :--- | :--- | :--- |
+| The whole pipeline | 45 fps | ~85 fps |
+| `vpipe-detect` alone | 68 fps | 85 fps |
+| `vpipe-ocr`, one plate: crop, copy, model and readback | ~5 ms | ~2 ms |
+| `vpipe-ocr`, four plates | ~13 ms | ~5 ms |
+| Start, before the first frame | ~20 s | ~1 min |
+
+Both models share the GPU, so the pipeline runs at the speed of their sum. Recording with `--out` (x264, on the CPU) ran at 44 fps with the default kernels.
+
+**Faster kernels with `JITBEAM=2`.** Tinygrad then searches the fastest version of each kernel of the models, by timing them on the GPU, and keeps the results in its cache (`~/.cache/tinygrad` on Linux). The search takes about 20 minutes for the detector and 25 for the OCR, once: run each model alone the first time, so that they don't time their kernels against each other. Later starts read the cache, in about a minute:
+
+```bash
+JITBEAM=2 vpipe-detect --onnx alpr_26n.onnx < /dev/null    # ~20 min, once
+JITBEAM=2 vpipe-ocr --onnx cct_s_v2_global.onnx --alphabet 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_ < /dev/null   # ~25 min, once
+JITBEAM=2 ./alpr.sh paris.mp4
+```
+
+The first frame of a new size also searches the kernels of its letterbox, for a few seconds.
+
 ## Models and sample video
 
 `get-models.sh` downloads them from their authors. They aren't part of vpipe, and keep their own licenses:

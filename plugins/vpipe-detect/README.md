@@ -102,6 +102,8 @@ Measured with YOLO26n on an RTX 2070 (CUDA), 1080p frames:
 | Same pipeline with a raw head, YOLO26n trained on license plates, `(1, 5, 8400)` | 68 fps |
 | Warm-up, before the first frame | ~26 s |
 
+With `JITBEAM=2`, Tinygrad searches faster kernels, once, and caches them: the plate detector went from 68 to 85 fps, after a 20-minute first start. See the [ALPR example](../../examples/alpr/README.md#speed).
+
 **Warm-up.** Tinygrad schedules and compiles the model's kernels the first time it runs it, and `TinyJit` captures them on the second run. `vpipe-detect` does both on a gray image when it starts, before reading `stdin`, and logs how long it took. When `stderr` is a terminal, it shows Tinygrad's own progress meanwhile (`DEBUG=1` for the warm-up only): the kernels scheduled and a `compiling` bar. In a log file it stays quiet, since the bar redraws itself. YOLO26 takes about 26 s, mostly in its `TopK` (YOLOv8 took 8 s). After that, the first frame of each new size takes about 1.5 s, for its letterbox. Live sources drop frames meanwhile (`--leaky`). For a short input, such as a single image, raise the source's `--drain-timeout`: it otherwise gives up on the slots after 2 s without progress and removes the arena before the detector has read the frame.
 
 ```bash
