@@ -4,7 +4,7 @@ Pipeline stages built on the [Python SDK](../python/vpipe/README.md). Each one i
 
 | Command | Project | Status | What it adds |
 | :--- | :--- | :--- | :--- |
-| `vpipe-detect` | [`vpipe-detect/`](./vpipe-detect/README.md) | ✅ Available | `detections[]` from an end-to-end model such as YOLO26 |
+| `vpipe-detect` | [`vpipe-detect/`](./vpipe-detect/README.md) | ✅ Available | `detections[]` from a YOLO model in ONNX: end-to-end, such as YOLO26, or a raw head, through NMS |
 | `vpipe-track` | [`vpipe-track/`](./vpipe-track/README.md) | ✅ Available | A `track_id` per detection, the same for one object on every frame (ByteTrack) |
 | `vpipe-reid` | — | 🚧 Planned | A Re-ID embedding per detection |
 | `vpipe-ocr` | — | 🚧 Planned | Text read inside detections |

@@ -1,6 +1,6 @@
-# `vpipe-detect` — Object detection with an end-to-end ONNX model
+# `vpipe-detect` — Object detection with a YOLO model in ONNX
 
-Detects objects in every frame with an **end-to-end** ONNX model, such as YOLO26, and adds them to `detections`:
+Detects objects in every frame with a YOLO model in ONNX, such as YOLO26 or YOLO11, and adds them to `detections`. It runs **end-to-end** models, whose output is their final detections, as they are, and runs NMS on the others (see [Models](#models)):
 
 ```bash
 vpipe-source --video street.mp4 \
@@ -30,47 +30,60 @@ YOLO26n on a 1280×720 photo of two people:
 | `--onnx PATH` | required | The model: a path, or a file name in the [models folder](#models) (`--onnx yolo26n.onnx`) |
 | `--conf C` | 0.25 | Minimum score of a detection |
 | `--classes A,B` | all | Classes to keep, by name (`person,car`) or number (`0,2`). An unknown name is an error that lists the model's classes |
+| `--iou F` | 0.7 | NMS of a raw head: a box that overlaps a better one of its class by more than this intersection over union is dropped. Ultralytics uses the same default |
+| `--max-det N` | 300 | Most detections kept per frame, best first |
+| `--max-candidates N` | 1000 | Best anchors of a raw head that come back from the device for NMS |
 | `--on-error` | `pass` | See [When a line fails](../../python/vpipe/README.md#when-a-line-fails) |
 
 ## Models
 
-`vpipe-detect` assumes the model does its own post-processing: its output is the final list of detections, with no NMS or decoding left to run. YOLO26 works this way. Export it with [Ultralytics](https://docs.ultralytics.com/modes/export/), into the models folder, `~/.local/share/vpipe/models` (or `$VPIPE_MODELS`):
+`vpipe-detect` reads the shape of the model's output to know what to do with it, and logs it when it starts (`640x640 input, 1x300x6 output (final detections)`):
+
+| Output | Kind of model | Post-processing |
+| :--- | :--- | :--- |
+| `(1, N, 6)`: `x1, y1, x2, y2` in input pixels, `score`, `class` | **End-to-end**: YOLO26 exported with `nms=False`, YOLOv10 | None: the rows are the detections |
+| `(1, 4 + C, A)`: for each of the A anchors, `cx, cy, w, h` in input pixels, then the scores of the C classes, in `[0, 1]` | **Raw YOLO head**: YOLOv8, YOLO11, YOLO12, or YOLO26 exported without its end-to-end head. Most detection models published as ONNX, on Hugging Face for instance, are of this kind | The best anchors are picked on the device, then NMS runs on the host |
+
+Both kinds of model must have:
+
+- one `(1, 3, H, W)` input, of a fixed size, RGB in `[0, 1]`,
+- their class names in the file's metadata (`names`), as Ultralytics writes them. Without names, classes are numbers. A raw head must have one score per name.
+
+Any other model is rejected when it loads, with the shape that was found. YOLOv5's `(1, anchors, 5 + C)` output, with its objectness score, and DETR's pair of outputs, for instance, need their own plugin, which takes a few lines with the [SDK](../../python/vpipe/README.md#writing-a-plugin).
+
+**Getting a model.** vpipe downloads no model itself. Download an ONNX file, or export one with [Ultralytics](https://docs.ultralytics.com/modes/export/), into the models folder, `~/.local/share/vpipe/models` (or `$VPIPE_MODELS`):
 
 ```bash
 mkdir -p ~/.local/share/vpipe/models && cd ~/.local/share/vpipe/models
 uvx --from ultralytics yolo export model=yolo26n.pt format=onnx nms=False
-# downloads yolo26n.pt, writes yolo26n.onnx (640x640 input) next to it
+# downloads yolo26n.pt, writes yolo26n.onnx (640x640 input, end-to-end) next to it
 ```
 
-`--onnx yolo26n.onnx` then finds it from any directory. A path still works, and a file of that name in the current directory wins over the folder. vpipe downloads no model itself. [`uvx`](https://docs.astral.sh/uv/guides/tools/) runs Ultralytics in a throwaway environment: it pulls PyTorch, which is too heavy to be a dependency of vpipe. If the export asks for packages it can't install (`onnx`, `onnxslim`, ...), add them with `--with onnx --with onnxslim`.
+`--onnx yolo26n.onnx` then finds it from any directory. A path still works, and a file of that name in the current directory wins over the folder. [`uvx`](https://docs.astral.sh/uv/guides/tools/) runs Ultralytics in a throwaway environment: it pulls PyTorch, which is too heavy to be a dependency of vpipe. If the export asks for packages it can't install (`onnx`, `onnxslim`, ...), add them with `--with onnx --with onnxslim`.
 
-Pass `nms=False` explicitly: with Ultralytics 8.4.184, an export without it produced YOLO26's older head, `(1, 84, 8400)`, which `vpipe-detect` rejects.
+With YOLO26, prefer the end-to-end export: its NMS-free head is what it was trained for, and nothing runs on the host. Pass `nms=False` explicitly: with Ultralytics 8.4.184, an export without it produced YOLO26's raw head, `(1, 84, 8400)`, which `vpipe-detect` now runs too, through NMS.
 
-Such a model has:
-
-- one `(1, 3, H, W)` input, of a fixed size, RGB in `[0, 1]`,
-- one `(1, N, 6)` output: `x1, y1, x2, y2` in input pixels, `score`, `class` (N = 300 for YOLO26),
-- its class names in the file's metadata (`names`), as Ultralytics writes them.
-
-Any other model is rejected when it loads, with the shape that was found. That includes YOLOv8 and YOLO11, whose `(1, 4 + classes, anchors)` output still needs NMS. A model with another pre- or post-processing needs its own plugin, which takes a few lines with the [SDK](../../python/vpipe/README.md#writing-a-plugin).
+**Raw heads and NMS.** Of the `A` anchors (8400 at 640 px), each one's best class and score are computed on the device, in the same compiled function as the model, then the `--max-candidates` best anchors (1000) come back as rows like an end-to-end model's: 24 KB instead of the whole head. On the host, `--conf` and `--classes` filter them, then a class-aware NMS drops each box that overlaps a better box of its class by more than `--iou`, like Ultralytics' own NMS, and `--max-det` keeps the best ones.
 
 The one pre-processing step `vpipe-detect` does is the resize, which can't be in the model, since it depends on the camera: the frame is letterboxed to the model's input (resized without stretching, padded with gray 114), as YOLO models expect.
 
 ## How a frame is processed
 
-Everything up to the model's output runs on the device, in two functions compiled with `TinyJit`. The letterbox is compiled for each frame size. The model is compiled once, for its input size, so a camera of a new size doesn't recompile it. Only the model's 300 × 6 floats (7 KB) come back to the host.
+Everything up to the model's output runs on the device, in two functions compiled with `TinyJit`. The letterbox is compiled for each frame size. The model, with the candidate selection of a raw head, is compiled once, for its input size, so a camera of a new size doesn't recompile it. Only the 300 × 6 floats of an end-to-end model (7 KB), or the 1000 × 6 of a raw head's candidates (24 KB), come back to the host.
 
 ```mermaid
 flowchart LR
     SHM[("Frame in shared memory<br/>1920×1080 uint8")] -->|"frame_tensor:<br/>one uint8 copy"| GPU
     subgraph GPU ["On the device"]
         direction TB
-        LB["letterbox (TinyJit per frame size):<br/>resize to 640×360,<br/>gray bands to 640×640, float"] --> YOLO["YOLO26 (TinyJit, once):<br/>(1, 300, 6) detections"]
+        LB["letterbox (TinyJit per frame size):<br/>resize to 640×360,<br/>gray bands to 640×640, float"] --> YOLO["model (TinyJit, once)"]
+        YOLO -->|"end-to-end:<br/>(1, 300, 6)"| ROWS["rows"]
+        YOLO -->|"raw head:<br/>(1, 4 + C, 8400)"| TOPK["best class per anchor,<br/>--max-candidates best anchors"] --> ROWS
     end
-    GPU -->|"7 KB"| HOST
+    GPU -->|"7 to 24 KB"| HOST
     subgraph HOST ["On the host (NumPy)"]
         direction TB
-        CONF["--conf, --classes"] --> MAP["Letterbox.to_frame:<br/>boxes in frame pixels"]
+        CONF["--conf, --classes"] --> NMS["raw head only:<br/>NMS (--iou), --max-det"] --> MAP["Letterbox.to_frame:<br/>boxes in frame pixels"]
     end
     HOST --> JSON["detections[] in the line"]
 ```
@@ -86,6 +99,7 @@ Measured with YOLO26n on an RTX 2070 (CUDA), 1080p frames:
 | Copy of the uint8 frame to the GPU | ~8 ms per frame |
 | Letterbox + model + readback | ~16.5 ms per frame |
 | Whole pipeline `vpipe-source --video \| vpipe-detect \| vpipe-stats \| vpipe-sink` | 45 fps |
+| Same pipeline with a raw head, YOLO26n trained on license plates, `(1, 5, 8400)` | 50 fps |
 | Warm-up, before the first frame | ~26 s |
 
 **Warm-up.** Tinygrad schedules and compiles the model's kernels the first time it runs it, and `TinyJit` captures them on the second run. `vpipe-detect` does both on a gray image when it starts, before reading `stdin`, and logs how long it took. When `stderr` is a terminal, it shows Tinygrad's own progress meanwhile (`DEBUG=1` for the warm-up only): the kernels scheduled and a `compiling` bar. In a log file it stays quiet, since the bar redraws itself. YOLO26 takes about 26 s, mostly in its `TopK` (YOLOv8 took 8 s). After that, the first frame of each new size takes about 1.5 s, for its letterbox. Live sources drop frames meanwhile (`--leaky`). For a short input, such as a single image, raise the source's `--drain-timeout`: it otherwise gives up on the slots after 2 s without progress and removes the arena before the detector has read the frame.
@@ -96,4 +110,4 @@ vpipe-source --video photo.jpg --drain-timeout 60 | vpipe-detect --onnx yolo26n.
 
 ## Testing
 
-[`tests/test_detect.py`](./tests/test_detect.py) builds tiny end-to-end models with the `onnx` package (a dev dependency, see `tiny_detector_onnx` in the repository's [`tests/helpers.py`](../../tests/helpers.py)), so no model file is needed. Their first detection is scored with the mean of the model's input, which checks that every frame reaches the model, including when `TinyJit` replays its kernels on the CPU's zero-copy tensors. The repository's [`tests/test_vpipe_detect.py`](../../tests/test_vpipe_detect.py) runs the `vpipe-detect` command between `vpipe-source` and `vpipe-sink`, and checks the boxes in frame pixels.
+[`tests/test_detect.py`](./tests/test_detect.py) builds tiny models with the `onnx` package (a dev dependency, see `tiny_detector_onnx` and `tiny_raw_detector_onnx` in the repository's [`tests/helpers.py`](../../tests/helpers.py)), so no model file is needed. The raw head has overlapping anchors of two classes, to check that NMS drops the right ones. Their first detection is scored with the mean of the model's input, which checks that every frame reaches the model, including when `TinyJit` replays its kernels on the CPU's zero-copy tensors. The repository's [`tests/test_vpipe_detect.py`](../../tests/test_vpipe_detect.py) runs the `vpipe-detect` command between `vpipe-source` and `vpipe-sink`, and checks the boxes in frame pixels.
