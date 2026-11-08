@@ -131,11 +131,13 @@ class OcrModel:
         runner = self._runners[size]
 
         def scores(crops: Tensor) -> Tensor:
-            """(size, H, W, 3) uint8 crops -> (size, T, C) float scores."""
-            images = crops
+            """(size, H, W, 3) uint8 crops on the host -> (size, T, C) float scores
+            on the device."""
+            # The crops are copied to the device here, where TinyJit replays the copy
+            images = crops.to(Device.DEFAULT)
             if self.input.channels == 1:
-                weights = Tensor(GRAY, device=crops.device).reshape(3, 1)
-                images = (crops.float() @ weights).round()
+                weights = Tensor(GRAY, device=images.device).reshape(3, 1)
+                images = (images.float() @ weights).round()
             if self.input.layout == "NCHW":
                 images = images.permute(0, 3, 1, 2)
             if self.input.dtype == dtypes.uint8:

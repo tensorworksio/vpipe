@@ -284,6 +284,7 @@ import argparse
 from typing import Any
 
 import numpy as np
+from tinygrad import Device, Tensor, TinyJit
 from tinygrad.nn.onnx import OnnxRunner
 
 from vpipe import VPipePlugin, model_arg
@@ -296,6 +297,12 @@ class ReIDPlugin(VPipePlugin):
     def __init__(self, model_path: str) -> None:
         super().__init__()
         self.runner = OnnxRunner(model_path)  # loaded once, not on every frame
+        self.embed = TinyJit(self._embed)
+
+    def _embed(self, person: Tensor) -> Tensor:
+        # The crop is copied to the GPU here, inside the JIT, then normalized
+        inp = person.to(Device.DEFAULT).permute(0, 3, 1, 2).float() / 255
+        return next(iter(self.runner({"input": inp}).values())).realize()
 
     @classmethod
     def add_arguments(cls, parser: argparse.ArgumentParser) -> None:
@@ -310,11 +317,10 @@ class ReIDPlugin(VPipePlugin):
         if not people:
             return meta
         for det in people:
-            # (1, 256, 128, 3) uint8: resized on the host, only the crop goes to the GPU
+            # (1, 256, 128, 3) uint8, resized on the host: only the crop goes to the GPU
             person = crop_batch(frame, [det["bbox"]], (256, 128))
-            inp = person.permute(0, 3, 1, 2).float() / 255  # (1, 3, 256, 128) in [0, 1]
-            emb = next(iter(self.runner({"input": inp}).values()))
-            det.setdefault("attributes", {})["reid"] = emb.numpy().ravel().tolist()
+            emb = self.embed(person).numpy()
+            det.setdefault("attributes", {})["reid"] = emb.ravel().tolist()
         return meta
 
 
@@ -322,31 +328,39 @@ if __name__ == "__main__":
     ReIDPlugin.main()
 ```
 
-Model-specific normalization (mean, std) goes after the division. Every crop has the same shape, whatever the size of the person: the model then runs on fixed shapes, which Tinygrad compiles once. See below for what each helper does.
+Model-specific normalization (mean, std) goes after the division. Every crop has the same shape, whatever the size of the person: the model then runs on fixed shapes, which `TinyJit` compiles once, on its first two calls, and replays after. See below for what each helper does, and why the copy to the GPU belongs inside the `TinyJit` function.
 
 ### From frames to Tinygrad tensors (`vpipe.tensor_bridge`)
 
-`Tensor(frame)` doesn't work on a GPU: the frame is a read-only view, and Tinygrad's copy to a device asks for a writable buffer. The bridge handles that, and prepares model inputs on the device:
+`Tensor(frame)` doesn't work on a GPU: the frame is a read-only view, and Tinygrad's copy to a device asks for a writable buffer. The bridge handles that, and prepares model inputs:
 
 | Function | Returns |
 | :--- | :--- |
-| `frame_tensor(frame, device=None)` | The frame as an `(H, W, C)` uint8 tensor. On a GPU, it is copied **once, as uint8** (3 bytes per pixel, 4× less than float32), before the function returns, so the tensor no longer depends on the slot. On the CPU device, the tensor wraps the slot through `Tensor.from_blob`, without a copy: use it before `process_frame` returns, since the source refills the slot after the sink releases it |
+| `frame_tensor(frame)` | The frame as an `(H, W, C)` uint8 tensor **in host memory**, which wraps the slot without a copy. `.to(device)` copies it **once, as uint8** (3 bytes per pixel, 4× less than float32), when it runs: do it inside the model's `TinyJit` function, and before `process_frame` returns, since the source refills the slot after the sink releases it |
 | `crop(image, bbox)` | The part of the image inside `[x1, y1, x2, y2]`, widened to whole pixels and clamped to the image. `ValueError` when nothing is left. Lazy: computed on the device, with no copy back to the host |
 | `to_nchw(image, size=None)` | The `(1, C, H, W)` float32 batch most models take, scaled to `[0, 1]`, and resized to `size = (height, width)` with bilinear interpolation when given |
 | `letterbox(image, size, fill=114)` | The same batch, resized to fit `size` **without stretching**: the image is centered and the rest is filled with gray `fill`, as YOLO models expect. Also returns a `Letterbox`, whose `to_frame(boxes)` maps `[x1, y1, x2, y2]` boxes from the model input back to the image's pixels |
-| `crop_batch(frame, boxes, size, batch=None, device=None)` | The parts of the **frame** (not a tensor) inside `boxes`, each stretched to `size = (height, width)` with bilinear interpolation, as an `(N, height, width, C)` uint8 tensor on the device. The crops are made on the host and only they are copied: a few KB per box instead of the whole frame. A box that spills over the border repeats the border pixels. With `batch`, the crops are padded with black ones up to that many, for a model compiled for a fixed batch |
+| `crop_batch(frame, boxes, size, batch=None)` | The parts of the **frame** (not a tensor) inside `boxes`, each stretched to `size = (height, width)` with bilinear interpolation, as an `(N, height, width, C)` uint8 tensor in host memory, like `frame_tensor`'s. The crops are made on the host (about 0.3 ms for a 64×128 crop), so that only they are copied: a few KB per box instead of the whole frame. A box that spills over the border repeats the border pixels. With `batch`, the crops are padded with black ones up to that many, for a model compiled for a fixed batch |
 
 Use `letterbox` for detectors, which look at the whole frame, and `crop_batch` for models that look at small parts of it (OCR, Re-ID). A detector's boxes come out in model-input pixels: map them back with `to_frame` before writing them to `meta`, since every `bbox` in the protocol is in pixels of the frame in shared memory.
 
 ```python
-image = frame_tensor(frame)                    # one uint8 copy to the GPU
-batch, box = letterbox(image, (640, 640))      # resize + pad + float, on the GPU
-boxes = box.to_frame(model_boxes)              # (N, 4) model pixels -> frame pixels
+@TinyJit
+def detect(frame: Tensor) -> Tensor:
+    image = frame.to(Device.DEFAULT)            # one uint8 copy to the GPU
+    batch, _ = letterbox(image, (640, 640))     # resize + pad + float, on the GPU
+    return model(batch).realize()
+
+rows = detect(frame_tensor(frame)).numpy()     # the frame wrapped, not copied
+box = Letterbox.fit(frame.shape[:2], (640, 640))
+boxes = box.to_frame(rows[:, :4])              # (N, 4) model pixels -> frame pixels
 ```
+
+**Copy inside `TinyJit`.** `frame_tensor` and `crop_batch` return tensors in host memory (Tinygrad's `NPY` device), already realized, which a `TinyJit` function takes as inputs. Their `.to(device)` inside the function is captured with the model's kernels and replayed at each call. Outside of a JIT, realizing a tensor makes Tinygrad look through every live tensor first, which takes milliseconds once a model is loaded: next to a YOLO detector, copying a 1080p frame took 12 ms that way, against 1.8 ms inside the JIT, letterbox included (RTX 2070). Tinygrad runs no kernel on a host tensor: move it to the device before cropping or resizing it.
 
 Resizing in the plugin rather than in `vpipe-source` (`--width/--height`) keeps the full-resolution frame in shared memory for the next stages: the sink draws on it, and Re-ID crops it. Once the frame is on the GPU, the resize costs about 0.25 ms for 1080p → 640×640 (RTX 2070, JIT-compiled).
 
-`device` defaults to Tinygrad's default device, set with the `DEV` environment variable. `frame_tensor` takes whole frames only: to work on a part of the frame on the device, crop the tensor. For small parts that a model takes at a fixed size, prefer `crop_batch`: copying a 1080p frame (6 MB, about 8 ms on an RTX 2070) to read a few plates of 25 KB wastes time, and `crop`'s shape changes with every box, so Tinygrad compiles new kernels for each new size, while `crop_batch`'s doesn't.
+`Device.DEFAULT` is Tinygrad's default device, set with the `DEV` environment variable. `frame_tensor` takes whole frames only: to work on a part of the frame on the device, crop the tensor once it is there. For small parts that a model takes at a fixed size, prefer `crop_batch`: copying a 1080p frame (6 MB) to read a few plates of 25 KB wastes time, and `crop`'s shape changes with every box, so Tinygrad compiles new kernels for each new size, while `crop_batch`'s doesn't.
 
 Tinygrad's CPU device needs `clang` to compile its kernels (`apt install clang` on Linux, the Xcode command line tools on macOS).
 
