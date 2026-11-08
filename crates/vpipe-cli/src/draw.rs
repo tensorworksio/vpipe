@@ -1,5 +1,6 @@
 //! Draws detections on a copy of a frame: a box, and a `class score` label above it
-//! (`class #track_id score` for a tracked object).
+//! (`class #track_id score` for a tracked object), followed by the text read inside
+//! the box, if any.
 //!
 //! Frames in shared memory are read-only, so this always works on a copy.
 
@@ -28,12 +29,18 @@ const PALETTE: [Rgb; 12] = [
 /// Side of a glyph of `font8x8`, in pixels before scaling
 const GLYPH: usize = 8;
 
-/// The text drawn above a box: `car 0.91`, or `car #7 0.91` for a tracked object
+/// The text drawn above a box: `car 0.91`, or `car #7 0.91` for a tracked object,
+/// then the text read inside the box (`attributes.text`): `plate #7 0.91 AB123CD`
 pub fn label(detection: &Detection) -> String {
-    match detection.track_id {
+    let mut label = match detection.track_id {
         Some(id) => format!("{} #{id} {:.2}", detection.class, detection.score),
         None => format!("{} {:.2}", detection.class, detection.score),
+    };
+    if let Some(text) = detection.text.as_deref().filter(|text| !text.is_empty()) {
+        label.push(' ');
+        label.push_str(text);
     }
+    label
 }
 
 /// The color of a class, the same in every process and run (FNV-1a hash of the name)
@@ -237,6 +244,17 @@ mod tests {
             .collect();
         assert!(label.contains(&text));
         assert!(label.iter().all(|&p| p == text || p == background));
+    }
+
+    #[test]
+    fn the_text_read_in_a_box_ends_its_label() {
+        let mut plate = detection("plate", [0.0, 0.0, 10.0, 10.0]);
+        plate.text = Some("AB123CD".to_string());
+        assert_eq!(label(&plate), "plate 0.50 AB123CD");
+        plate.track_id = Some(7);
+        assert_eq!(label(&plate), "plate #7 0.50 AB123CD");
+        plate.text = Some(String::new());
+        assert_eq!(label(&plate), "plate #7 0.50");
     }
 
     #[test]
