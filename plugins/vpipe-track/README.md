@@ -63,10 +63,10 @@ vpipe-source --video street.mp4 \
 
 - **The smallest parent.** When several parents hold the child's center (a car seen through a bus's box), the child goes to the smallest one, the closest fit.
 - **Only the center.** A plate's box may stick out of its car's box, when the detector cut the car short.
-- **On every frame.** Attachments are made anew on each frame, from that frame's boxes: a child keeps no parent from one frame to the next, and has none on a frame where its parent wasn't tracked.
+- **On every frame.** Attachments are made anew on each frame, from that frame's boxes: a child keeps no parent from one frame to the next, and has none on a frame where its parent wasn't tracked. [`vpipe-events`](../vpipe-events/README.md#children) remembers a child's last parent.
 - **A child needn't be tracked.** A plate on its first frame, without a `track_id` yet, already gets its car's.
 
-`--attach` can be repeated, and its parents add up: `--attach License_Plate:car --attach License_Plate:truck` is `--attach License_Plate:car,truck`. `vpipe-view` ends a parent's label with the text read in its children.
+`--attach` can be repeated, and its parents add up: `--attach License_Plate:car --attach License_Plate:truck` is `--attach License_Plate:car,truck`. `vpipe-view` ends a parent's label with the text read in its children, and [`vpipe-events`](../vpipe-events/README.md) reports it as an attribute of the parent: one event line per car, with its plate.
 
 ## Options
 

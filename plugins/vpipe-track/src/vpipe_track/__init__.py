@@ -84,7 +84,7 @@ class TrackPlugin(VPipePlugin):
     --attach License_Plate:car,truck,bus attaches each plate to the tracked vehicle
     that holds the center of its box (the smallest one): the plate's detection gets
     the vehicle's track_id as its parent_track_id. vpipe-view shows the text read in
-    a plate after its vehicle's label.
+    a plate after its vehicle's label, and vpipe-events reports it as the vehicle's.
     """
 
     def __init__(

@@ -1,0 +1,22 @@
+[project]
+name = "vpipe-events"
+version = "0.1.0"
+description = "A vpipe plugin that turns the frame lines of tracked objects into event lines"
+requires-python = ">=3.12"
+dependencies = ["vpipe"]
+
+# The commands this package installs: each one is a pipeline stage
+[project.scripts]
+vpipe-events = "vpipe_events:EventsPlugin.main"
+
+[dependency-groups]
+dev = ["pytest>=8.0"]
+
+[build-system]
+requires = ["uv_build>=0.10,<0.11"]
+build-backend = "uv_build"
+
+# vpipe comes from this repository: the plugin is a member of the uv workspace of
+# its pyproject.toml. A plugin of your own takes vpipe from Git instead.
+[tool.uv.sources]
+vpipe = { workspace = true }
