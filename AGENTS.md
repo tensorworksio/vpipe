@@ -11,7 +11,7 @@ This file defines the architecture rules, tooling, formatting, typing and testin
 | `crates/libvpipe-shm/` | Rust | Ring buffer in shared memory (`shm_dir()`), `SlotHeader`, atomic `ref_count` | [README](./crates/libvpipe-shm/README.md) |
 | `crates/vpipe-py/` | Rust (PyO3) | Native Python module `vpipe._core` | [README](./crates/vpipe-py/README.md) |
 | `crates/vpipe-cli/` | Rust | CLI binaries, one folder each (`src/bin/vpipe-<name>/main.rs`): `vpipe-source`, `vpipe-probe`, `vpipe-view`, `vpipe-sink`, `vpipe-top`, `vpipe-tee` | [README](./crates/vpipe-cli/README.md) |
-| `python/vpipe/` | Python | Plugin SDK (`VPipePlugin`, `tensor_bridge`), type stub `_core.pyi` | [README](./python/vpipe/README.md) |
+| `python/vpipe/` | Python | Plugin SDK (`VPipePlugin`, `MetaPlugin`, `tensor_bridge`), type stub `_core.pyi` | [README](./python/vpipe/README.md) |
 | `plugins/` | Python | Official plugins (`vpipe-detect`, `vpipe-track`, `vpipe-ocr`), each a project of its own like a user's plugin (`pyproject.toml`, `src/<package>/`, `tests/`, README), and a member of the uv workspace of the root `pyproject.toml` | [README](./plugins/README.md) |
 | `examples/` | Bash | Pipelines of the generic stages for one use case, each in a folder (`alpr/`) with its scripts (`get-models.sh` downloads its models into the models folder) and a README. Media and models are downloaded, never committed. Scripts must run on macOS's bash 3.2 | [ALPR](./examples/alpr/README.md) |
 | `tests/` | Python | `pytest` tests, one file per theme, in plain folders (no `__init__.py`): `unit/` needs no binary, and the files directly in `tests/` run whole pipelines, one per stage (`test_vpipe_<stage>.py`). `conftest.py` holds their fixtures (arenas, the pipeline runner) and marks the tests directly in `tests/` `integration`; `helpers.py` holds what the plugins' tests need too (test arena names, Tinygrad devices, tiny ONNX detectors). `fixtures/` holds protocol cases that the Rust tests read too | — |
@@ -135,14 +135,14 @@ Run the unit tests with `uv run invoke test` and the integration tests with `uv 
 | Scope | Runner | Where |
 | :--- | :--- | :--- |
 | Rust (ring buffer, atomics, CLI) | `cargo test --workspace` | `#[cfg(test)]` modules, or `tests/` inside each crate |
-| Python (binding, SDK) | `pytest -m "not integration"` | `tests/unit/test_<theme>.py`: `test_core.py` (the binding), `test_frames.py`, `test_run.py`, `test_errors.py`, `test_leaky.py`, … |
+| Python (binding, SDK) | `pytest -m "not integration"` | `tests/unit/test_<theme>.py`: `test_core.py` (the binding), `test_frames.py`, `test_run.py`, `test_errors.py`, `test_leaky.py`, `test_meta_plugin.py`, … |
 | Official plugins | `pytest -m "not integration"` | `plugins/<name>/tests/`, in the plugin's project (`test_detect.py`, `test_track.py`, `test_bytetrack.py`, `test_ocr.py`) |
 | Whole pipelines (binaries + plugins) | `pytest -m integration` | `tests/test_vpipe_<stage>.py`, one file per stage (`test_vpipe_source.py`, `test_vpipe_tee.py`, `test_vpipe_detect.py`, …), and `test_plugin.py` for the SDK |
 
 Keep each file to one theme: a test goes in the file of the stage or module it is about, and a new stage or module gets a file of its own. Plain `pytest` runs everything, from any folder. Shared code goes in `tests/conftest.py` (fixtures, and code that the tests of `tests/` import with `from conftest import ...`), or in `tests/helpers.py` when the plugins' tests need it too (`from helpers import ...`: `pytest.ini`, mypy's `mypy_path` and `.vscode/settings.json` put `tests/` on the path, for pytest, mypy and Pylance), never in a test module. Test file names are unique across the repository, since the folders aren't packages.
 
 - Name test arenas `/vpipe_test_*` and **always remove their files**, even when a test fails: use the `shm_name` / `arena` fixtures of `tests/conftest.py` (`helpers.temp_shm_name()` in a plugin's tests) in Python and a `Drop` guard (`ShmGuard`) in Rust.
-- Test `VPipePlugin.run()` in a subprocess: it redirects file descriptor 1, which would break `pytest`'s own output capture.
+- Test `VPipePlugin.run()` and `MetaPlugin.run()` in a subprocess: it redirects file descriptor 1, which would break `pytest`'s own output capture.
 - Use small frames (e.g. 64×64×3) and few slots to keep tests fast.
 - For CLI binaries, prefer end-to-end tests that pipe JSONL into the binary and check `stdout` and the resulting `ref_count`.
 - Tests that need `ffmpeg` skip themselves when it isn't installed.
@@ -177,7 +177,7 @@ Keep each file to one theme: a test goes in the file of the stage or module it i
 Users write their plugins as projects of their own, following [Writing a plugin](./python/vpipe/README.md#writing-a-plugin), with no fork of vpipe. An official plugin is built the same way, so that the guide and the plugins stay aligned:
 
 1. Create the project `plugins/vpipe-<name>/` with the guide's layout: `pyproject.toml` (the command in `[project.scripts]`, and `vpipe = { workspace = true }` in `[tool.uv.sources]` instead of Git), `README.md` for the command, `src/vpipe_<name>/` (the plugin class in `__init__.py`, `__main__.py` to run it, the modules only it uses) and `tests/`. Add it to the `dev` group and the `[tool.uv.sources]` of the root `pyproject.toml`, so `uv sync --dev` installs it, and to the tables of `plugins/README.md` and of the root `README.md`. `./install.sh --plugins` finds it by itself.
-2. Subclass `vpipe.VPipePlugin` and override `process_frame(frame, meta) -> meta`.
+2. Subclass `vpipe.VPipePlugin` and override `process_frame(frame, meta) -> meta`, or, for a stage that never reads a frame, `vpipe.MetaPlugin` and `process_line(meta) -> lines`.
 3. Never write to `frame`. Add results to `meta` (`detections`, `attributes`). Return `None` to drop a frame: the SDK releases its slot. Never call `release_slot` from a plugin.
 4. Load the ONNX model once, in `__init__`, not on every frame. Build model inputs with `vpipe.tensor_bridge` (`frame_tensor`, `crop_batch`, then `letterbox` or `to_nchw`): `Tensor(frame)` fails on GPUs because frames are read-only. Run the model in a `TinyJit` function that takes the host tensor and moves it to the device itself (`.to(Device.DEFAULT)`): a tensor realized outside of a JIT costs milliseconds once a model is loaded.
 5. Add its options with `add_arguments` / `from_args` (the model is `--onnx PATH` with `type=vpipe.model_arg`, so a bare file name is found in the models folder; the device comes from Tinygrad's `DEV` variable, not a flag), and give the class a docstring: `--help` shows it.

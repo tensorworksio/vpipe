@@ -1,12 +1,12 @@
 # `python/vpipe` — Python Plugin SDK
 
-This package is what plugin authors import. It provides **`VPipePlugin`**, a base class that turns a single `process_frame()` method into a complete pipeline stage, and re-exports the native **`PyShmArena`** from [`vpipe._core`](../../crates/vpipe-py/README.md). The official plugins, `vpipe-detect` and `vpipe-track` today, `vpipe-reid` and `vpipe-ocr` later, are projects of their own in [`plugins/`](../../plugins/README.md), built like the plugin of [Writing a plugin](#writing-a-plugin).
+This package is what plugin authors import. It provides **`VPipePlugin`**, a base class that turns a single `process_frame()` method into a complete pipeline stage, **`MetaPlugin`** for the stages that only work on the JSON lines, and re-exports the native **`PyShmArena`** from [`vpipe._core`](../../crates/vpipe-py/README.md). The official plugins, `vpipe-detect` and `vpipe-track` today, `vpipe-reid` and `vpipe-ocr` later, are projects of their own in [`plugins/`](../../plugins/README.md), built like the plugin of [Writing a plugin](#writing-a-plugin).
 
 | File | Content |
 | :--- | :--- |
-| `__init__.py` | Public API: `PyShmArena`, `VPipePlugin`, `Frame`, `Meta`, `Detection`, `check_detection`, `ProtocolError`, `find_model`, `model_arg`, `models_dir`, `VPIPE_VERSION`, `shm_dir`, `shm_path` |
+| `__init__.py` | Public API: `PyShmArena`, `VPipePlugin`, `MetaPlugin`, `Frame`, `Meta`, `Detection`, `check_detection`, `ProtocolError`, `find_model`, `model_arg`, `models_dir`, `VPIPE_VERSION`, `shm_dir`, `shm_path` |
 | `py.typed` | Tells type checkers that the package has type annotations |
-| `plugin.py` | `VPipePlugin`: stdio loop, `stdout` protection, zero-copy frame view |
+| `plugin.py` | `VPipePlugin`: stdio loop, `stdout` protection, zero-copy frame view. `MetaPlugin`: the same loop for lines only |
 | `models.py` | `models_dir()`, `find_model()`, `model_arg()`: where plugins find their models |
 | `protocol.py` | `check_line()`: checks that a JSONL line points at a frame the SDK can read. `Detection` and `check_detection()`: one entry of `detections` |
 | `tensor_bridge.py` | `frame_tensor()`, `crop()`, `to_nchw()`, `letterbox()`, `crop_batch()`: frames → `tinygrad.Tensor` model inputs |
@@ -229,6 +229,50 @@ detections.append({"class": "person", "score": 0.9, "bbox": [x1, y1, x2, y2]})
 | `attributes` | `dict` | Optional. Per-object results of later stages, such as `reid` |
 
 Keep the keys you don't know, in a detection as in the line. `vpipe.check_detection(d)` returns `d` typed as a `Detection`, or raises `ProtocolError`: call it in your plugin's tests on what it writes. The SDK doesn't check the detections it passes on.
+
+### Stages that never read a frame (`MetaPlugin`)
+
+Some stages only work on the JSON: they count, turn frame lines into events, or send lines to a service. `vpipe.MetaPlugin` is their base class. It never maps an arena, so it also works after `vpipe-sink`, where every slot is released and the arena may already be gone.
+
+```python
+from collections.abc import Iterable
+
+from vpipe import Meta, MetaPlugin
+
+
+class CountPlugin(MetaPlugin):
+    """Writes how many detections of each class went by, at the end."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.counts: dict[str, int] = {}
+
+    def process_line(self, meta: Meta) -> Iterable[Meta]:
+        for detection in meta.get("detections", []):
+            self.counts[detection["class"]] = self.counts.get(detection["class"], 0) + 1
+        return []  # nothing to write for this line
+
+    def finish(self) -> Iterable[Meta]:
+        return [{"counts": self.counts}]
+
+
+if __name__ == "__main__":
+    CountPlugin.main()
+```
+
+```bash
+vpipe-source --video street.mp4 | vpipe-detect --onnx yolo26n.onnx | vpipe-sink | python count.py
+```
+
+| Method | |
+| :--- | :--- |
+| `process_line(meta)` | Override it. `meta` is the line, a JSON object. It returns the lines to write for it, in order: none, `[meta]` (the default), or several |
+| `finish()` | Override it to write lines at the end of the input: a summary, what is still open. The default writes none |
+| `emit(meta)` | Writes a line at once, from any thread, while `run()` runs: a worker thread that gets an answer later (a web service, a model) writes it without waiting for the next line |
+
+The rest is `VPipePlugin`'s: `main()`, the options (`add_arguments`, `from_args`, `--on-error`), the protection of `stdout`, [what a failing line does](#when-a-line-fails) (`process_line` raising, or a line that isn't a JSON object), and how it stops. With `on_error = "drop"`, no slot is released.
+
+**Where it goes.** A `MetaPlugin` holds no slot and releases none. One that writes every line it reads goes anywhere in a pipeline. One that drops lines goes **after** `vpipe-sink`: before it, the slots of the dropped lines would never be released.
 
 ### Command-line options
 
@@ -483,6 +527,6 @@ uv run invoke typecheck   # mypy, strict mode: every function needs full type an
 uv run invoke test        # pytest (and cargo test)
 ```
 
-The Python unit tests live in [`tests/unit/`](../../tests/unit), one file per theme: `test_core.py` covers the `PyShmArena` binding, and `VPipePlugin` is covered by `test_frames.py` (zero-copy views, arena caching), `test_run.py` (the JSONL loop of `run()`, a clean `stdout`, stopping), `test_errors.py` (`on_error`), `test_options.py` and `test_leaky.py`. Use the `arena` fixture of [`tests/conftest.py`](../../tests/conftest.py) to get a temporary 64×64×3 arena whose file is always removed afterwards.
+The Python unit tests live in [`tests/unit/`](../../tests/unit), one file per theme: `test_core.py` covers the `PyShmArena` binding, and `VPipePlugin` is covered by `test_frames.py` (zero-copy views, arena caching), `test_run.py` (the JSONL loop of `run()`, a clean `stdout`, stopping), `test_errors.py` (`on_error`), `test_options.py` and `test_leaky.py`, and `MetaPlugin` by `test_meta_plugin.py`. Use the `arena` fixture of [`tests/conftest.py`](../../tests/conftest.py) to get a temporary 64×64×3 arena whose file is always removed afterwards.
 
 If you change the Rust binding, rebuild it (`uv run invoke build`) and update `_core.pyi`. See [`AGENTS.md`](../../AGENTS.md).
