@@ -8,7 +8,7 @@ This README also explains [how a pipeline works](#how-a-pipeline-works), the [me
 | :--- | :--- | :--- | :--- |
 | [`vpipe-sink`](#vpipe-sink) | ✅ Available | End of the pipeline: releases the slot, passes the line through | −1 |
 | [`vpipe-source`](#vpipe-source) | ✅ Available | Decodes a webcam, a video file or an RTSP stream into the ring buffer | 0 → 1 |
-| [`vpipe-stats`](#vpipe-stats) | ✅ Available | Passes lines through and reports frame rate, latency, drops and pool occupancy | none |
+| [`vpipe-probe`](#vpipe-probe) | ✅ Available | Passes lines through and reports frame rate, latency, drops and pool occupancy | none |
 | [`vpipe-view`](#vpipe-view) | ✅ Available | Passes lines through and shows their frames with the detections drawn (ffplay), or records them (ffmpeg) | none |
 | [`vpipe-top`](#vpipe-top) | ✅ Available | Shows every arena from outside the pipelines: busy slots, frame rate, processes | none |
 | [`vpipe-tee`](#vpipe-tee) | ✅ Available | Copies each line to `stdout` and to each FILE given: one branch each, ending with its own sink | +1 per FILE |
@@ -46,7 +46,7 @@ flowchart LR
 The lifecycle of one frame:
 
 1. **`vpipe-source`** claims a free slot in the ring buffer (`ref_count` 0 → 1), writes the frame into it, and prints one JSON line describing where the frame lives.
-2. **Plugins** read the line, `mmap` the arena once (on the first frame), and get a NumPy/Tinygrad view on the pixels with **no copy and no system call**. They add their results to the JSON and print it again. Pass-through tools such as `vpipe-view` and `vpipe-stats` read the slot without changing the line.
+2. **Plugins** read the line, `mmap` the arena once (on the first frame), and get a NumPy/Tinygrad view on the pixels with **no copy and no system call**. They add their results to the JSON and print it again. Pass-through tools such as `vpipe-view` and `vpipe-probe` read the slot without changing the line.
 3. **`vpipe-sink`** decrements `ref_count`. When it reaches 0 the slot is free again, and the source can reuse it.
 
 Since slots are never freed and re-allocated, the kernel does no per-frame work (no new inodes, no new page tables). Because the pipe carries plain text, any Unix tool (`jq`, `grep`, `tee`, `pv`, `awk`) can sit in the middle of a 4K video pipeline.
@@ -228,7 +228,7 @@ Live inputs (`--rtsp`, `--device`) get `--vf mpdecimate` by default: a camera fi
 | `upstream` | The oldest first: the frames already waiting are kept, the new ones are dropped while every slot is busy. A frame can wait up to `--pool-size` frames of the slowest stage | — | A live input whose stages keep up on average but stall at times (a slow frame, a busy GPU): the queue absorbs the bursts without losing frames, at the cost of latency meanwhile |
 | `downstream` | The freshest: a stage skips a waiting frame when a newer frame of this source is already waiting behind it, and releases its slot. The Python SDK does it for every plugin | `--rtsp`, `--device` | A live input, where a recent frame matters more than every frame |
 
-Measured with `vpipe-stats` behind a plugin at 10 fps, a camera at 25 fps and `--pool-size 16`: the frames reach the end of the plugin **1314 ms** after their capture with `--leaky upstream`, and **124 ms** with `--leaky downstream`. Both process 10 frames per second, but `upstream` works through the whole pool first.
+Measured with `vpipe-probe` behind a plugin at 10 fps, a camera at 25 fps and `--pool-size 16`: the frames reach the end of the plugin **1314 ms** after their capture with `--leaky upstream`, and **124 ms** with `--leaky downstream`. Both process 10 frames per second, but `upstream` works through the whole pool first.
 
 A camera can't be paused, so when every slot is still busy, a leaky source reads the frame from ffmpeg, discards it, and moves on. Each line carries the mode in its `leaky` field, for the stages. Downstream sees gaps in `frame_id`. The first drop is logged, and the total is printed on exit (`N frame(s), D dropped`).
 
@@ -238,7 +238,7 @@ A camera can't be paused, so when every slot is still busy, a leaky source reads
 
 **Errors.** The source exits with status 1 if the probe fails, the arena can't be created, or ffmpeg fails before the end of the input. An ffmpeg stopped by a signal (exit code 255, e.g. Ctrl+C reaching it too) isn't a failure. The arena is removed on every exit path.
 
-## `vpipe-stats`
+## `vpipe-probe`
 
 A probe you can put anywhere in a pipeline, as many times as you like. It copies every line from `stdin` to `stdout` **byte for byte**, before looking at it, so it never changes or delays a line. Every `--interval` seconds (default 1) it prints a report on `stderr` about the lines that went past it since the last report:
 
@@ -249,26 +249,26 @@ A probe you can put anywhere in a pipeline, as many times as you like. It copies
 | `dropped` | Gaps in `frame_id`, per arena: frames that never reached this point, dropped by the source (`--leaky`), skipped by a stage before it (`--leaky downstream`), or dropped by a plugin returning `None`. Frames removed by a filter of `vpipe-source --vf` (`mpdecimate`) have no `frame_id`, so they aren't counted |
 | `pool` | Busy slots (`ref_count` > 0) of each arena, out of its size. With several arenas, each one is listed by name |
 
-Comparing two `vpipe-stats` shows where frames wait. Here is a camera at 25 fps feeding a plugin that manages 10 fps:
+Comparing two probes shows where frames wait. Here is a camera at 25 fps feeding a plugin that manages 10 fps:
 
 ```bash
 vpipe-source --device /dev/video0 --fps 25 --pool-size 4 \
-  | vpipe-stats --name src \
+  | vpipe-probe --name src \
   | my-detector \
-  | vpipe-stats --name det \
+  | vpipe-probe --name det \
   | vpipe-sink > /dev/null
 ```
 
 ```text
-vpipe-stats[src]: 10.0 fps | latency p50 0.1 ms, max 0.2 ms | 15 dropped | pool 4/4
-vpipe-stats[det]: 10.0 fps | latency p50 348 ms, max 349 ms | 15 dropped | pool 4/4
+vpipe-probe[src]: 10.0 fps | latency p50 0.1 ms, max 0.2 ms | 15 dropped | pool 4/4
+vpipe-probe[det]: 10.0 fps | latency p50 348 ms, max 349 ms | 15 dropped | pool 4/4
 ...
-vpipe-stats[det]: 1400 line(s) in 140.2 s (10.0 fps), 2100 dropped, latency mean 347 ms, max 401 ms
+vpipe-probe[det]: 1400 line(s) in 140.2 s (10.0 fps), 2100 dropped, latency mean 347 ms, max 401 ms
 ```
 
 The source can only send a frame when a slot is free, so it runs at the plugin's pace and drops 15 frames out of 25. Each frame then waits about 350 ms in the full pool before the plugin gets to it: the plugin works on old frames.
 
-**Colors.** On a terminal, the lines of each `--name` get their own color, the same in every run, so the reports of several `vpipe-stats` are easy to tell apart. Lines written to a file or a pipe, or with `NO_COLOR` set, stay plain text.
+**Colors.** On a terminal, the lines of each `--name` get their own color, the same in every run, so the reports of several probes are easy to tell apart. Lines written to a file or a pipe, or with `NO_COLOR` set, stay plain text.
 
 It stays quiet until the first line arrives (while a plugin loads its model, say), then reports every interval even when nothing flows, so a stalled pipeline shows up as `0.0 fps | latency -` with a full pool.
 
@@ -278,7 +278,7 @@ It maps each arena once, the first time it reports on it, and only reads its `re
 
 ## `vpipe-view`
 
-Shows the frames going past it, with their detections drawn, in an `ffplay` window: one per arena, titled `vpipe-view <shm_name>`. Like `vpipe-stats`, it only watches. It passes every line on byte for byte and never retains or releases a slot, so it can go anywhere in a pipeline, as many times as you like:
+Shows the frames going past it, with their detections drawn, in an `ffplay` window: one per arena, titled `vpipe-view <shm_name>`. Like `vpipe-probe`, it only watches. It passes every line on byte for byte and never retains or releases a slot, so it can go anywhere in a pipeline, as many times as you like:
 
 ```bash
 vpipe-source --device /dev/video0 | vpipe-detect --onnx yolo26n.onnx | vpipe-view | vpipe-sink > events.jsonl
@@ -326,7 +326,7 @@ vpipe-top  /dev/shm  74.7 MiB of 7.8 GiB used  ░░░░░░░░░░░
 /vpipe_cam1  1280×720 · 16 slots · 42.2 MiB · 25.5 fps · newest frame #101, 12 ms old
   slots  ░░░░░█░░░░░░░░░░  1/16 busy
     69973  vpipe-source --lavfi testsrc2=size=1280x720:rate=25 --realtime --shm /vpipe_cam1
-    69974  vpipe-stats --name det
+    69974  vpipe-probe --name det
     69977  vpipe-sink
 
 /vpipe_cam2  640×480 · 8 slots · 7.0 MiB · 10.0 fps · newest frame #44, 17 ms old
@@ -346,7 +346,7 @@ Each source has its own arena, so each pipeline gets one block. A stage that rea
 | `slots` | One cell per slot (64 per row): free `░`, busy `█` (green: one reference, yellow: more, after a `vpipe-tee`) |
 | Processes | One line per process that maps the arena, with its command line: `/proc/<pid>/maps` on Linux, `lsof` and `ps` on macOS. None means the arena is **stale** (its source was killed with `SIGKILL`), and the `rm` command that removes it is shown |
 
-It maps each arena once and only reads it: like `vpipe-stats`, it never retains or releases a slot. It leaves itself out of the processes, and any other `vpipe-top` too: they map every arena only to read it, so an arena that only they map is still reported stale. It drops its mapping as soon as the arena's file is gone, so the memory is given back. Files that aren't vpipe arenas, or belong to another user, are skipped.
+It maps each arena once and only reads it: like `vpipe-probe`, it never retains or releases a slot. It leaves itself out of the processes, and any other `vpipe-top` too: they map every arena only to read it, so an arena that only they map is still reported stale. It drops its mapping as soon as the arena's file is gone, so the memory is given back. Files that aren't vpipe arenas, or belong to another user, are skipped.
 
 | Option | Default | Description |
 | :--- | :--- | :--- |
@@ -520,6 +520,6 @@ cargo test   --package vpipe-cli
 cargo clippy --package vpipe-cli -- -D warnings
 ```
 
-End-to-end tests live in `tests/`, one file per binary (e.g. `tests/vpipe_sink.rs`, `tests/vpipe_stats.rs`), with shared helpers in `tests/common/` (`ShmGuard`). They run the binary (`env!("CARGO_BIN_EXE_vpipe-<name>")`), pipe JSONL in or out, then check `stdout` and the resulting `ref_count`. The `vpipe-source` tests play the next stage themselves. They compare the streamed pixels with a direct ffmpeg decode of a lossless test video, and they are skipped when `ffmpeg` isn't installed.
+End-to-end tests live in `tests/`, one file per binary (e.g. `tests/vpipe_sink.rs`, `tests/vpipe_probe.rs`), with shared helpers in `tests/common/` (`ShmGuard`). They run the binary (`env!("CARGO_BIN_EXE_vpipe-<name>")`), pipe JSONL in or out, then check `stdout` and the resulting `ref_count`. The `vpipe-source` tests play the next stage themselves. They compare the streamed pixels with a direct ffmpeg decode of a lossless test video, and they are skipped when `ffmpeg` isn't installed.
 
 Rules for new tools: write only JSONL to `stdout`, send logs to `stderr`, keep unknown JSON fields, and keep `retain` and `release` calls balanced. See [`AGENTS.md`](../../AGENTS.md).

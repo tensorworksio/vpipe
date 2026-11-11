@@ -10,7 +10,7 @@ This file defines the architecture rules, tooling, formatting, typing and testin
 | :--- | :--- | :--- | :--- |
 | `crates/libvpipe-shm/` | Rust | Ring buffer in shared memory (`shm_dir()`), `SlotHeader`, atomic `ref_count` | [README](./crates/libvpipe-shm/README.md) |
 | `crates/vpipe-py/` | Rust (PyO3) | Native Python module `vpipe._core` | [README](./crates/vpipe-py/README.md) |
-| `crates/vpipe-cli/` | Rust | CLI binaries, one folder each (`src/bin/vpipe-<name>/main.rs`): `vpipe-source`, `vpipe-stats`, `vpipe-view`, `vpipe-sink`, `vpipe-top`, `vpipe-tee` | [README](./crates/vpipe-cli/README.md) |
+| `crates/vpipe-cli/` | Rust | CLI binaries, one folder each (`src/bin/vpipe-<name>/main.rs`): `vpipe-source`, `vpipe-probe`, `vpipe-view`, `vpipe-sink`, `vpipe-top`, `vpipe-tee` | [README](./crates/vpipe-cli/README.md) |
 | `python/vpipe/` | Python | Plugin SDK (`VPipePlugin`, `tensor_bridge`), type stub `_core.pyi` | [README](./python/vpipe/README.md) |
 | `plugins/` | Python | Official plugins (`vpipe-detect`, `vpipe-track`, `vpipe-ocr`), each a project of its own like a user's plugin (`pyproject.toml`, `src/<package>/`, `tests/`, README), and a member of the uv workspace of the root `pyproject.toml` | [README](./plugins/README.md) |
 | `examples/` | Bash | Pipelines of the generic stages for one use case, each in a folder (`alpr/`) with its scripts (`get-models.sh` downloads its models into the models folder) and a README. Media and models are downloaded, never committed. Scripts must run on macOS's bash 3.2 | [ALPR](./examples/alpr/README.md) |

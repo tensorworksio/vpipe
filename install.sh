@@ -132,6 +132,21 @@ cli_binaries() {
     done
 }
 
+# Tools of earlier versions, which install and --uninstall remove from BIN_DIR:
+# vpipe-stats is vpipe-probe now
+retired_binaries() {
+    echo vpipe-stats
+}
+
+# Removes a tool from BIN_DIR, with sudo when BIN_DIR isn't writable
+remove_tool() {
+    if [[ -w "$BIN_DIR" ]]; then
+        run rm -f "$BIN_DIR/$1"
+    else
+        as_root rm -f "$BIN_DIR/$1"
+    fi
+}
+
 # The official plugins: plugins/<name>/, one Python project each, named after its command
 plugin_names() {
     local dir
@@ -352,13 +367,9 @@ check_requirements() {
 
 uninstall() {
     local name removed=0
-    for name in $(cli_binaries); do
+    for name in $(cli_binaries) $(retired_binaries); do
         if [[ -e "$BIN_DIR/$name" ]]; then
-            if [[ -w "$BIN_DIR" ]]; then
-                run rm -f "$BIN_DIR/$name"
-            else
-                as_root rm -f "$BIN_DIR/$name"
-            fi
+            remove_tool "$name"
             removed=$((removed + 1))
         fi
     done
@@ -406,6 +417,12 @@ install_tools() {
         "${install_cmd[@]}" "$TARGET_DIR/release/$name" "$BIN_DIR/$name"
     done
     echo "Installed $(cli_binaries | tr '\n' ' ')into $BIN_DIR."
+    for name in $(retired_binaries); do
+        if [[ -e "$BIN_DIR/$name" ]]; then
+            echo "Removing $name, an older tool, from $BIN_DIR."
+            remove_tool "$name"
+        fi
+    done
 
     case ":$PATH:" in
     *":$BIN_DIR:"*) ;;

@@ -78,7 +78,7 @@ ROOT = TESTS.parent
 BIN_DIR = Path(os.environ.get("VPIPE_BIN_DIR", ROOT / "target" / "release"))
 SOURCE = str(BIN_DIR / "vpipe-source")
 SINK = str(BIN_DIR / "vpipe-sink")
-STATS = str(BIN_DIR / "vpipe-stats")
+PROBE = str(BIN_DIR / "vpipe-probe")
 VIEW = str(BIN_DIR / "vpipe-view")
 TEE = str(BIN_DIR / "vpipe-tee")
 # The console scripts of the Python plugins, next to the interpreter
@@ -98,7 +98,7 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     """The tests directly in tests/ run whole pipelines: they are integration tests,
     skipped when ffmpeg or the binaries are missing."""
     missing = [
-        Path(b).name for b in (SOURCE, SINK, STATS, VIEW, TEE) if not Path(b).exists()
+        Path(b).name for b in (SOURCE, SINK, PROBE, VIEW, TEE) if not Path(b).exists()
     ]
     for item in items:
         if item.path.parent != TESTS:
@@ -280,9 +280,9 @@ def source(shm_name: str, *args: str) -> list[str]:
     return [SOURCE, "--shm", shm_name, *args]
 
 
-def stats_summary(stderr: str, name: str) -> re.Match[str]:
+def probe_summary(stderr: str, name: str) -> re.Match[str]:
     match = re.search(
-        rf"^vpipe-stats\[{name}\]: (\d+) line\(s\) .*, (\d+) dropped, "
+        rf"^vpipe-probe\[{name}\]: (\d+) line\(s\) .*, (\d+) dropped, "
         rf"latency mean ([\d.]+) ms",
         stderr,
         re.MULTILINE,
