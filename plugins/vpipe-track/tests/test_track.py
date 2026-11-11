@@ -1,4 +1,5 @@
-"""vpipe-track, on JSON lines: track ids per source, frame ids, bad lines, options."""
+"""vpipe-track, on JSON lines: track ids per source, frame ids, bad lines, children
+attached to their parent, options."""
 
 import subprocess
 import sys
@@ -7,8 +8,8 @@ from typing import Any
 
 import pytest
 
-from vpipe import ProtocolError, check_detection
-from vpipe_track import TrackPlugin
+from vpipe import Detection, ProtocolError, check_detection
+from vpipe_track import TrackPlugin, attach
 
 
 def box(x: float, y: float = 100, size: float = 40) -> list[float]:
@@ -144,12 +145,69 @@ def test_the_plugin_reads_only_the_json() -> None:
     assert plugin._arenas == {}
 
 
+def test_a_child_gets_the_track_id_of_the_parent_that_holds_its_center() -> None:
+    plugin = TrackPlugin(attach={"plate": ["car", "bus"]})
+    car = {"class": "car", "score": 0.9, "bbox": [0, 0, 100, 60]}
+    bus = {"class": "bus", "score": 0.9, "bbox": [300, 0, 500, 200]}
+    # Its center is in the car: the parent of a child needn't hold all of it
+    plate = {"class": "plate", "score": 0.9, "bbox": [80, 40, 110, 50]}
+    person = {"class": "person", "score": 0.9, "bbox": [10, 10, 20, 50]}
+    for n in range(2):
+        meta = plugin.process_meta(line(n, [car, bus, plate, person]))
+    detections = [check_detection(d) for d in meta["detections"]]
+    assert [d.get("track_id") for d in detections] == [1, 2, 3, 4]
+    assert [d.get("parent_track_id") for d in detections] == [None, None, 1, None]
+
+
+def test_a_child_belongs_to_the_smallest_parent_around_it() -> None:
+    def car(x1: float, x2: float, track_id: int) -> Detection:
+        return check_detection(
+            {
+                "class": "car",
+                "score": 0.9,
+                "bbox": [x1, 0, x2, 100],
+                "track_id": track_id,
+            }
+        )
+
+    plate = check_detection({"class": "plate", "score": 0.9, "bbox": [45, 45, 55, 55]})
+    detections = [car(0, 200, 1), car(40, 60, 2), car(0, 100, 3), plate]
+    attach(detections, {"plate": {"car"}})
+    assert plate.get("parent_track_id") == 2
+
+
+def test_only_a_tracked_parent_of_a_listed_class_takes_a_child() -> None:
+    plate = check_detection(
+        {"class": "plate", "score": 0.9, "bbox": [45, 45, 55, 55], "parent_track_id": 9}
+    )
+    around = {"score": 0.9, "bbox": [0, 0, 100, 100]}
+    untracked_car = check_detection({"class": "car", **around})
+    tracked_person = check_detection({"class": "person", **around, "track_id": 5})
+    attach([untracked_car, tracked_person, plate], {"plate": {"car"}})
+    # The parent_track_id it came with was from an earlier tracker
+    assert "parent_track_id" not in plate
+    # Without --attach, every parent_track_id goes too
+    plate["parent_track_id"] = 9
+    attach([plate], {})
+    assert "parent_track_id" not in plate
+
+
 def test_options_are_checked() -> None:
     plugin = TrackPlugin.from_argv(["--track-thresh", "0.3", "--track-buffer", "5"])
     assert (plugin.track_thresh, plugin.track_buffer) == (0.3, 5)
+    assert plugin.attach == {}
+    plugin = TrackPlugin.from_argv(
+        ["--attach", "plate:car,bus", "--attach", "plate:truck", "--attach", "a:b"]
+    )
+    assert plugin.attach == {"plate": {"car", "bus", "truck"}, "a": {"b"}}
     for argv, error in [
         (["--track-thresh", "1.5"], "--track-thresh: 1.5 is not between 0 and 1"),
         (["--track-buffer", "0"], "--track-buffer: 0 is not a positive integer"),
+        (["--attach", "plate"], "--attach: plate is not CHILD:PARENT[,PARENT...]"),
+        (["--attach", ":car"], "--attach: :car is not CHILD:PARENT[,PARENT...]"),
+        (["--attach", "plate:"], "--attach: plate: is not CHILD:PARENT[,PARENT...]"),
+        (["--attach", "a:b,,c"], "--attach: a:b,,c is not CHILD:PARENT[,PARENT...]"),
+        (["--attach", "a:b,a"], "--attach: a:b,a: a can't be its own parent"),
     ]:
         result = subprocess.run(
             [sys.executable, "-m", "vpipe_track", *argv],

@@ -23,7 +23,8 @@ class ProtocolError(ValueError):
 
 # One entry of a line's `detections` list. `bbox` is [x1, y1, x2, y2] in pixels of
 # the frame in shared memory, `score` is in [0, 1], `track_id` is the same for one
-# object across the frames of a source (vpipe-track), and `attributes` holds
+# object across the frames of a source (vpipe-track), `parent_track_id` is the
+# track_id of the object it is part of (vpipe-track --attach), and `attributes` holds
 # per-object results of later stages: `text` and `text_score` (vpipe-ocr), ...
 # Stages keep the keys they don't know. The functional syntax is needed because
 # `class` is a keyword.
@@ -35,6 +36,7 @@ Detection = TypedDict(
         "score": float,
         "bbox": list[float],
         "track_id": NotRequired[int],
+        "parent_track_id": NotRequired[int],
         "attributes": NotRequired[dict[str, Any]],
     },
 )
@@ -87,6 +89,8 @@ def check_detection(value: object) -> Detection:
         raise ProtocolError("id is not a string")
     if "track_id" in value and not _is_uint(value["track_id"]):
         raise ProtocolError("track_id is not an unsigned integer")
+    if "parent_track_id" in value and not _is_uint(value["parent_track_id"]):
+        raise ProtocolError("parent_track_id is not an unsigned integer")
     attributes = value.get("attributes", {})
     if not isinstance(attributes, dict):
         raise ProtocolError("attributes is not an object")

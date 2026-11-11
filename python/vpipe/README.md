@@ -269,6 +269,7 @@ detections.append({"class": "person", "score": 0.9, "bbox": [x1, y1, x2, y2]})
 | `bbox` | `[x1, y1, x2, y2]` | Required. Pixels of the frame in shared memory, with `x1 <= x2` and `y1 <= y2` |
 | `id` | `str` | Optional. Unique within the line (`det_0`, …) |
 | `track_id` | `int` ≥ 0 | Optional. The same for one object across the frames of a source, written by a tracker such as [`vpipe-track`](../../plugins/vpipe-track/README.md) |
+| `parent_track_id` | `int` ≥ 0 | Optional. The `track_id` of the object this one is part of, such as the car of a plate (`vpipe-track --attach`) |
 | `attributes` | `dict` | Optional. Per-object results of later stages, such as `reid` |
 
 Keep the keys you don't know, in a detection as in the line. `vpipe.check_detection(d)` returns `d` typed as a `Detection`, or raises `ProtocolError`: call it in your plugin's tests on what it writes. The SDK doesn't check the detections it passes on.
