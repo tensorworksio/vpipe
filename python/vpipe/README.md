@@ -452,7 +452,8 @@ Before building the frame, `check_line()` (in `vpipe.protocol`) checks the line 
 - the line isn't a JSON object, or has no `memory` object,
 - `memory.shm_name` isn't a string, `memory.slot_id` isn't an unsigned integer, or `memory.shape` isn't `[height, width, channels]` with 3 channels (RGB),
 - `vpipe_version` is present and differs from `vpipe.VPIPE_VERSION`, the version of this build (stages of different versions may disagree on the arena layout),
-- `memory.type`, `dtype`, `layout` or `color` is present with a value other than `posix_shm`, `uint8`, `HWC` or `RGB`, the only pixel format that exists today.
+- `memory.type`, `dtype`, `layout` or `color` is present with a value other than `posix_shm`, `uint8`, `HWC` or `RGB`, the only pixel format that exists today,
+- `pts_ns`, the frame's time in the video, is present and isn't an unsigned integer.
 
 Fields the SDK doesn't know are passed through untouched.
 

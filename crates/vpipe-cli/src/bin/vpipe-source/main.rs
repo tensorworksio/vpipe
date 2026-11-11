@@ -9,12 +9,14 @@ use ffmpeg::{DecodeOptions, Input};
 use libvpipe_shm::{FrameMeta, ShmArena, VPIPE_VERSION};
 use serde::Serialize;
 use std::fs::File;
-use std::io::{self, ErrorKind, LineWriter, Read, Write};
-use std::os::fd::FromRawFd;
+use std::io::{self, BufRead, BufReader, ErrorKind, LineWriter, PipeReader, Read, Write};
+use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitCode, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::mpsc;
+use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use vpipe_cli::pipe::reader_closed;
 
@@ -205,6 +207,8 @@ struct Line<'a> {
     vpipe_version: &'static str,
     frame_id: u64,
     timestamp_ns: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pts_ns: Option<u64>,
     leaky: &'static str,
     memory: Memory<'a>,
 }
@@ -239,6 +243,59 @@ struct Stats {
     dropped: u64,
     /// ffmpeg ended by itself (end of input or error), rather than being stopped by us
     input_ended: bool,
+}
+
+/// The time in the video of each frame that ffmpeg outputs, from the lines it writes
+/// on `ffmpeg::TIMES_FD`: one per frame, before the frame's pixels
+struct FrameTimes {
+    times: mpsc::Receiver<Option<i64>>,
+    /// The time of the first frame, from which `pts_ns` counts
+    first: Option<i64>,
+}
+
+impl FrameTimes {
+    fn read_from(pipe: PipeReader) -> Self {
+        let (sender, times) = mpsc::channel();
+        thread::spawn(move || {
+            for line in BufReader::new(pipe).lines() {
+                let Ok(line) = line else { break };
+                if sender.send(ffmpeg::parse_frame_time(&line)).is_err() {
+                    break;
+                }
+            }
+        });
+        Self { times, first: None }
+    }
+
+    /// The `pts_ns` of the frame just read: its time from the first frame, `None`
+    /// when ffmpeg gave no time for it
+    fn next(&mut self) -> Option<u64> {
+        // ffmpeg exited without one: the frame has no time
+        let time = self.times.recv().ok().flatten()?;
+        let first = *self.first.get_or_insert(time);
+        u64::try_from(time - first).ok()
+    }
+}
+
+/// Gives the child the descriptor `fd` as its descriptor `target`
+fn pass_fd(command: &mut Command, fd: RawFd, target: RawFd) {
+    // SAFETY: the closure runs in the child between fork and exec, and only calls
+    // dup2 and fcntl, which are async-signal-safe
+    unsafe {
+        command.pre_exec(move || {
+            let result = if fd == target {
+                // Already in place: only clear its close-on-exec flag, which dup2
+                // would clear on a copy
+                libc::fcntl(fd, libc::F_SETFD, 0)
+            } else {
+                libc::dup2(fd, target)
+            };
+            if result < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
 }
 
 enum ReadResult {
@@ -309,6 +366,7 @@ fn wait_for_slot(arena: &ShmArena, hint: &mut usize) -> Option<usize> {
 fn stream(
     arena: &ShmArena,
     ffmpeg: &mut Child,
+    times: &mut FrameTimes,
     out: &mut impl Write,
     shape: [u32; 3],
     leaky: Leaky,
@@ -339,6 +397,7 @@ fn stream(
                         .context("failed to read from ffmpeg")?
                     {
                         ReadResult::Frame => {
+                            times.next();
                             stats.dropped += 1;
                             frame_id += 1;
                             continue;
@@ -359,8 +418,8 @@ fn stream(
         };
         // We own the slot: it was just acquired and isn't published yet
         let pixels = unsafe { arena.payload_mut(slot)? };
-        match read_frame(&mut pipe, pixels).context("failed to read from ffmpeg")? {
-            ReadResult::Frame => {}
+        let pts_ns = match read_frame(&mut pipe, pixels).context("failed to read from ffmpeg")? {
+            ReadResult::Frame => times.next(),
             ReadResult::Eof => {
                 arena.release_slot(slot)?;
                 stats.input_ended = true;
@@ -375,7 +434,7 @@ fn stream(
                 stats.input_ended = true;
                 break;
             }
-        }
+        };
 
         let timestamp_ns = now_ns();
         let meta = FrameMeta {
@@ -391,6 +450,7 @@ fn stream(
             vpipe_version: VPIPE_VERSION,
             frame_id,
             timestamp_ns,
+            pts_ns,
             leaky: leaky.as_str(),
             memory: Memory {
                 kind: "posix_shm",
@@ -498,15 +558,21 @@ fn run(args: Args) -> Result<()> {
         eprintln!("vpipe-source: ffmpeg filters (--vf): {}", vf);
     }
 
-    let mut ffmpeg = Command::new("ffmpeg")
+    let (times_pipe, times_input) = io::pipe().context("failed to create a pipe")?;
+    let mut command = Command::new("ffmpeg");
+    command
         .args(ffmpeg::ffmpeg_args(&input, &opts))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         // Own process group: Ctrl+C in the terminal reaches only us, and ffmpeg gets a
         // single SIGTERM from on_signal. A second signal makes ffmpeg abort noisily.
-        .process_group(0)
-        .spawn()
-        .context("failed to start ffmpeg (is it installed?)")?;
+        .process_group(0);
+    pass_fd(&mut command, times_input.as_raw_fd(), ffmpeg::TIMES_FD);
+    let spawned = command.spawn();
+    // Only ffmpeg writes to it now: its end of the pipe closes when it exits
+    drop(times_input);
+    let mut ffmpeg = spawned.context("failed to start ffmpeg (is it installed?)")?;
+    let mut times = FrameTimes::read_from(times_pipe);
     FFMPEG_PID.store(ffmpeg.id() as i32, Ordering::SeqCst);
     if stopping() {
         // A signal arrived before ffmpeg existed
@@ -516,7 +582,7 @@ fn run(args: Args) -> Result<()> {
     // Owns fd 1 so it can be closed before draining: stages that wait for EOF (batching
     // plugins, the sink) can then finish and release their last slots
     let mut out = LineWriter::new(unsafe { File::from_raw_fd(libc::STDOUT_FILENO) });
-    let streamed = stream(&arena, &mut ffmpeg, &mut out, shape, leaky);
+    let streamed = stream(&arena, &mut ffmpeg, &mut times, &mut out, shape, leaky);
     drop(out);
 
     let input_ended = streamed.as_ref().is_ok_and(|s| s.input_ended);
@@ -571,6 +637,25 @@ mod tests {
             read_frame(&mut full, &mut buf).unwrap(),
             ReadResult::Eof
         ));
+    }
+
+    #[test]
+    fn frame_times_count_from_the_first_frame() {
+        let (sender, receiver) = mpsc::channel();
+        let mut times = FrameTimes {
+            times: receiver,
+            first: None,
+        };
+        for time in [Some(500), Some(540), None, Some(620), Some(400)] {
+            sender.send(time).unwrap();
+        }
+        assert_eq!(times.next(), Some(0));
+        assert_eq!(times.next(), Some(40));
+        assert_eq!(times.next(), None, "a frame without a time");
+        assert_eq!(times.next(), Some(120));
+        assert_eq!(times.next(), None, "a time before the first frame");
+        drop(sender);
+        assert_eq!(times.next(), None, "ffmpeg exited");
     }
 
     #[test]

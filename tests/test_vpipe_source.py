@@ -29,6 +29,29 @@ def test_a_video_file_through_the_pipeline(
     assert not shm_path(shm_name).exists()
 
 
+def test_each_frame_of_a_file_keeps_its_time_in_the_video(
+    tmp_path: Path, shm_name: str
+) -> None:
+    # A variable frame rate file: 5 frames at 10 fps, a gap of 2 seconds, 5 more
+    video = tmp_path / "gap.mkv"
+    subprocess.run(
+        ["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i"]
+        + ["testsrc2=size=64x48:rate=10", "-vf", "select='not(between(n,5,24))'"]
+        + ["-frames:v", "10", "-fps_mode", "vfr", "-c:v", "ffv1", str(video)],
+        check=True,
+    )
+    lines, codes, pipeline = run_pipeline(
+        tmp_path, [source(shm_name, "--video", str(video))], [[SINK]]
+    )
+
+    assert codes == [0, 0], pipeline.stderr(0)
+    # Each frame comes once, with no copies in the gap, at its time in the file
+    assert [line["frame_id"] for line in lines] == list(range(10))
+    times = [*range(5), *range(25, 30)]
+    assert [line["pts_ns"] for line in lines] == [n * 100_000_000 for n in times]
+    assert not shm_path(shm_name).exists()
+
+
 def test_a_camera_like_stream_scaled_and_resampled(
     tmp_path: Path, shm_name: str
 ) -> None:
@@ -50,6 +73,10 @@ def test_a_camera_like_stream_scaled_and_resampled(
     # vpipe-sink dies of the SIGINT, like in a shell: the source must still clean up
     assert codes[0] == 0, pipeline.stderr(0)
     assert [line["frame_id"] for line in received] == list(range(30))
+    # Their time in the video, at the --fps rate
+    assert [line["pts_ns"] for line in received] == [
+        n * 1_000_000_000 // 15 for n in range(30)
+    ]
     assert all(line["memory"]["shape"] == [720, 1280, 3] for line in received)
     # ffmpeg may read the first half second at once: time the frames after it
     stamps = [line["timestamp_ns"] for line in received[15:]]

@@ -142,3 +142,7 @@ def check_line(meta: dict[str, Any]) -> None:
                 f"memory.{field} {_json(value)} is not supported "
                 f"(expected {' or '.join(map(_json, accepted))})"
             )
+
+    # The frame's time in the video, from the first frame (vpipe-source)
+    if "pts_ns" in meta and not _is_uint(meta["pts_ns"]):
+        raise ProtocolError("pts_ns is not an unsigned integer")

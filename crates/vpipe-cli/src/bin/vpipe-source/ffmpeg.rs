@@ -12,6 +12,10 @@ const DEVICE_ARGS: &[&str] = &["-f", "avfoundation", "-framerate", "30"];
 #[cfg(not(target_os = "macos"))]
 const DEVICE_ARGS: &[&str] = &["-f", "v4l2"];
 
+/// The descriptor on which ffmpeg writes one line per frame, with its time in the
+/// video (`-stats_mux_pre`). The line comes before the frame's pixels on stdout
+pub const TIMES_FD: i32 = 3;
+
 /// Where the frames come from
 #[derive(Debug, Clone, PartialEq)]
 pub enum Input {
@@ -111,18 +115,34 @@ pub fn ffmpeg_args(input: &Input, opts: &DecodeOptions) -> Vec<OsString> {
         args.push("-vf".into());
         args.push(filters.join(",").into());
     }
-    if opts.vf.is_some() {
-        // Raw video is written at a constant frame rate by default: ffmpeg would
-        // duplicate frames to fill the gaps of a filter that drops some. Write each
-        // frame that leaves the filters once instead
-        args.extend(["-fps_mode", "vfr"].map(OsString::from));
-    }
+    // Raw video is written at a constant frame rate by default: ffmpeg would
+    // duplicate frames to fill the gaps of a variable frame rate file, or of a filter
+    // that drops some (mpdecimate). Write each frame once instead: its line carries
+    // its time (pts_ns)
+    args.extend(["-fps_mode", "vfr"].map(OsString::from));
     if let Some(frames) = opts.frames {
         args.push("-frames:v".into());
         args.push(frames.to_string().into());
     }
+    // The timestamp and time base of each frame, as it goes to the output
+    args.push("-stats_mux_pre".into());
+    args.push(format!("pipe:{TIMES_FD}").into());
+    args.extend(["-stats_mux_pre_fmt", "{pts} {tb}"].map(OsString::from));
     args.extend(["-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"].map(OsString::from));
     args
+}
+
+/// Reads a line that ffmpeg writes on `TIMES_FD`, `<pts> <num>/<den>`: the frame's
+/// time in nanoseconds, or `None` when ffmpeg has no timestamp for it
+pub fn parse_frame_time(line: &str) -> Option<i64> {
+    let (pts, time_base) = line.trim().split_once(' ')?;
+    // ffmpeg prints a missing timestamp (AV_NOPTS_VALUE) as i64::MIN
+    let pts: i64 = pts.parse().ok().filter(|&pts| pts != i64::MIN)?;
+    let (num, den) = time_base.split_once('/')?;
+    let num: i64 = num.parse().ok()?;
+    let den: i64 = den.parse().ok().filter(|&den| den > 0)?;
+    let ns = i128::from(pts) * i128::from(num) * 1_000_000_000 / i128::from(den);
+    i64::try_from(ns).ok()
 }
 
 /// `ffprobe` arguments that print the size of the first video stream as `WxH`
@@ -183,7 +203,19 @@ mod tests {
         args.into_iter().map(|a| a.into_string().unwrap()).collect()
     }
 
-    const OUTPUT: [&str; 5] = ["-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"];
+    const OUTPUT: [&str; 11] = [
+        "-fps_mode",
+        "vfr",
+        "-stats_mux_pre",
+        "pipe:3",
+        "-stats_mux_pre_fmt",
+        "{pts} {tb}",
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        "rgb24",
+        "pipe:1",
+    ];
 
     #[test]
     fn decodes_a_video_file_to_rgb24_on_stdout() {
@@ -259,15 +291,15 @@ mod tests {
             "0:v:0",
             "-vf",
             "fps=12.5,scale=640:480",
-            "-frames:v",
-            "100",
         ];
-        expected.extend(OUTPUT);
+        expected.extend(&OUTPUT[..2]);
+        expected.extend(["-frames:v", "100"]);
+        expected.extend(&OUTPUT[2..]);
         assert_eq!(args, expected);
     }
 
     #[test]
-    fn extra_filters_run_between_fps_and_scale_and_keep_their_gaps() {
+    fn extra_filters_run_between_fps_and_scale() {
         let opts = DecodeOptions {
             size: Some((64, 48)),
             fps: Some(10.0),
@@ -275,22 +307,28 @@ mod tests {
             ..Default::default()
         };
         let args = strings(ffmpeg_args(&Input::Rtsp("rtsp://cam1".into()), &opts));
-        let tail = &args[args.len() - 9..];
-        assert_eq!(
-            tail[..4],
-            [
-                "-vf",
-                "fps=10,mpdecimate=max=25,scale=64:48",
-                "-fps_mode",
-                "vfr"
-            ]
-        );
-        assert_eq!(tail[4..], OUTPUT);
+        let tail = &args[args.len() - 13..];
+        assert_eq!(tail[..2], ["-vf", "fps=10,mpdecimate=max=25,scale=64:48"]);
+        assert_eq!(tail[2..], OUTPUT);
+    }
 
-        // Without --vf, ffmpeg keeps its default frame rate mode
-        let opts = DecodeOptions { vf: None, ..opts };
-        let args = strings(ffmpeg_args(&Input::Rtsp("rtsp://cam1".into()), &opts));
-        assert!(!args.contains(&"-fps_mode".to_string()));
+    #[test]
+    fn frame_times_are_read_in_nanoseconds() {
+        assert_eq!(parse_frame_time("0 1/25"), Some(0));
+        assert_eq!(parse_frame_time("3 1/30\n"), Some(100_000_000));
+        assert_eq!(parse_frame_time("1 1/30"), Some(33_333_333));
+        assert_eq!(parse_frame_time("90000 1/90000"), Some(1_000_000_000));
+        assert_eq!(parse_frame_time("-2 1/10"), Some(-200_000_000));
+        // A day of a 1/1000000 time base, without overflow
+        assert_eq!(
+            parse_frame_time("86400000000 1/1000000"),
+            Some(86_400_000_000_000)
+        );
+        assert_eq!(parse_frame_time("-9223372036854775808 1/25"), None);
+        assert_eq!(parse_frame_time("12 1/0"), None);
+        assert_eq!(parse_frame_time("12"), None);
+        assert_eq!(parse_frame_time("a 1/25"), None);
+        assert_eq!(parse_frame_time(""), None);
     }
 
     #[test]

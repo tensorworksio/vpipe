@@ -3,7 +3,9 @@
   "valid": [
     {"vpipe_version": "1.1", "frame_id": 3, "memory": {"shm_name": "/vpipe_cam1", "slot_id": 2, "shape": [48, 64, 3], "type": "posix_shm", "num_slots": 4, "dtype": "uint8", "layout": "HWC", "color": "RGB"}},
     {"frame_id": 3, "memory": {"shm_name": "/vpipe_cam1", "slot_id": 2, "shape": [48, 64, 3]}},
-    {"vpipe_version": "1.1", "frame_id": 3, "memory": {"shm_name": "/vpipe_cam1", "slot_id": 2, "shape": [48, 64, 3]}, "detections": [], "custom_field": {"kept": true}}
+    {"vpipe_version": "1.1", "frame_id": 3, "memory": {"shm_name": "/vpipe_cam1", "slot_id": 2, "shape": [48, 64, 3]}, "detections": [], "custom_field": {"kept": true}},
+    {"vpipe_version": "1.1", "frame_id": 3, "timestamp_ns": 1729248000123456, "pts_ns": 120000000, "memory": {"shm_name": "/vpipe_cam1", "slot_id": 2, "shape": [48, 64, 3]}},
+    {"frame_id": 0, "pts_ns": 0, "memory": {"shm_name": "/vpipe_cam1", "slot_id": 2, "shape": [48, 64, 3]}}
   ],
   "invalid": [
     {"line": {"vpipe_version": "1.0", "frame_id": 3, "memory": {"shm_name": "/vpipe_cam1", "slot_id": 2, "shape": [48, 64, 3]}}, "error": "vpipe_version \"1.0\" is not supported (this build speaks 1.1)"},
@@ -27,6 +29,12 @@
     {"line": {"vpipe_version": "1.1", "frame_id": 3, "memory": {"shm_name": "/vpipe_cam1", "slot_id": 2, "shape": [48, 64, 3], "dtype": "float32"}}, "error": "memory.dtype \"float32\" is not supported (expected \"uint8\")"},
     {"line": {"vpipe_version": "1.1", "frame_id": 3, "memory": {"shm_name": "/vpipe_cam1", "slot_id": 2, "shape": [48, 64, 3], "layout": "CHW"}}, "error": "memory.layout \"CHW\" is not supported (expected \"HWC\")"},
     {"line": {"vpipe_version": "1.1", "frame_id": 3, "memory": {"shm_name": "/vpipe_cam1", "slot_id": 2, "shape": [48, 64, 3], "color": "NV12"}}, "error": "memory.color \"NV12\" is not supported (expected \"RGB\")"},
-    {"line": {"vpipe_version": "1.1", "frame_id": 3, "memory": {"shm_name": "/vpipe_cam1", "slot_id": 2, "shape": [48, 64, 3], "color": null}}, "error": "memory.color null is not supported (expected \"RGB\")"}
+    {"line": {"vpipe_version": "1.1", "frame_id": 3, "memory": {"shm_name": "/vpipe_cam1", "slot_id": 2, "shape": [48, 64, 3], "color": null}}, "error": "memory.color null is not supported (expected \"RGB\")"},
+    {"line": {"frame_id": 3, "pts_ns": -1, "memory": {"shm_name": "/vpipe_cam1", "slot_id": 2, "shape": [48, 64, 3]}}, "error": "pts_ns is not an unsigned integer"},
+    {"line": {"frame_id": 3, "pts_ns": "120000000", "memory": {"shm_name": "/vpipe_cam1", "slot_id": 2, "shape": [48, 64, 3]}}, "error": "pts_ns is not an unsigned integer"},
+    {"line": {"frame_id": 3, "pts_ns": 1.5, "memory": {"shm_name": "/vpipe_cam1", "slot_id": 2, "shape": [48, 64, 3]}}, "error": "pts_ns is not an unsigned integer"},
+    {"line": {"frame_id": 3, "pts_ns": 120000000.0, "memory": {"shm_name": "/vpipe_cam1", "slot_id": 2, "shape": [48, 64, 3]}}, "error": "pts_ns is not an unsigned integer"},
+    {"line": {"frame_id": 3, "pts_ns": true, "memory": {"shm_name": "/vpipe_cam1", "slot_id": 2, "shape": [48, 64, 3]}}, "error": "pts_ns is not an unsigned integer"},
+    {"line": {"frame_id": 3, "pts_ns": null, "memory": {"shm_name": "/vpipe_cam1", "slot_id": 2, "shape": [48, 64, 3]}}, "error": "pts_ns is not an unsigned integer"}
   ]
 }

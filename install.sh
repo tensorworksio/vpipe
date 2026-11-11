@@ -16,7 +16,7 @@
 set -euo pipefail
 
 RUST_MIN="1.95" # rust-version in Cargo.toml
-FFMPEG_MIN="5.1" # -fps_mode, used by vpipe-source --vf
+FFMPEG_MIN="6.1" # -stats_mux_pre, which gives vpipe-source the time of each frame
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Where cargo puts its builds: target/ unless CARGO_TARGET_DIR says otherwise
 TARGET_DIR="${CARGO_TARGET_DIR:-$REPO/target}"
