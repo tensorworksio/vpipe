@@ -1,6 +1,6 @@
 //! Draws detections on a copy of a frame: a box, and a `class score` label above it
 //! (`class #track_id score` for a tracked object), followed by the text read inside
-//! the box, if any.
+//! the box, if any, and by the text read in its children (`parent_track_id`).
 //!
 //! Frames in shared memory are read-only, so this always works on a copy.
 
@@ -41,6 +41,32 @@ pub fn label(detection: &Detection) -> String {
         label.push_str(text);
     }
     label
+}
+
+/// The labels of a frame's detections, in order: each one's [`label`], then, for a
+/// tracked object, the text read in the detections attached to it (their
+/// `parent_track_id` is its `track_id`): `car #3 0.91 AB123CD`
+pub fn labels(detections: &[Detection]) -> Vec<String> {
+    detections
+        .iter()
+        .map(|detection| {
+            let mut label = label(detection);
+            let Some(id) = detection.track_id else {
+                return label;
+            };
+            let children = detections
+                .iter()
+                .filter(|child| child.parent_track_id == Some(id))
+                .filter(|child| !std::ptr::eq(*child, detection));
+            for text in children.filter_map(|child| child.text.as_deref()) {
+                if !text.is_empty() {
+                    label.push(' ');
+                    label.push_str(text);
+                }
+            }
+            label
+        })
+        .collect()
 }
 
 /// The color of a class, the same in every process and run (FNV-1a hash of the name)
@@ -130,6 +156,18 @@ impl<'a> Image<'a> {
     /// Draws a detection's box, and its [`label`] above the box, or inside it when
     /// the box touches the top of the image. A box outside the image is skipped.
     pub fn detection(&mut self, detection: &Detection) {
+        self.labeled(detection, &label(detection));
+    }
+
+    /// Draws every detection, in order, with its [`labels`]: later ones are drawn
+    /// over earlier ones
+    pub fn detections(&mut self, detections: &[Detection]) {
+        for (detection, label) in detections.iter().zip(labels(detections)) {
+            self.labeled(detection, &label);
+        }
+    }
+
+    fn labeled(&mut self, detection: &Detection, label: &str) {
         let Some(((x0, y0), (x1, y1))) = self.pixel_box(detection.bbox) else {
             return;
         };
@@ -142,7 +180,6 @@ impl<'a> Image<'a> {
         self.fill((x0, y0), (x0 + line, y1), color);
         self.fill((x1.saturating_sub(line), y0), (x1, y1), color);
 
-        let label = label(detection);
         let pad = scale;
         let width = label.chars().count() * GLYPH * scale + 2 * pad;
         let height = GLYPH * scale + 2 * pad;
@@ -150,14 +187,7 @@ impl<'a> Image<'a> {
         // Shifted left when it would leave the image on the right
         let left = x0.min(self.width.saturating_sub(width));
         self.fill((left, top), (left + width, top + height), color);
-        self.text((left + pad, top + pad), &label, scale, text_color(color));
-    }
-
-    /// Draws every detection, in order: later ones are drawn over earlier ones
-    pub fn detections(&mut self, detections: &[Detection]) {
-        for detection in detections {
-            self.detection(detection);
-        }
+        self.text((left + pad, top + pad), label, scale, text_color(color));
     }
 }
 
@@ -176,6 +206,7 @@ mod tests {
             track_id: None,
             text: None,
             text_score: None,
+            parent_track_id: None,
         }
     }
 
@@ -255,6 +286,33 @@ mod tests {
         assert_eq!(label(&plate), "plate #7 0.50 AB123CD");
         plate.text = Some(String::new());
         assert_eq!(label(&plate), "plate #7 0.50");
+    }
+
+    #[test]
+    fn a_tracked_object_ends_its_label_with_the_text_of_its_children() {
+        let mut car = detection("car", [0.0, 0.0, 100.0, 50.0]);
+        car.track_id = Some(3);
+        let mut plate = detection("plate", [40.0, 30.0, 60.0, 40.0]);
+        plate.track_id = Some(8);
+        plate.parent_track_id = Some(3);
+        plate.text = Some("AB123CD".to_string());
+        let mut unread = plate.clone();
+        unread.text = None;
+        let mut other = plate.clone();
+        other.parent_track_id = Some(4);
+        other.text = Some("ZZ999ZZ".to_string());
+        assert_eq!(
+            labels(&[plate.clone(), car.clone(), unread, other]),
+            [
+                "plate #8 0.50 AB123CD",
+                "car #3 0.50 AB123CD",
+                "plate #8 0.50",
+                "plate #8 0.50 ZZ999ZZ",
+            ]
+        );
+        // An untracked object has no children
+        car.track_id = None;
+        assert_eq!(labels(&[car, plate])[0], "car 0.50");
     }
 
     #[test]

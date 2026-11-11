@@ -11,7 +11,9 @@
     },
     {"class": "", "score": 0, "bbox": [0, 0, 0, 0]},
     {"class": "person", "score": 0.5, "bbox": [0, 0, 1, 1], "track_id": 0},
-    {"class": "plate", "score": 0.5, "bbox": [0, 0, 1, 1], "attributes": {"text": "", "text_score": 0}}
+    {"class": "plate", "score": 0.5, "bbox": [0, 0, 1, 1], "attributes": {"text": "", "text_score": 0}},
+    {"class": "plate", "score": 0.5, "bbox": [0, 0, 1, 1], "track_id": 8, "parent_track_id": 7},
+    {"class": "plate", "score": 0.5, "bbox": [0, 0, 1, 1], "parent_track_id": 0}
   ],
   "invalid": [
     {"detection": [0, 0, 1, 1], "error": "not a JSON object"},
@@ -40,6 +42,10 @@
     {"detection": {"class": "a", "score": 0.5, "bbox": [0, 0, 1, 1], "attributes": {"text": null}}, "error": "attributes.text is not a string"},
     {"detection": {"class": "a", "score": 0.5, "bbox": [0, 0, 1, 1], "attributes": {"text": "A", "text_score": 1.5}}, "error": "attributes.text_score is not a number between 0 and 1"},
     {"detection": {"class": "a", "score": 0.5, "bbox": [0, 0, 1, 1], "attributes": {"text_score": "0.9"}}, "error": "attributes.text_score is not a number between 0 and 1"},
-    {"detection": {"class": "a", "score": 0.5, "bbox": [0, 0, 1, 1], "attributes": {"text_score": true}}, "error": "attributes.text_score is not a number between 0 and 1"}
+    {"detection": {"class": "a", "score": 0.5, "bbox": [0, 0, 1, 1], "attributes": {"text_score": true}}, "error": "attributes.text_score is not a number between 0 and 1"},
+    {"detection": {"class": "a", "score": 0.5, "bbox": [0, 0, 1, 1], "parent_track_id": -7}, "error": "parent_track_id is not an unsigned integer"},
+    {"detection": {"class": "a", "score": 0.5, "bbox": [0, 0, 1, 1], "parent_track_id": "7"}, "error": "parent_track_id is not an unsigned integer"},
+    {"detection": {"class": "a", "score": 0.5, "bbox": [0, 0, 1, 1], "parent_track_id": 7.5}, "error": "parent_track_id is not an unsigned integer"},
+    {"detection": {"class": "a", "score": 0.5, "bbox": [0, 0, 1, 1], "parent_track_id": null}, "error": "parent_track_id is not an unsigned integer"}
   ]
 }

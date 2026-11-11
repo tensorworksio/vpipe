@@ -2,15 +2,18 @@
 
 It reads only the boxes and scores of `detections`, never the pixels, and adds the
 same `track_id` to the detections of one object, frame after frame. Each source
-(arena) has its own tracks; ids are unique across all of them.
+(arena) has its own tracks; ids are unique across all of them. With --attach, a
+detection inside a tracked object (a plate in a car) gets that object's track_id as
+its `parent_track_id`.
 """
 
 import argparse
 import itertools
+from collections.abc import Iterable, Mapping
 
 import numpy as np
 
-from vpipe import Frame, Meta, ProtocolError, VPipePlugin, check_detection
+from vpipe import Detection, Frame, Meta, ProtocolError, VPipePlugin, check_detection
 from vpipe.protocol import _is_uint
 
 from .bytetrack import ByteTracker
@@ -30,6 +33,45 @@ def _positive(text: str) -> int:
     return value
 
 
+def _attachment(text: str) -> tuple[str, list[str]]:
+    """`CHILD:PARENT,PARENT...` as the child class and its parent classes."""
+    child, colon, parents = text.partition(":")
+    names = parents.split(",")
+    if not colon or not child or not all(names):
+        raise argparse.ArgumentTypeError(f"{text} is not CHILD:PARENT[,PARENT...]")
+    if child in names:
+        raise argparse.ArgumentTypeError(f"{text}: {child} can't be its own parent")
+    return child, names
+
+
+def _center_inside(child: list[float], parent: list[float]) -> bool:
+    x, y = (child[0] + child[2]) / 2, (child[1] + child[3]) / 2
+    return parent[0] <= x <= parent[2] and parent[1] <= y <= parent[3]
+
+
+def _area(box: list[float]) -> float:
+    return (box[2] - box[0]) * (box[3] - box[1])
+
+
+def attach(detections: list[Detection], parents: Mapping[str, Iterable[str]]) -> None:
+    """Gives each detection of a child class the `track_id` of the smallest tracked
+    detection of one of its parent classes whose box holds its box's center, as its
+    `parent_track_id`. Every other detection loses the `parent_track_id` it had."""
+    for child in detections:
+        child.pop("parent_track_id", None)
+        classes = set(parents.get(child["class"], ()))
+        candidates = [
+            parent
+            for parent in detections
+            if parent["class"] in classes
+            and "track_id" in parent
+            and _center_inside(child["bbox"], parent["bbox"])
+        ]
+        if candidates:
+            parent = min(candidates, key=lambda parent: _area(parent["bbox"]))
+            child["parent_track_id"] = parent["track_id"]
+
+
 class TrackPlugin(VPipePlugin):
     """Tracks objects across frames with ByteTrack, and gives each one a track_id.
 
@@ -38,6 +80,11 @@ class TrackPlugin(VPipePlugin):
     frame. Detections scored under --track-thresh only extend existing tracks: to
     use them, lower the detector's own threshold (vpipe-detect --conf 0.1). Only
     the boxes are read: about 1.5 ms per frame for 20 objects, on the CPU.
+
+    --attach License_Plate:car,truck,bus attaches each plate to the tracked vehicle
+    that holds the center of its box (the smallest one): the plate's detection gets
+    the vehicle's track_id as its parent_track_id. vpipe-view shows the text read in
+    a plate after its vehicle's label.
     """
 
     def __init__(
@@ -47,6 +94,7 @@ class TrackPlugin(VPipePlugin):
         new_track_thresh: float = 0.6,
         match_thresh: float = 0.8,
         track_buffer: int = 30,
+        attach: Mapping[str, Iterable[str]] | None = None,
     ) -> None:
         super().__init__()
         self.track_thresh = track_thresh
@@ -54,6 +102,8 @@ class TrackPlugin(VPipePlugin):
         self.new_track_thresh = new_track_thresh
         self.match_thresh = match_thresh
         self.track_buffer = track_buffer
+        # The parent classes of each child class
+        self.attach = {child: set(parents) for child, parents in (attach or {}).items()}
         self._ids = itertools.count(1)
         self._trackers: dict[str, ByteTracker] = {}
 
@@ -92,6 +142,15 @@ class TrackPlugin(VPipePlugin):
             help="frames a lost object is remembered, to give it back its id "
             "(default: %(default)s)",
         )
+        parser.add_argument(
+            "--attach",
+            type=_attachment,
+            action="append",
+            default=[],
+            metavar="CHILD:PARENT[,PARENT...]",
+            help="give each CHILD detection the track_id of the tracked PARENT that "
+            "holds the center of its box, as its parent_track_id; repeatable",
+        )
 
     @classmethod
     def from_args(cls, args: argparse.Namespace) -> "TrackPlugin":
@@ -101,6 +160,7 @@ class TrackPlugin(VPipePlugin):
             args.new_track_thresh,
             args.match_thresh,
             args.track_buffer,
+            _merge(args.attach),
         )
 
     def _tracker(self, shm_name: str, frame: int) -> ByteTracker:
@@ -156,4 +216,13 @@ class TrackPlugin(VPipePlugin):
                 detection.pop("track_id", None)
             else:
                 detection["track_id"] = track_id
+        attach(detections, self.attach)
         return meta
+
+
+def _merge(attachments: list[tuple[str, list[str]]]) -> dict[str, set[str]]:
+    """The parent classes of each child class, over every --attach."""
+    parents: dict[str, set[str]] = {}
+    for child, names in attachments:
+        parents.setdefault(child, set()).update(names)
+    return parents

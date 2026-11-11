@@ -18,6 +18,7 @@ It reads the boxes and scores of `detections`, never the pixels, and runs no mod
 | Field | Content |
 | :--- | :--- |
 | `track_id` | Added to each detection of a tracked object: an integer, the same on every frame of that object, counting from 1. A detection without a confirmed track has none (a new object on its first frame, a doubtful detection), and loses any `track_id` it came with |
+| `parent_track_id` | With `--attach` only: added to a detection that is part of a tracked object, such as a plate in a car, with the object's `track_id`. Any other detection loses the `parent_track_id` it came with |
 
 ## How a frame is processed
 
@@ -44,6 +45,29 @@ The second round is ByteTrack's idea: a doubtful detection that lines up with a 
 - **Classes.** Like the reference, boxes of all classes are matched together: a car that the detector calls a truck on one frame keeps its id. Each detection keeps its own `class`.
 - **Doubtful detections need a low `--conf`.** `vpipe-detect` drops detections scored under its `--conf` (0.25 by default). Lower it to 0.1 to give the second round the detections between 0.1 and 0.5: `vpipe-track` keeps them out of new tracks anyway.
 
+## Attaching parts to their object
+
+A plate is part of a car, and a later stage wants to know which one: to report the car with its plate, once per car. `--attach CHILD:PARENT,...` gives each detection of class `CHILD` the `track_id` of the tracked detection of a `PARENT` class that holds the center of its box, as its `parent_track_id`:
+
+```bash
+vpipe-source --video street.mp4 \
+  | vpipe-detect --onnx yolo26n.onnx --conf 0.1 --classes car,truck,bus,motorcycle \
+  | vpipe-detect --onnx alpr_26n.onnx --conf 0.1 \
+  | vpipe-track --attach License_Plate:car,truck,bus,motorcycle \
+  | vpipe-sink | jq -c '[.detections[] | {class, track_id, parent_track_id}]'
+```
+
+```json
+[{"class":"car","track_id":3,"parent_track_id":null},{"class":"License_Plate","track_id":8,"parent_track_id":3}]
+```
+
+- **The smallest parent.** When several parents hold the child's center (a car seen through a bus's box), the child goes to the smallest one, the closest fit.
+- **Only the center.** A plate's box may stick out of its car's box, when the detector cut the car short.
+- **On every frame.** Attachments are made anew on each frame, from that frame's boxes: a child keeps no parent from one frame to the next, and has none on a frame where its parent wasn't tracked.
+- **A child needn't be tracked.** A plate on its first frame, without a `track_id` yet, already gets its car's.
+
+`--attach` can be repeated, and its parents add up: `--attach License_Plate:car --attach License_Plate:truck` is `--attach License_Plate:car,truck`. `vpipe-view` ends a parent's label with the text read in its children.
+
 ## Options
 
 | Option | Default | Effect |
@@ -53,10 +77,11 @@ The second round is ByteTrack's idea: a doubtful detection that lines up with a 
 | `--new-track-thresh S` | 0.6 | Score a detection needs to start a track |
 | `--match-thresh C` | 0.8 | Highest cost of a first-round match: `1 − IoU × score` |
 | `--track-buffer N` | 30 | Frames a lost object is remembered, to give it back its id when it reappears |
+| `--attach CHILD:PARENT[,PARENT...]` | — | Gives each `CHILD` detection the `track_id` of the tracked `PARENT` around it, as its `parent_track_id` (see [Attaching parts to their object](#attaching-parts-to-their-object)). Repeatable |
 | `--on-error` | `pass` | See [When a line fails](../../python/vpipe/README.md#when-a-line-fails). A line whose `detections` aren't valid fails, and leaves the tracks as they were |
 
 The defaults are those of the [reference implementation](https://github.com/ifzhang/ByteTrack) (MIT), which [`bytetrack.py`](./src/vpipe_track/bytetrack.py) ports to NumPy and SciPy.
 
 ## Testing
 
-[`tests/test_bytetrack.py`](./tests/test_bytetrack.py) runs the tracker on synthetic boxes: objects that move, cross, get occluded, blurred (low scores) or seen only every third frame. [`tests/test_track.py`](./tests/test_track.py) runs the plugin on JSON lines: one source or several, `frame_id` gaps, a source that restarts, bad detections. The port was also checked against [supervision](https://github.com/roboflow/supervision)'s ByteTrack, another port of the reference: on 20 random scenes of 6 moving objects, with missed detections, low scores and false positives, both gave the same tracks to all 24,086 detections. The repository's [`tests/test_vpipe_track.py`](../../tests/test_vpipe_track.py) runs the `vpipe-track` command after `vpipe-detect`, on one source and on two, and checks that each source's object keeps one id of its own.
+[`tests/test_bytetrack.py`](./tests/test_bytetrack.py) runs the tracker on synthetic boxes: objects that move, cross, get occluded, blurred (low scores) or seen only every third frame. [`tests/test_track.py`](./tests/test_track.py) runs the plugin on JSON lines: one source or several, `frame_id` gaps, a source that restarts, bad detections, children attached to their parent. The port was also checked against [supervision](https://github.com/roboflow/supervision)'s ByteTrack, another port of the reference: on 20 random scenes of 6 moving objects, with missed detections, low scores and false positives, both gave the same tracks to all 24,086 detections. The repository's [`tests/test_vpipe_track.py`](../../tests/test_vpipe_track.py) runs the `vpipe-track` command after `vpipe-detect`, on one source and on two, and checks that each source's object keeps one id of its own.
