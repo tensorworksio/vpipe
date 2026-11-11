@@ -2,12 +2,14 @@
 
 Pipeline stages built on the [Python SDK](../python/vpipe/README.md). Each one is a project of its own, built exactly like a plugin of yours (see [Writing a plugin](../python/vpipe/README.md#writing-a-plugin)): a `pyproject.toml` that depends on `vpipe` and declares the command, the package in `src/`, its tests in `tests/`, and a README for the command. Models are ONNX files run by Tinygrad, on the device set by `DEV` (`CUDA`, `METAL`, `AMD`, `CL`, `CPU`, …). When it's unset, Tinygrad picks the best available one: Metal on macOS, a GPU or the CPU on Linux.
 
-| Command | Project | Status | What it adds |
-| :--- | :--- | :--- | :--- |
-| `vpipe-detect` | [`vpipe-detect/`](./vpipe-detect/README.md) | ✅ Available | `detections[]` from a YOLO model in ONNX: end-to-end, such as YOLO26, or a raw head, through NMS |
-| `vpipe-track` | [`vpipe-track/`](./vpipe-track/README.md) | ✅ Available | A `track_id` per detection, the same for one object on every frame (ByteTrack) |
-| `vpipe-ocr` | [`vpipe-ocr/`](./vpipe-ocr/README.md) | ✅ Available | The text read inside detections (`attributes.text`), such as license plates |
-| `vpipe-reid` | — | 🚧 Planned | A Re-ID embedding per detection |
+| Command | Project | Status | Reads | What it adds |
+| :--- | :--- | :--- | :--- | :--- |
+| `vpipe-detect` | [`vpipe-detect/`](./vpipe-detect/README.md) | ✅ Available | Frames | `detections[]` from a YOLO model in ONNX: end-to-end, such as YOLO26, or a raw head, through NMS |
+| `vpipe-track` | [`vpipe-track/`](./vpipe-track/README.md) | ✅ Available | JSON only | A `track_id` per detection, the same for one object on every frame (ByteTrack) |
+| `vpipe-ocr` | [`vpipe-ocr/`](./vpipe-ocr/README.md) | ✅ Available | Frames | The text read inside detections (`attributes.text`), such as license plates |
+| `vpipe-reid` | — | 🚧 Planned | Frames | A Re-ID embedding per detection |
+
+A plugin that reads frames (`process_frame`) goes before `vpipe-sink`, while the slots are held. One that reads only the JSON (`process_meta`) maps no arena, so it goes anywhere, after `vpipe-sink` too. See [Plugins that read only the JSON](../python/vpipe/README.md#plugins-that-read-only-the-json-process_meta).
 
 ```text
 plugins/
@@ -32,7 +34,7 @@ plugins/
     ├── pyproject.toml           # depends on vpipe and SciPy, declares vpipe-track
     ├── README.md
     ├── src/vpipe_track/
-    │   ├── __init__.py          # TrackPlugin(VPipePlugin)
+    │   ├── __init__.py          # TrackPlugin(VPipePlugin), with process_meta
     │   ├── __main__.py          # python -m vpipe_track
     │   └── bytetrack.py         # the tracker, which knows nothing of vpipe
     └── tests/

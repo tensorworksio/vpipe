@@ -230,7 +230,7 @@ Live inputs (`--rtsp`, `--device`) get `--vf mpdecimate` by default: a camera fi
 | :--- | :--- | :--- | :--- |
 | `no` | All, in order: the source waits for a slot to be released. ffmpeg then blocks on its pipe, and the pipeline runs at the speed of its slowest stage | `--video`, `--lavfi` | Every frame matters, and the input can wait: files |
 | `upstream` | The oldest first: the frames already waiting are kept, the new ones are dropped while every slot is busy. A frame can wait up to `--pool-size` frames of the slowest stage | — | A live input whose stages keep up on average but stall at times (a slow frame, a busy GPU): the queue absorbs the bursts without losing frames, at the cost of latency meanwhile |
-| `downstream` | The freshest: a stage skips a waiting frame when a newer frame of this source is already waiting behind it, and releases its slot. The Python SDK does it for every plugin | `--rtsp`, `--device` | A live input, where a recent frame matters more than every frame |
+| `downstream` | The freshest: a stage skips a waiting frame when a newer frame of this source is already waiting behind it, and releases its slot. The Python SDK does it for every plugin that reads frames: one that reads only the JSON (`process_meta`) passes every line on | `--rtsp`, `--device` | A live input, where a recent frame matters more than every frame |
 
 Measured with `vpipe-probe` behind a plugin at 10 fps, a camera at 25 fps and `--pool-size 16`: the frames reach the end of the plugin **1314 ms** after their capture with `--leaky upstream`, and **124 ms** with `--leaky downstream`. Both process 10 frames per second, but `upstream` works through the whole pool first.
 
