@@ -3,6 +3,7 @@ import io
 import os
 import select
 import sys
+import threading
 import traceback
 from collections import deque
 from collections.abc import Sequence
@@ -43,18 +44,49 @@ def _protect_stdout() -> int:
 
 
 class VPipePlugin:
+    """A stage of a pipeline: it reads JSON lines on stdin and writes them on stdout.
+
+    Override one of two methods:
+    - `process_frame(frame, meta)` to read the pixels. The SDK maps each arena
+      once, gives a read-only view of each frame, skips the stale frames of a leaky
+      downstream source, and releases the slots of the lines it drops. The plugin
+      goes before vpipe-sink, while the slots are held.
+    - `process_meta(meta)` to read only the JSON. The SDK maps nothing and
+      releases nothing, so the plugin goes anywhere, after vpipe-sink too, and
+      takes any line, with or without `memory`. It can't drop a line: before the
+      sink, its slot would never be released.
+
+    `emit(meta)` writes a line of the plugin's own at any time, from any thread,
+    and `finish()` runs at the end of the input.
+    """
+
     # What to do with a line that fails: invalid JSON, a ProtocolError, or an
-    # exception raised by process_frame.
+    # exception raised by process_frame or process_meta.
     #   "pass":  pass the line on as it came in, with the error added to its
     #            `errors` list (default: the sink still releases the slot)
-    #   "drop":  drop the line and release its slot
+    #   "drop":  drop the line and release its slot (process_frame only)
     #   "raise": stop the plugin with the traceback (exit status 1)
     on_error: OnError = "pass"
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        if cls.process_frame is not VPipePlugin.process_frame and _reads_meta(cls):
+            raise TypeError(
+                f"{cls.__name__} overrides both process_frame and process_meta: "
+                "override process_frame to read the frames, or process_meta to "
+                "read only the JSON"
+            )
+        if _reads_meta(cls) and cls.on_error == "drop":
+            raise TypeError(f"{cls.__name__}: {_NO_DROP}")
 
     def __init__(self) -> None:
         self._arenas: dict[str, PyShmArena] = {}
         self._failed_lines = 0
         self._skipped_lines = 0
+        # The pipe while run() runs, for emit(), and whether a write found it closed
+        self._out: BinaryIO | None = None
+        self._out_lock = threading.Lock()
+        self._broken = False
 
     @classmethod
     def add_arguments(cls, parser: argparse.ArgumentParser) -> None:
@@ -81,12 +113,18 @@ class VPipePlugin:
     @classmethod
     def _parse_args(cls, argv: Sequence[str] | None) -> argparse.Namespace:
         parser = argparse.ArgumentParser(description=cls.__doc__)
+        if _reads_meta(cls):
+            # Dropping would leave the slot held, before vpipe-sink
+            choices: tuple[str, ...] = ("pass", "raise")
+            what = "pass it on with an error, or stop"
+        else:
+            choices = get_args(OnError)
+            what = "pass it on with an error, drop it, or stop"
         parser.add_argument(
             "--on-error",
-            choices=get_args(OnError),
+            choices=choices,
             default=cls.on_error,
-            help="what to do with a line that fails: pass it on with an error, "
-            "drop it, or stop (default: %(default)s)",
+            help=f"what to do with a line that fails: {what} (default: %(default)s)",
         )
         cls.add_arguments(parser)
         return parser.parse_args(argv)
@@ -139,23 +177,51 @@ class VPipePlugin:
         return frame
 
     def process_frame(self, frame: Frame, meta: Meta) -> Meta | None:
-        """Override in your plugins (e.g. YOLO, Re-ID, OCR).
+        """Override in your plugins that read the pixels (e.g. YOLO, Re-ID, OCR).
 
         Returns the enriched `meta`, or None to drop the frame: the SDK then
         releases its slot, since no later stage will see the line.
         """
         return meta
 
+    def process_meta(self, meta: Meta) -> Meta:
+        """Override instead of `process_frame` in your plugins that read only the
+        JSON (a tracker, a counter, an LLM).
+
+        `meta` is any JSON object, with or without `memory`. Returns it, enriched:
+        the line can't be dropped, since the SDK doesn't know whether vpipe-sink
+        released its slot yet. Filter after vpipe-sink with jq instead.
+        """
+        return meta
+
+    def emit(self, meta: Meta) -> None:
+        """Writes a line of the plugin's own, now: an alert, a summary. Safe to
+        call from any thread while `run()` runs (a worker that answers later, say):
+        each line is written whole. Called from `process_*`, the line comes before
+        the one being processed.
+        """
+        data = orjson.dumps(meta) + b"\n"
+        with self._out_lock:
+            if self._out is None:
+                raise RuntimeError("emit() can only write while run() runs")
+            self._write(data)
+
+    def finish(self) -> None:
+        """Override to act at the end of the input, after the last line: `emit` a
+        summary, wait for a worker. The default does nothing."""
+
     def _log(self, message: str) -> None:
         print(f"{type(self).__name__}: {message}", file=sys.stderr)
 
     def run(self) -> None:
-        """Processes the JSONL lines of stdin until EOF.
+        """Processes the JSONL lines of stdin until EOF, then calls `finish()`.
 
-        Exits with status 1 if any line failed (see `on_error`). Ctrl+C exits with
-        status 130, and a closed stdout (the next stage exited) with status 1, both
-        without a traceback.
+        Exits with status 1 if any line or `finish()` failed (see `on_error`).
+        Ctrl+C exits with status 130, and a closed stdout (the next stage exited)
+        with status 1, both without a traceback.
         """
+        if _reads_meta(type(self)) and self.on_error == "drop":
+            raise ValueError(f"{type(self).__name__}: {_NO_DROP}")
         real_stdout_fd = _protect_stdout()
         pipe_out = os.fdopen(real_stdout_fd, "wb")
 
@@ -180,6 +246,17 @@ class VPipePlugin:
             sys.exit(1)
 
     def _process_lines(self, pipe_out: BinaryIO) -> None:
+        with self._out_lock:
+            self._out = pipe_out
+        try:
+            self._read_lines()
+            self._finish()
+        finally:
+            with self._out_lock:
+                self._out = None
+
+    def _read_lines(self) -> None:
+        reads_frames = not _reads_meta(type(self))
         reader = _LineReader(sys.stdin.fileno())
         waiting: deque[_Waiting] = deque()
         line_no = 0
@@ -194,16 +271,44 @@ class VPipePlugin:
                 if reader.ended:
                     return
                 continue
-            self._skip_stale(waiting)
+            if reads_frames:
+                # Without the frames, a stale line costs nothing to pass on
+                self._skip_stale(waiting)
 
             line = waiting.popleft()
             updated_meta = self._process_line(line.line_no, line.raw)
-            if updated_meta is None:
-                continue
-            # A buffered write sends the whole line, even a long one, then the flush
-            # passes it on at once
-            pipe_out.write(orjson.dumps(updated_meta) + b"\n")
-            pipe_out.flush()
+            if updated_meta is not None:
+                self._write_line(orjson.dumps(updated_meta) + b"\n")
+
+    def _write_line(self, data: bytes) -> None:
+        if self._broken:
+            # emit() found the next stage gone, in another thread
+            raise BrokenPipeError
+        with self._out_lock:
+            self._write(data)
+
+    def _write(self, data: bytes) -> None:
+        # Called with _out_lock held. A buffered write sends the whole line, even a
+        # long one, then the flush passes it on at once
+        assert self._out is not None
+        try:
+            self._out.write(data)
+            self._out.flush()
+        except BrokenPipeError:
+            self._broken = True
+            raise
+
+    def _finish(self) -> None:
+        try:
+            self.finish()
+        except BrokenPipeError:
+            raise
+        except Exception as error:
+            if self.on_error == "raise":
+                raise
+            self._failed_lines += 1
+            self._log("finish failed")
+            traceback.print_exception(error, file=sys.stderr)
 
     def _skip_stale(self, waiting: "deque[_Waiting]") -> None:
         """Leaky downstream: skips the waiting frames of an arena that has a newer
@@ -230,11 +335,16 @@ class VPipePlugin:
             meta = orjson.loads(raw_line)
             if not isinstance(meta, dict):
                 raise ProtocolError("not a JSON object")
+            if _reads_meta(type(self)):
+                return _checked_meta(self.process_meta(meta))
             check_line(meta)
             frame_view = self._get_zero_copy_array(meta["memory"])
 
             # Runs the plugin logic (read-only access to frame_view)
             updated_meta = self.process_frame(frame_view, meta)
+        except BrokenPipeError:
+            # emit() found the next stage gone
+            raise
         except Exception as error:
             if self.on_error == "raise":
                 raise
@@ -253,11 +363,12 @@ class VPipePlugin:
             # A bad input line: the traceback would only point at the SDK
             self._log(f"line {line_no}: {message}")
         else:
-            self._log(f"line {line_no}: process_frame failed")
+            method = "process_meta" if _reads_meta(type(self)) else "process_frame"
+            self._log(f"line {line_no}: {method} failed")
             traceback.print_exception(error, file=sys.stderr)
 
         try:
-            # The line as it came in: process_frame may have changed meta before
+            # The line as it came in: the plugin may have changed meta before
             # failing
             meta = orjson.loads(raw_line)
         except orjson.JSONDecodeError:
@@ -281,6 +392,28 @@ class VPipePlugin:
             self._arena(memory["shm_name"]).release_slot(memory["slot_id"])
         except Exception as error:
             self._log(f"line {line_no}: could not release the slot: {error}")
+
+
+_NO_DROP = (
+    "a plugin that overrides process_meta can't drop lines, so on_error can't be "
+    '"drop": before vpipe-sink, their slots would never be released'
+)
+
+
+def _reads_meta(cls: type[VPipePlugin]) -> bool:
+    """Whether a plugin reads only the JSON: it overrides process_meta."""
+    return cls.process_meta is not VPipePlugin.process_meta
+
+
+def _checked_meta(meta: object) -> Meta:
+    """What process_meta returned, if it is a line to pass on."""
+    if not isinstance(meta, dict):
+        raise TypeError(
+            "process_meta must return the line, a dict, not "
+            f"{type(meta).__name__}: a plugin that reads only the JSON can't drop "
+            "a line"
+        )
+    return meta
 
 
 class _Waiting(NamedTuple):

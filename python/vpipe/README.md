@@ -1,12 +1,12 @@
 # `python/vpipe` — Python Plugin SDK
 
-This package is what plugin authors import. It provides **`VPipePlugin`**, a base class that turns a single `process_frame()` method into a complete pipeline stage, and re-exports the native **`PyShmArena`** from [`vpipe._core`](../../crates/vpipe-py/README.md). The official plugins, `vpipe-detect` and `vpipe-track` today, `vpipe-reid` and `vpipe-ocr` later, are projects of their own in [`plugins/`](../../plugins/README.md), built like the plugin of [Writing a plugin](#writing-a-plugin).
+This package is what plugin authors import. It provides **`VPipePlugin`**, a base class that turns one method into a complete pipeline stage: `process_frame()` for a plugin that reads the pixels, or `process_meta()` for one that reads only the JSON. It also re-exports the native **`PyShmArena`** from [`vpipe._core`](../../crates/vpipe-py/README.md). The official plugins are projects of their own in [`plugins/`](../../plugins/README.md), built like the plugin of [Writing a plugin](#writing-a-plugin).
 
 | File | Content |
 | :--- | :--- |
 | `__init__.py` | Public API: `PyShmArena`, `VPipePlugin`, `Frame`, `Meta`, `Detection`, `check_detection`, `ProtocolError`, `find_model`, `model_arg`, `models_dir`, `VPIPE_VERSION`, `shm_dir`, `shm_path` |
 | `py.typed` | Tells type checkers that the package has type annotations |
-| `plugin.py` | `VPipePlugin`: stdio loop, `stdout` protection, zero-copy frame view |
+| `plugin.py` | `VPipePlugin`: stdio loop, `stdout` protection, zero-copy frame view, `process_meta`, `emit`, `finish` |
 | `models.py` | `models_dir()`, `find_model()`, `model_arg()`: where plugins find their models |
 | `protocol.py` | `check_line()`: checks that a JSONL line points at a frame the SDK can read. `Detection` and `check_detection()`: one entry of `detections` |
 | `tensor_bridge.py` | `frame_tensor()`, `crop()`, `to_nchw()`, `letterbox()`, `crop_batch()`: frames → `tinygrad.Tensor` model inputs |
@@ -17,7 +17,7 @@ This package is what plugin authors import. It provides **`VPipePlugin`**, a bas
 
 ## Writing a plugin
 
-A plugin is any executable that reads JSONL on `stdin` and writes JSONL on `stdout`, so it can be written in any language. In Python, subclass `VPipePlugin` and override `process_frame`: the SDK reads the lines, maps the frames, protects `stdout`, and handles errors and command-line options. A plugin needs no change to vpipe, and no fork of this repository: it is a project of its own that depends on `vpipe` and installs its command, which then goes anywhere in a pipeline, like the official plugins.
+A plugin is any executable that reads JSONL on `stdin` and writes JSONL on `stdout`, so it can be written in any language. In Python, subclass `VPipePlugin` and override `process_frame`, or `process_meta` for a plugin that reads only the JSON (see [Plugins that read only the JSON](#plugins-that-read-only-the-json-process_meta)): the SDK reads the lines, maps the frames, protects `stdout`, and handles errors and command-line options. A plugin needs no change to vpipe, and no fork of this repository: it is a project of its own that depends on `vpipe` and installs its command, which then goes anywhere in a pipeline, like the official plugins.
 
 ### A plugin as a project of its own
 
@@ -208,6 +208,49 @@ To try an idea in vpipe's development environment (`./install.sh --dev`), a plug
 | **logging** | `print()` and `logging` are safe. They go to `stderr`. |
 | **slots** | Don't call `release_slot`. The sink releases the frames you pass on, and the SDK the ones you drop. |
 
+### Plugins that read only the JSON (`process_meta`)
+
+A tracker, a counter or an LLM reads only the lines, not the pixels. Override `process_meta(meta)` instead of `process_frame`: the SDK then maps no arena and releases no slot, so the plugin goes **anywhere** in a pipeline, before `vpipe-sink` or after it. After it, the slots are free and the source may have removed its arena, which a plugin that reads the frames can't live with. This one adds the number of detections of each class to each line, and writes the totals at the end:
+
+```python
+from collections import Counter
+
+from vpipe import Meta, VPipePlugin
+
+
+class ClassesPlugin(VPipePlugin):
+    """Adds the number of detections of each class to each line, and writes the
+    totals at the end."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.totals: Counter[str] = Counter()
+
+    def process_meta(self, meta: Meta) -> Meta:
+        classes = Counter(d["class"] for d in meta.get("detections", []))
+        self.totals.update(classes)
+        meta["classes"] = dict(classes)
+        return meta
+
+    def finish(self) -> None:
+        self.emit({"totals": dict(self.totals)})
+```
+
+```bash
+vpipe-source --video street.mp4 | vpipe-detect --onnx yolo26n.onnx | vpipe-sink \
+  | vpipe-classes | jq -c '.classes // .totals'
+```
+
+| | |
+| :--- | :--- |
+| **`meta`** | Any JSON object: the line of a frame, with or without its slot, or a line that another plugin wrote, such as an alert. The SDK doesn't check it. Keep every field you don't know. |
+| **return** | The enriched `meta`, always. The plugin can't tell whether `vpipe-sink` already released the line's slot, so it can't drop the line: returning `None` is an error, and `--on-error drop` isn't offered. Filter after `vpipe-sink`, with `jq 'select(...)'`. |
+| **`emit(meta)`** | Writes a line of the plugin's own, at once: an alert, a summary. It works from any thread while `run()` runs, for a worker that answers later. Called from `process_meta`, the line comes before the one being processed. Plugins that override `process_frame` have it too. |
+| **`finish()`** | Called at the end of the input, after the last line, while `emit` still works: write a summary, wait for a worker. If it raises, the plugin exits with status 1. Plugins that override `process_frame` have it too. |
+| **stale frames** | Not skipped: without the pixels, a stale line costs nothing to pass on. |
+
+A plugin overrides one of the two methods: overriding both raises `TypeError` when the class is defined. Like any plugin, it is a project of its own: [`vpipe-track`](../../plugins/vpipe-track/README.md) is one.
+
 ### Detections
 
 Results about objects go in `meta["detections"]`, in the format of the [protocol](../../crates/vpipe-cli/README.md#the-message-format-jsonl), so any later stage can use them without knowing your plugin: `vpipe-view` draws them, Re-ID crops them. `vpipe.Detection` types one entry for mypy:
@@ -232,7 +275,7 @@ Keep the keys you don't know, in a detection as in the line. `vpipe.check_detect
 
 ### Command-line options
 
-Every plugin started with `main()` gets `--help` (which shows the class docstring) and `--on-error pass|drop|raise` (see [When a line fails](#when-a-line-fails)). To add options, override two class methods: `add_arguments` declares them on an `argparse` parser, and `from_args` builds the plugin from the parsed values.
+Every plugin started with `main()` gets `--help` (which shows the class docstring) and `--on-error pass|drop|raise`, or `pass|raise` with `process_meta` (see [When a line fails](#when-a-line-fails)). To add options, override two class methods: `add_arguments` declares them on an `argparse` parser, and `from_args` builds the plugin from the parsed values.
 
 ```python
 class ThresholdPlugin(VPipePlugin):
@@ -372,10 +415,13 @@ Tinygrad's CPU device needs `clang` to compile its kernels (`apt install clang` 
 flowchart TD
     START["plugin.run()"] --> DUP["Protect stdout:<br/>real_out = os.dup(1)<br/>os.dup2(2, 1), so print() goes to stderr"]
     DUP --> READ["read the lines waiting on stdin<br/>(blocks only when none waits)"]
-    READ --> SKIP["leaky downstream: skip the frames that have<br/>a newer one of their arena waiting, release their slots"]
+    READ --> SKIP["leaky downstream: skip the frames that have<br/>a newer one of their arena waiting, release their slots<br/>(not with process_meta)"]
     SKIP --> NEXT["take the next waiting line (blank lines are ignored)"]
     NEXT --> PARSE["orjson.loads(line)"]
-    PARSE --> CHECK["check_line(meta)<br/>version, memory fields, pixel format"]
+    PARSE --> MODE{"overrides<br/>process_meta?"}
+    MODE -->|"yes"| META["process_meta(meta)<br/>your code: enrich meta, no frame"]
+    META --> WRITE
+    MODE -->|"no"| CHECK["check_line(meta)<br/>version, memory fields, pixel format"]
     CHECK --> VIEW["_get_zero_copy_array(meta['memory'])<br/>opens the arena on first use, then wraps the slot as an np.ndarray"]
     VIEW --> PROC["process_frame(frame, meta)<br/>your code: inference, enrich meta"]
     PROC --> DROP{"returned None?"}
@@ -383,10 +429,11 @@ flowchart TD
     REL --> READ
     DROP -->|"no"| WRITE["real_out.write(orjson.dumps(meta) + newline)"]
     WRITE --> READ
-    READ -->|"EOF"| END["exit<br/>(status 1 if any line failed)"]
+    READ -->|"EOF"| FINISH["finish()<br/>your code: emit a summary"] --> END["exit<br/>(status 1 if any line or finish() failed)"]
     PARSE -->|"error"| FAIL{"on_error"}
     CHECK -->|"ProtocolError"| FAIL
     PROC -->|"exception"| FAIL
+    META -->|"exception, or None"| FAIL
     FAIL -->|"pass"| ERR["the line as it came in<br/>+ an entry in errors"] --> WRITE
     FAIL -->|"drop"| REL
     FAIL -->|"raise"| CRASH["exit 1 with the traceback"]
@@ -403,7 +450,7 @@ From then on, any output from any library ends up in the terminal logs, and only
 
 `main()` does this right after parsing the command line (so `--help` still prints to `stdout`), **before** it builds the plugin: what the plugin's `__init__` prints, while a library loads or compiles a model, can't reach the pipe either. `run()` does it too, for plugins started without `main()`. Ctrl+C while the plugin builds exits with status 130, without a traceback.
 
-Each line is flushed as soon as it is written, so the next stage gets it without delay.
+Each line is flushed as soon as it is written, so the next stage gets it without delay. The lines of `emit()` go through the same descriptor, one whole line at a time, from any thread.
 
 ### Skipping stale frames (`leaky` downstream)
 
@@ -417,12 +464,12 @@ Lines of other arenas (several cameras into one plugin), and lines of another `l
 
 ### When a line fails
 
-A line fails when it isn't valid JSON, when `check_line()` rejects it, or when `process_frame` raises. The class attribute `on_error` decides what happens next:
+A line fails when it isn't valid JSON, when `check_line()` rejects it, when `process_frame` raises, or when `process_meta` raises or returns something else than a `dict`. The class attribute `on_error` decides what happens next:
 
 | `on_error` | The line | Its slot |
 | :--- | :--- | :--- |
 | `"pass"` *(default)* | Passed on **as it came in**, without the changes `process_frame` made before raising, plus an entry in its `errors` list: `{"stage": "MyPlugin", "error": "RuntimeError: ..."}` | Released by the sink, as usual |
-| `"drop"` | Dropped | Released by the SDK |
+| `"drop"` | Dropped (`process_frame` only) | Released by the SDK |
 | `"raise"` | The plugin stops with the traceback, exit status 1 | Released by the source's drain timeout |
 
 ```python
@@ -430,7 +477,7 @@ class StrictPlugin(VPipePlugin):
     on_error = "raise"
 ```
 
-Each failure is logged on `stderr` with its line number, plus the traceback when `process_frame` raised. A line that isn't a JSON object is always dropped, since it can't be passed on. At the end of `stdin`, the plugin prints `N line(s) failed` and exits with status 1, like `vpipe-sink`.
+Each failure is logged on `stderr` with its line number, plus the traceback when `process_frame` or `process_meta` raised. A line that isn't a JSON object is always dropped, since it can't be passed on. At the end of `stdin`, the plugin prints `N line(s) failed` and exits with status 1, like `vpipe-sink`.
 
 With `"pass"`, one bad frame or a model error doesn't stop the pipeline, and the next stages can see what went wrong: `jq 'select(.errors)'` lists the failed frames.
 
@@ -483,6 +530,6 @@ uv run invoke typecheck   # mypy, strict mode: every function needs full type an
 uv run invoke test        # pytest (and cargo test)
 ```
 
-The Python unit tests live in [`tests/unit/`](../../tests/unit), one file per theme: `test_core.py` covers the `PyShmArena` binding, and `VPipePlugin` is covered by `test_frames.py` (zero-copy views, arena caching), `test_run.py` (the JSONL loop of `run()`, a clean `stdout`, stopping), `test_errors.py` (`on_error`), `test_options.py` and `test_leaky.py`. Use the `arena` fixture of [`tests/conftest.py`](../../tests/conftest.py) to get a temporary 64×64×3 arena whose file is always removed afterwards.
+The Python unit tests live in [`tests/unit/`](../../tests/unit), one file per theme: `test_core.py` covers the `PyShmArena` binding, and `VPipePlugin` is covered by `test_frames.py` (zero-copy views, arena caching), `test_run.py` (the JSONL loop of `run()`, a clean `stdout`, stopping), `test_errors.py` (`on_error`), `test_options.py`, `test_leaky.py` and `test_process_meta.py` (`process_meta`, `emit`, `finish`). Use the `arena` fixture of [`tests/conftest.py`](../../tests/conftest.py) to get a temporary 64×64×3 arena whose file is always removed afterwards.
 
 If you change the Rust binding, rebuild it (`uv run invoke build`) and update `_core.pyi`. See [`AGENTS.md`](../../AGENTS.md).
