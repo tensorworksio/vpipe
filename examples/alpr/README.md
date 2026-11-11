@@ -20,7 +20,7 @@ It needs the `vpipe-*` tools and the official plugins (`./install.sh --plugins`,
 ./get-models.sh              # the two models into ~/.local/share/vpipe/models, and paris.mp4 here
 ./alpr.sh paris.mp4          # a window shows the plates, and stdout prints them
 ./alpr.sh /dev/video0        # a webcam (0 on macOS)
-./alpr.sh paris.mp4 --out plates.mp4 --fps 30 -- -c:v libx264 -pix_fmt yuv420p   # records instead
+./alpr.sh paris.mp4 --out plates.mp4 -- -c:v libx264 -pix_fmt yuv420p   # records instead
 ```
 
 The options after the input go to [`vpipe-view`](../../crates/vpipe-cli/README.md#vpipe-view). `vpipe-detect` and `vpipe-ocr` compile their models for about 20 seconds before the first frame. Each frame with a tracked plate prints one line:

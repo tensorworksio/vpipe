@@ -52,3 +52,28 @@ def test_vpipe_view_records_the_detections_drawn_on_the_frames(
         assert (frame[20:39, 17:47] == n).all(), f"inside of frame {n}"
         assert (frame[40:, :] == n).all(), f"below frame {n}"
     assert not (box_color == frames[0, 45, 0]).all()
+
+
+def test_a_recording_with_skipped_frames_keeps_the_timing_of_its_input(
+    tmp_path: Path, shm_name: str
+) -> None:
+    # A still scene: one new image per second, which mpdecimate keeps once
+    still = "testsrc2=size=64x48:rate=1:duration=4,fps=25"
+    video = tmp_path / "still.mkv"
+    src = source(shm_name, "--lavfi", still, "--vf", "mpdecimate", "--pool-size", "4")
+    view = [VIEW, "--out", str(video), "--", "-c:v", "ffv1"]
+    lines, codes, pipeline = run_pipeline(tmp_path, [src], [view, [SINK]])
+
+    assert codes == [0, 0, 0], [pipeline.stderr(i) for i in range(3)]
+    assert [line["pts_ns"] for line in lines] == [n * 1_000_000_000 for n in range(4)]
+    assert not shm_path(shm_name).exists()
+
+    # Each frame at its time in the input, instead of 1/25 s after the previous one
+    times = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "frame=pts_time"]
+        + ["-of", "csv=p=0", str(video)],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.split()
+    assert [float(t) for t in times] == [0.0, 1.0, 2.0, 3.0]

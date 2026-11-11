@@ -140,12 +140,12 @@ vpipe-source --device /dev/video0 | vpipe-detect --onnx yolo26n.onnx --conf 0.1 
 
 # Record the boxes to a video file instead of showing them
 vpipe-source --video clip.mp4 | vpipe-detect --onnx yolo26n.onnx \
-  | vpipe-view --out boxes.mp4 --fps 25 -- -c:v libx264 -pix_fmt yuv420p | vpipe-sink > /dev/null
+  | vpipe-view --out boxes.mp4 -- -c:v libx264 -pix_fmt yuv420p | vpipe-sink > /dev/null
 
-# Record a webcam on one branch while detecting on the other (bash or zsh): --vf '' keeps
-# the still frames that a live input skips by default, so the recording lasts as long as the capture
-vpipe-source --device /dev/video0 --fps 25 --vf '' \
-  | vpipe-tee >(vpipe-view --out webcam.mp4 --fps 25 -- -c:v libx264 -pix_fmt yuv420p | vpipe-sink > /dev/null) \
+# Record a webcam on one branch while detecting on the other (bash or zsh). The recording
+# keeps the capture's timing, even where the source skipped the frames of a still scene
+vpipe-source --device /dev/video0 \
+  | vpipe-tee >(vpipe-view --out webcam.mp4 -- -c:v libx264 -pix_fmt yuv420p | vpipe-sink > /dev/null) \
   | vpipe-detect --onnx yolo26n.onnx | vpipe-view | vpipe-sink > /dev/null
 ```
 

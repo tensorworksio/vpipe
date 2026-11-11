@@ -1,12 +1,14 @@
 //! Where the frames of one arena go: an ffplay window, or an ffmpeg recording.
 //!
-//! A thread per arena draws the detections and writes raw `rgb24` frames to the
-//! child's stdin. Frames reach it through a one-frame mailbox, so the main thread
-//! never waits for a window: when the window falls behind, the newest frame replaces
-//! the one waiting (latest wins). A recording keeps every frame instead: the main
-//! thread waits for the mailbox to empty.
+//! A thread per arena draws the detections and writes the frames to the child's
+//! stdin: raw `rgb24` frames to ffplay, and to ffmpeg a Matroska stream, which gives
+//! each frame its time (`mkv`). Frames reach the thread through a one-frame mailbox,
+//! so the main thread never waits for a window: when the window falls behind, the
+//! newest frame replaces the one waiting (latest wins). A recording keeps every frame
+//! instead: the main thread waits for the mailbox to empty.
 
 use crate::log;
+use crate::mkv::{self, Timeline};
 use anyhow::{Context, Result};
 use std::io::{ErrorKind, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -19,8 +21,9 @@ use vpipe_cli::protocol::Detection;
 pub enum Mode {
     /// Show them in a window
     Show,
-    /// Record them with ffmpeg to `out` at `fps` frames per second, with ffmpeg's
-    /// output `options` (codec, ...)
+    /// Record them with ffmpeg to `out`, with ffmpeg's output `options` (codec,
+    /// ...). Each frame keeps its time in the video (`pts_ns`): a frame without one
+    /// comes `1 / fps` after the previous one
     Record {
         out: String,
         fps: f64,
@@ -32,6 +35,8 @@ pub enum Mode {
 pub struct Frame {
     pub pixels: Vec<u8>,
     pub detections: Vec<Detection>,
+    /// The frame's time in the video, from its line
+    pub pts_ns: Option<u64>,
 }
 
 #[derive(Default)]
@@ -101,10 +106,8 @@ impl Output {
     /// Starts the child for `width` x `height` frames of the arena `name`
     pub fn start(name: &str, width: usize, height: usize, mode: &Mode) -> Result<Self> {
         let size = format!("{width}x{height}");
+        let quiet = ["-hide_banner", "-loglevel", "error"];
         let raw_input = [
-            "-hide_banner",
-            "-loglevel",
-            "error",
             "-f",
             "rawvideo",
             "-pixel_format",
@@ -116,6 +119,7 @@ impl Output {
             Mode::Show => {
                 let mut command = Command::new("ffplay");
                 command
+                    .args(quiet)
                     .args(raw_input)
                     // Frames are shown as soon as they arrive: with a high frame rate
                     // and the video as the clock, every waiting frame is late, and
@@ -126,19 +130,26 @@ impl Output {
                     .args(["-i", "pipe:0"]);
                 command
             }
-            Mode::Record { out, fps, options } => {
+            Mode::Record { out, options, .. } => {
                 let mut command = Command::new("ffmpeg");
                 command
                     // Keeps ffmpeg from reading keys on the terminal
                     .arg("-nostdin")
-                    .args(raw_input)
-                    .arg("-framerate")
-                    .arg(fps.to_string())
-                    .args(["-i", "pipe:0"])
+                    .args(quiet)
+                    .args(["-f", "matroska", "-i", "pipe:0"])
+                    // Each frame keeps its time. ffmpeg would otherwise give formats
+                    // such as MP4 a constant frame rate, guessed from the first frames
+                    // (a million fps for 1080p ones), and fill the gaps with copies.
+                    // Before `options`, which can ask for that: -fps_mode cfr -r 25
+                    .args(["-fps_mode", "vfr", "-enc_time_base", "-1"])
                     .args(options)
                     .arg(out);
                 command
             }
+        };
+        let timeline = match mode {
+            Mode::Show => None,
+            Mode::Record { fps, .. } => Some(Timeline::new(*fps)),
         };
         let program = command.get_program().to_string_lossy().into_owned();
         let mut child = command
@@ -153,7 +164,14 @@ impl Output {
         let label = format!("{name}: {program}");
         let thread_mailbox = Arc::clone(&mailbox);
         let thread = thread::spawn(move || {
-            write_frames(&thread_mailbox, child, stdin, (width, height), &label)
+            write_frames(
+                &thread_mailbox,
+                child,
+                stdin,
+                (width, height),
+                timeline,
+                &label,
+            )
         });
         Ok(Self {
             mailbox,
@@ -204,29 +222,45 @@ impl Output {
     }
 }
 
+/// Draws and writes each frame until the input ends. With a timeline, the frames
+/// go into a Matroska stream, each at its time
+fn write_all(
+    mailbox: &Mailbox,
+    stdin: &mut ChildStdin,
+    (width, height): (usize, usize),
+    mut timeline: Option<Timeline>,
+) -> std::io::Result<()> {
+    if let Some(timeline) = &timeline {
+        stdin.write_all(&mkv::header(width, height, timeline.period_ns()))?;
+    }
+    while let Some(mut frame) = mailbox.take() {
+        // The main thread checked the size against the arena
+        if let Ok(mut image) = Image::new(&mut frame.pixels, width, height) {
+            image.detections(&frame.detections);
+        }
+        let mut result = Ok(());
+        if let Some(timeline) = &mut timeline {
+            let time_ms = timeline.time_ms(frame.pts_ns);
+            result = stdin.write_all(&mkv::frame_header(time_ms, frame.pixels.len()));
+        }
+        let result = result.and_then(|()| stdin.write_all(&frame.pixels));
+        mailbox.recycle(frame.pixels);
+        result?;
+    }
+    Ok(())
+}
+
 /// The writer thread: draws and writes each frame until the input ends or the child
 /// goes away. Returns whether the child ended well.
 fn write_frames(
     mailbox: &Mailbox,
     mut child: Child,
     mut stdin: ChildStdin,
-    (width, height): (usize, usize),
+    size: (usize, usize),
+    timeline: Option<Timeline>,
     label: &str,
 ) -> bool {
-    let written = loop {
-        let Some(mut frame) = mailbox.take() else {
-            break Ok(());
-        };
-        // The main thread checked the size against the arena
-        if let Ok(mut image) = Image::new(&mut frame.pixels, width, height) {
-            image.detections(&frame.detections);
-        }
-        let result = stdin.write_all(&frame.pixels);
-        mailbox.recycle(frame.pixels);
-        if let Err(e) = result {
-            break Err(e);
-        }
-    };
+    let written = write_all(mailbox, &mut stdin, size, timeline);
     mailbox.stop();
     // EOF for the child: ffplay -autoexit and ffmpeg then exit
     drop(stdin);

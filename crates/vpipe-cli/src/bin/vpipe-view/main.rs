@@ -2,6 +2,7 @@
 //! detections drawn on them, in an ffplay window per arena (or records them with
 //! ffmpeg).
 
+mod mkv;
 mod output;
 
 use anyhow::{bail, ensure, Context, Result};
@@ -27,7 +28,8 @@ struct Args {
     #[arg(long, value_name = "OUTPUT")]
     out: Option<String>,
 
-    /// Frame rate of the recording
+    /// Frame rate of the recording for lines without pts_ns: each of their frames
+    /// lasts 1/FPS. Frames with a pts_ns keep their time in the video
     #[arg(long, default_value = "25", requires = "out", value_parser = parse_fps)]
     fps: f64,
 
@@ -115,7 +117,11 @@ fn capture(
     if meta.get("memory").is_none() {
         return Ok(None);
     }
-    let Memory { slot, shape, .. } = Memory::from_line(&meta)?;
+    let Memory {
+        slot,
+        shape,
+        pts_ns,
+    } = Memory::from_line(&meta)?;
     let name = slot.shm_name.as_str();
 
     if !views.contains_key(name) {
@@ -165,6 +171,7 @@ fn capture(
         Frame {
             pixels: copy,
             detections,
+            pts_ns,
         },
     )))
 }
