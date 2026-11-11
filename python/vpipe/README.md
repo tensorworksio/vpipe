@@ -413,7 +413,7 @@ A live source can't wait for a slow plugin, so frames queue up in front of it: a
 2. Of the waiting lines of one arena, it only keeps the newest. It releases the slots of the others, since no later stage will see their lines.
 3. It processes the next waiting line.
 
-Lines of other arenas (several cameras into one plugin), and lines of another `leaky` mode, are never skipped, and keep their order. So a frame waits at most for the frame being processed, instead of the whole pool. Plugins need no code for it. At the end of `stdin`, the plugin prints the number of frames it skipped, and a `vpipe-stats` after it counts them as dropped.
+Lines of other arenas (several cameras into one plugin), and lines of another `leaky` mode, are never skipped, and keep their order. So a frame waits at most for the frame being processed, instead of the whole pool. Plugins need no code for it. At the end of `stdin`, the plugin prints the number of frames it skipped, and a `vpipe-probe` after it counts them as dropped.
 
 ### When a line fails
 

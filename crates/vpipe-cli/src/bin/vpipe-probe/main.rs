@@ -1,4 +1,4 @@
-//! vpipe-stats: passes JSONL lines through unchanged and reports on stderr the frame
+//! vpipe-probe: passes JSONL lines through unchanged and reports on stderr the frame
 //! rate, latency, dropped frames and pool occupancy at its place in a pipeline.
 
 use anyhow::{Context, Result};
@@ -14,13 +14,13 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(Parser, Debug)]
 #[command(
-    name = "vpipe-stats",
+    name = "vpipe-probe",
     version,
     about = "Pass JSONL lines through unchanged and report the frame rate, latency, \
              dropped frames and pool occupancy on stderr"
 )]
 struct Args {
-    /// Name shown in the reports, to tell the vpipe-stats of one pipeline apart
+    /// Name shown in the reports, to tell the vpipe-probe of one pipeline apart
     #[arg(long)]
     name: Option<String>,
 
@@ -233,7 +233,7 @@ impl Stats {
 /// Distinct 256-color terminal colors, readable on dark and light backgrounds
 const PALETTE: [u8; 8] = [39, 208, 41, 170, 220, 44, 141, 203];
 
-/// What starts each line on stderr: `vpipe-stats[name]`, and the color of its lines
+/// What starts each line on stderr: `vpipe-probe[name]`, and the color of its lines
 #[derive(Clone)]
 struct Prefix {
     text: String,
@@ -241,11 +241,11 @@ struct Prefix {
 }
 
 impl Prefix {
-    /// The prefix of a `vpipe-stats --name name`, colored when `color` is true
+    /// The prefix of a `vpipe-probe --name name`, colored when `color` is true
     fn new(name: Option<&str>, color: bool) -> Self {
         let text = match name {
-            Some(name) => format!("vpipe-stats[{name}]"),
-            None => "vpipe-stats".to_string(),
+            Some(name) => format!("vpipe-probe[{name}]"),
+            None => "vpipe-probe".to_string(),
         };
         let color = color.then(|| color_of(name.unwrap_or_default()));
         Prefix { text, color }
@@ -260,7 +260,7 @@ impl Prefix {
 }
 
 /// The color of a name: the same in every run (FNV-1a hash), so that each
-/// vpipe-stats of a pipeline keeps its color
+/// vpipe-probe of a pipeline keeps its color
 fn color_of(name: &str) -> u8 {
     let hash = name.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
         (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
@@ -387,7 +387,7 @@ mod tests {
         assert_eq!(
             det.line("10.0 fps"),
             format!(
-                "\x1b[38;5;{}mvpipe-stats[det]: 10.0 fps\x1b[0m\n",
+                "\x1b[38;5;{}mvpipe-probe[det]: 10.0 fps\x1b[0m\n",
                 color_of("det")
             )
         );
@@ -401,9 +401,9 @@ mod tests {
     fn without_color_lines_are_plain_text() {
         assert_eq!(
             Prefix::new(Some("det"), false).line("10.0 fps"),
-            "vpipe-stats[det]: 10.0 fps\n"
+            "vpipe-probe[det]: 10.0 fps\n"
         );
-        assert_eq!(Prefix::new(None, false).line("x"), "vpipe-stats: x\n");
+        assert_eq!(Prefix::new(None, false).line("x"), "vpipe-probe: x\n");
     }
 
     const SECOND: u64 = 1_000_000_000;
@@ -512,7 +512,7 @@ mod tests {
     fn pool_leaves_out_arenas_it_cannot_map() {
         let mut stats = Stats::new(Instant::now());
         assert_eq!(stats.pool(), "-");
-        let missing = format!("/vpipe_test_stats_missing_{}", std::process::id());
+        let missing = format!("/vpipe_test_probe_missing_{}", std::process::id());
         stats.observe(&line(&missing, 0, 0), Instant::now(), 0);
         assert_eq!(stats.pool(), "-");
     }

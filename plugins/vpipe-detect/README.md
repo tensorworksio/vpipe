@@ -98,7 +98,7 @@ Measured with YOLO26n on an RTX 2070 (CUDA), 1080p frames:
 | :--- | :--- |
 | Copy of the uint8 frame to the GPU, and letterbox (one `TinyJit`) | ~1.8 ms per frame |
 | Model + readback | ~12.5 ms per frame |
-| Whole pipeline `vpipe-source --video \| vpipe-detect \| vpipe-stats \| vpipe-sink` | 68 fps |
+| Whole pipeline `vpipe-source --video \| vpipe-detect \| vpipe-probe \| vpipe-sink` | 68 fps |
 | Same pipeline with a raw head, YOLO26n trained on license plates, `(1, 5, 8400)` | 68 fps |
 | Warm-up, before the first frame | ~26 s |
 

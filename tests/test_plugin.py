@@ -8,12 +8,12 @@ from vpipe import shm_path
 
 from conftest import (
     GRAY_RAMP,
+    PROBE,
     SINK,
-    STATS,
     TESTSRC,
+    probe_summary,
     run_pipeline,
     source,
-    stats_summary,
 )
 
 
@@ -63,22 +63,22 @@ def test_two_sources_share_one_plugin(
 def _latency_behind_a_slow_plugin(
     tmp_path: Path, shm_name: str, plugin: list[str], leaky: str
 ) -> tuple[re.Match[str], re.Match[str], str]:
-    """A camera at 25 fps, a plugin at 10 fps and a pool of 8 slots: the vpipe-stats
+    """A camera at 25 fps, a plugin at 10 fps and a pool of 8 slots: the vpipe-probe
     summaries in front of and behind the plugin, and the plugin's stderr."""
     camera = ["--lavfi", TESTSRC, "--realtime", "--frames", "50"]
     src = source(shm_name, *camera, "--pool-size", "8", "--leaky", leaky)
-    stats = [STATS, "--interval", "0.2", "--name"]
+    probe = [PROBE, "--interval", "0.2", "--name"]
     _, codes, pipeline = run_pipeline(
         tmp_path / leaky,
         [src],
-        [stats + ["src"], plugin, stats + ["det"], [SINK]],
+        [probe + ["src"], plugin, probe + ["det"], [SINK]],
         env={"PLUGIN_DELAY": "0.1"},
     )
     assert codes == [0, 0, 0, 0, 0], [pipeline.stderr(i) for i in range(5)]
     assert not shm_path(shm_name).exists()
     return (
-        stats_summary(pipeline.stderr(1), "src"),
-        stats_summary(pipeline.stderr(3), "det"),
+        probe_summary(pipeline.stderr(1), "src"),
+        probe_summary(pipeline.stderr(3), "det"),
         pipeline.stderr(2),
     )
 
@@ -99,7 +99,7 @@ def test_leaky_downstream_keeps_a_slow_plugin_on_fresh_frames(
     assert queued_ms > 500, queued_ms
     assert fresh_ms < 300, fresh_ms
     # The plugin skipped the stale frames itself: they reached the first
-    # vpipe-stats, and count as dropped at the second one
+    # vpipe-probe, and count as dropped at the second one
     assert int(fresh.group(2)) > int(at_src.group(2))
     assert "frame(s) skipped for newer ones (leaky downstream)" in plugin_stderr
 

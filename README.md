@@ -36,7 +36,7 @@ The frames stay in shared memory, and only one small JSON line per frame goes th
 | [`vpipe-ocr`](./plugins/vpipe-ocr/README.md) | Reads the text inside detections, such as license plates, with an ONNX model |
 | [`vpipe-view`](./crates/vpipe-cli/README.md#vpipe-view) | Shows the frames with their detections drawn (`ffplay`), or records them (`--out`) |
 | [`vpipe-tee`](./crates/vpipe-cli/README.md#vpipe-tee) | Splits a pipeline into branches that work on the same frames, each ending with its own `vpipe-sink` |
-| [`vpipe-stats`](./crates/vpipe-cli/README.md#vpipe-stats) | Reports frame rate, latency, dropped frames and busy slots on `stderr` |
+| [`vpipe-probe`](./crates/vpipe-cli/README.md#vpipe-probe) | Reports frame rate, latency, dropped frames and busy slots on `stderr` |
 | [`vpipe-sink`](./crates/vpipe-cli/README.md#vpipe-sink) | Ends every pipeline: frees each frame's slot and prints its line |
 | [`vpipe-top`](./crates/vpipe-cli/README.md#vpipe-top) | Shows the running pipelines from outside: their arenas, busy slots, frame rate and processes |
 
@@ -182,17 +182,17 @@ vpipe-top  /dev/shm  74.7 MiB of 7.8 GiB used  ░░░░░░░░░░░
     69978  vpipe-sink
 ```
 
-**Throughput and latency at one point of a pipeline.** Put [`vpipe-stats`](./crates/vpipe-cli/README.md#vpipe-stats) anywhere in the pipe, as many times as you like. It reports every second on `stderr`, one color per `--name`. Two of them around a plugin show whether frames wait in front of it:
+**Throughput and latency at one point of a pipeline.** Put [`vpipe-probe`](./crates/vpipe-cli/README.md#vpipe-probe) anywhere in the pipe, as many times as you like. It reports every second on `stderr`, one color per `--name`. Two of them around a plugin show whether frames wait in front of it:
 
 ```bash
 vpipe-source --device /dev/video0 --fps 25 --pool-size 4 \
-  | vpipe-stats --name src | vpipe-detect --onnx yolo26n.onnx | vpipe-stats --name det \
+  | vpipe-probe --name src | vpipe-detect --onnx yolo26n.onnx | vpipe-probe --name det \
   | vpipe-sink > /dev/null
 ```
 
 ```text
-vpipe-stats[src]: 10.0 fps | latency p50 0.1 ms, max 0.2 ms | 15 dropped | pool 4/4
-vpipe-stats[det]: 10.0 fps | latency p50 348 ms, max 349 ms | 15 dropped | pool 4/4
+vpipe-probe[src]: 10.0 fps | latency p50 0.1 ms, max 0.2 ms | 15 dropped | pool 4/4
+vpipe-probe[det]: 10.0 fps | latency p50 348 ms, max 349 ms | 15 dropped | pool 4/4
 ```
 
 **Shared memory.** Each source allocates about `pool_size × W × H × 3` bytes when it starts (16 slots of 1080p take 95 MiB). On Linux, `/dev/shm` is a `tmpfs` in RAM, limited to half the RAM by default:
