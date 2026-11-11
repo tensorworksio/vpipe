@@ -1,8 +1,9 @@
 """vpipe-track: follows the detections of each source across frames with ByteTrack.
 
-It reads only the boxes and scores of `detections`, never the pixels, and adds the
-same `track_id` to the detections of one object, frame after frame. Each source
-(arena) has its own tracks; ids are unique across all of them.
+It reads only the boxes and scores of `detections`, never the pixels
+(`process_meta`), and adds the same `track_id` to the detections of one object,
+frame after frame. Each source (arena) has its own tracks; ids are unique across
+all of them.
 """
 
 import argparse
@@ -10,7 +11,7 @@ import itertools
 
 import numpy as np
 
-from vpipe import Frame, Meta, ProtocolError, VPipePlugin, check_detection
+from vpipe import Meta, ProtocolError, VPipePlugin, check_detection
 from vpipe.protocol import _is_uint
 
 from .bytetrack import ByteTracker
@@ -37,7 +38,8 @@ class TrackPlugin(VPipePlugin):
     `track_id`, the same on every frame. A new object gets its id on its second
     frame. Detections scored under --track-thresh only extend existing tracks: to
     use them, lower the detector's own threshold (vpipe-detect --conf 0.1). Only
-    the boxes are read: about 1.5 ms per frame for 20 objects, on the CPU.
+    the boxes are read, never the pixels: about 1.5 ms per frame for 20 objects, on
+    the CPU. A line without `memory` isn't a frame: it passes on unchanged.
     """
 
     def __init__(
@@ -135,7 +137,11 @@ class TrackPlugin(VPipePlugin):
             return 0
         return tracker.frame + 1
 
-    def process_frame(self, frame: Frame, meta: Meta) -> Meta:
+    def process_meta(self, meta: Meta) -> Meta:
+        if "memory" not in meta:
+            # Not the line of a frame, such as an alert: no source to track
+            return meta
+        shm_name = _shm_name(meta["memory"])
         raw = meta.get("detections", [])
         if not isinstance(raw, list):
             raise ProtocolError("detections is not a list")
@@ -145,7 +151,6 @@ class TrackPlugin(VPipePlugin):
         boxes = np.array([d["bbox"] for d in detections], dtype=np.float64)
         scores = np.array([d["score"] for d in detections], dtype=np.float64)
 
-        shm_name = meta["memory"]["shm_name"]
         number = self._frame_number(meta, shm_name)
         track_ids = self._tracker(shm_name, number).update(
             boxes.reshape(-1, 4), scores, number
@@ -157,3 +162,14 @@ class TrackPlugin(VPipePlugin):
             else:
                 detection["track_id"] = track_id
         return meta
+
+
+def _shm_name(memory: object) -> str:
+    """The arena of a frame's line: the source whose tracks it continues. The
+    messages are those of `vpipe.check_line`."""
+    if not isinstance(memory, dict):
+        raise ProtocolError("memory is missing or not an object")
+    shm_name = memory.get("shm_name")
+    if not isinstance(shm_name, str):
+        raise ProtocolError("memory.shm_name is missing or not a string")
+    return shm_name

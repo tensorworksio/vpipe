@@ -5,13 +5,10 @@ import sys
 from collections.abc import Iterator
 from typing import Any
 
-import numpy as np
 import pytest
 
 from vpipe import ProtocolError, check_detection
 from vpipe_track import TrackPlugin
-
-FRAME = np.zeros((1, 1, 3), dtype=np.uint8)  # the plugin never reads pixels
 
 
 def box(x: float, y: float = 100, size: float = 40) -> list[float]:
@@ -47,7 +44,7 @@ def plugin() -> Iterator[TrackPlugin]:
 
 def test_the_plugin_adds_track_ids_and_keeps_the_rest(plugin: TrackPlugin) -> None:
     for n in range(3):
-        meta = plugin.process_frame(FRAME, line(n, [detection(10 + 5 * n, id="d")]))
+        meta = plugin.process_meta(line(n, [detection(10 + 5 * n, id="d")]))
         assert track_ids(meta) == [1]
         assert meta["detections"][0]["id"] == "d"
         assert meta["detections"][0]["bbox"] == box(
@@ -57,23 +54,23 @@ def test_the_plugin_adds_track_ids_and_keeps_the_rest(plugin: TrackPlugin) -> No
 
 
 def test_a_line_without_detections_is_an_empty_frame(plugin: TrackPlugin) -> None:
-    plugin.process_frame(FRAME, line(0, [detection(10)]))
+    plugin.process_meta(line(0, [detection(10)]))
     meta = line(1, [])
     del meta["detections"]
-    assert "detections" not in plugin.process_frame(FRAME, meta)
-    assert track_ids(plugin.process_frame(FRAME, line(2, [detection(12)]))) == [1]
+    assert "detections" not in plugin.process_meta(meta)
+    assert track_ids(plugin.process_meta(line(2, [detection(12)]))) == [1]
 
 
 def test_an_untracked_detection_loses_an_older_track_id(plugin: TrackPlugin) -> None:
-    meta = plugin.process_frame(FRAME, line(0, [detection(10, score=0.3, track_id=9)]))
+    meta = plugin.process_meta(line(0, [detection(10, score=0.3, track_id=9)]))
     assert "track_id" not in meta["detections"][0]
 
 
 def test_each_source_has_its_own_tracks_and_unique_ids(plugin: TrackPlugin) -> None:
     for n in range(3):
-        cam1 = plugin.process_frame(FRAME, line(n, [detection(10)], "/cam1"))
+        cam1 = plugin.process_meta(line(n, [detection(10)], "/cam1"))
         # The same box in another camera is another object
-        cam2 = plugin.process_frame(FRAME, line(n, [detection(10)], "/cam2"))
+        cam2 = plugin.process_meta(line(n, [detection(10)], "/cam2"))
         assert (track_ids(cam1), track_ids(cam2)) == ([1], [2])
 
 
@@ -81,12 +78,12 @@ def test_frame_ids_count_the_frames_the_source_skipped(plugin: TrackPlugin) -> N
     for n in [0, 1, 2, 3, 6, 9, 12]:
         # 20 px boxes moving 10 px per frame: see test_skipped_frames_are_predicted
         d = {"class": "car", "score": 0.9, "bbox": box(10 * n, size=20)}
-        assert track_ids(plugin.process_frame(FRAME, line(n, [d]))) == [1]
+        assert track_ids(plugin.process_meta(line(n, [d]))) == [1]
 
 
 def test_lines_without_frame_id_are_counted(plugin: TrackPlugin) -> None:
     for n in range(3):
-        meta = plugin.process_frame(FRAME, line(None, [detection(10 + 5 * n)]))
+        meta = plugin.process_meta(line(None, [detection(10 + 5 * n)]))
         assert track_ids(meta) == [1]
 
 
@@ -94,9 +91,9 @@ def test_a_source_that_starts_over_starts_new_tracks(
     plugin: TrackPlugin, capsys: pytest.CaptureFixture[str]
 ) -> None:
     for n in range(3):
-        plugin.process_frame(FRAME, line(100 + n, [detection(10)]))
+        plugin.process_meta(line(100 + n, [detection(10)]))
     # A new source with the same arena name: its frame ids start from 0 again
-    assert track_ids(plugin.process_frame(FRAME, line(0, [detection(10)]))) == [2]
+    assert track_ids(plugin.process_meta(line(0, [detection(10)]))) == [2]
     assert "/cam1: frame 0 after frame 102, its tracks start over" in (
         capsys.readouterr().err
     )
@@ -105,15 +102,46 @@ def test_a_source_that_starts_over_starts_new_tracks(
 def test_a_bad_detection_fails_the_line_and_leaves_the_tracks(
     plugin: TrackPlugin,
 ) -> None:
-    plugin.process_frame(FRAME, line(0, [detection(10)]))
+    plugin.process_meta(line(0, [detection(10)]))
     with pytest.raises(ProtocolError, match="score is missing"):
-        plugin.process_frame(FRAME, line(1, [detection(12), {"class": "car"}]))
+        plugin.process_meta(line(1, [detection(12), {"class": "car"}]))
     with pytest.raises(ProtocolError, match="detections is not a list"):
         meta = line(1, [])
         meta["detections"] = {}
-        plugin.process_frame(FRAME, meta)
+        plugin.process_meta(meta)
     # The failed lines didn't move frame 1 forward
-    assert track_ids(plugin.process_frame(FRAME, line(1, [detection(12)]))) == [1]
+    assert track_ids(plugin.process_meta(line(1, [detection(12)]))) == [1]
+
+
+def test_a_line_without_memory_passes_on_unchanged(plugin: TrackPlugin) -> None:
+    alert = {"alert": "a car", "detections": [detection(10)]}
+    assert plugin.process_meta(dict(alert)) == alert
+    # It started no source's tracks
+    assert plugin._trackers == {}
+
+
+@pytest.mark.parametrize(
+    ("memory", "error"),
+    [
+        ([1], "memory is missing or not an object"),
+        ({"slot_id": 0}, "memory.shm_name is missing or not a string"),
+    ],
+)
+def test_a_bad_memory_fails_the_line(
+    plugin: TrackPlugin, memory: object, error: str
+) -> None:
+    meta = line(0, [detection(10)])
+    meta["memory"] = memory
+    with pytest.raises(ProtocolError, match=error):
+        plugin.process_meta(meta)
+
+
+def test_the_plugin_reads_only_the_json() -> None:
+    # Before the sink or after it: no arena, no slot
+    plugin = TrackPlugin.from_argv([])
+    meta = plugin.process_meta(line(0, [detection(10)], "/vpipe_test_gone"))
+    assert meta["detections"][0]["bbox"] == box(10)
+    assert plugin._arenas == {}
 
 
 def test_options_are_checked() -> None:
