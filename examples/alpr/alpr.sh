@@ -4,7 +4,7 @@
 #
 #   ./alpr.sh paris.mp4
 #   ./alpr.sh /dev/video0        # a webcam (Linux; 0 on macOS)
-#   ./alpr.sh paris.mp4 --out plates.mp4 --fps 30 -- -c:v libx264 -pix_fmt yuv420p
+#   ./alpr.sh paris.mp4 --out plates.mp4 -- -c:v libx264 -pix_fmt yuv420p
 #
 # The options after the input go to vpipe-view: --out records the frames instead of
 # showing them.

@@ -212,6 +212,65 @@ fn a_recording_keeps_every_frame() {
     check_frames(&out, &[0, 10, 20, 30]);
 }
 
+/// The times of the frames of a video, in milliseconds
+fn frame_times_ms(path: &Path) -> Vec<u64> {
+    let output = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "frame=pts_time",
+            "-of",
+            "csv=p=0",
+        ])
+        .arg(path)
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(|t| (t.trim_end_matches(',').parse::<f64>().unwrap() * 1000.0).round() as u64)
+        .collect()
+}
+
+#[test]
+fn a_recording_keeps_the_time_of_each_frame() {
+    require!("ffmpeg");
+    let (shm, dir) = (ShmGuard::new("view_times"), TempDir::new("times"));
+    let _arena = arena(&shm, 4, SMALL);
+    let out = dir.0.join("times.mkv");
+
+    // Frames skipped before the view (mpdecimate, --leaky) leave gaps in pts_ns
+    let lines: Vec<Value> = [0u64, 40, 1000, 1040]
+        .into_iter()
+        .enumerate()
+        .map(|(slot, ms)| {
+            let mut line = frame_line(&shm, slot, SMALL);
+            line["pts_ns"] = json!(ms * 1_000_000 + 2_000_000_000);
+            line
+        })
+        .collect();
+    let output = run_view(
+        &["--out", out.to_str().unwrap(), "--", "-c:v", "ffv1"],
+        &std::env::var("PATH").unwrap(),
+        lines_of(&lines),
+    );
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    // From the first frame, gaps included
+    assert_eq!(frame_times_ms(&out), [0, 40, 1000, 1040]);
+    let decoded = Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-i"])
+        .arg(&out)
+        // Each frame once: raw video would fill the gaps with copies
+        .args(["-fps_mode", "passthrough"])
+        .args(["-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"])
+        .output()
+        .unwrap();
+    std::fs::write(dir.0.join("frames.rgb"), decoded.stdout).unwrap();
+    check_frames(&dir.0.join("frames.rgb"), &[0, 10, 20, 30]);
+}
+
 #[test]
 fn a_recording_takes_one_arena() {
     require!("ffmpeg");

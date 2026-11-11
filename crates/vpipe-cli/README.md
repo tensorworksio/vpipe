@@ -287,8 +287,8 @@ Shows the frames going past it, with their detections drawn, in an `ffplay` wind
 ```bash
 vpipe-source --device /dev/video0 | vpipe-detect --onnx yolo26n.onnx | vpipe-view | vpipe-sink > events.jsonl
 
-# Record instead of showing: every frame, at --fps, through ffmpeg
-... | vpipe-view --out run.mp4 --fps 15 -- -c:v libx264 -pix_fmt yuv420p | vpipe-sink
+# Record instead of showing: every frame, at its time in the video, through ffmpeg
+... | vpipe-view --out run.mp4 -- -c:v libx264 -pix_fmt yuv420p | vpipe-sink
 ```
 
 It draws a box per entry of `detections`, with a `class score` label (`class #track_id score` for an object followed by [`vpipe-track`](../../plugins/vpipe-track/README.md)), followed by the text read inside the box by [`vpipe-ocr`](../../plugins/vpipe-ocr/README.md) (`License_Plate #7 0.91 AJ415TR`), in a color that depends on the class only. It reads detections in the [protocol's format](#the-message-format-jsonl), so it draws those of any plugin. An entry that doesn't follow it (no `score`, say) isn't drawn: the first one is reported on `stderr`, and the total at the end.
@@ -302,7 +302,7 @@ flowchart TD
     COPY --> OUT["write the line to stdout"]
     OUT --> SEND["put the frame in the arena's mailbox<br/>(replaces a frame still waiting)"]
     SEND --> IN
-    SEND -.-> THREAD["writer thread: draw the boxes,<br/>write rgb24 to the child's stdin"]
+    SEND -.-> THREAD["writer thread: draw the boxes, write rgb24 to ffplay,<br/>or to ffmpeg with each frame's time (Matroska)"]
 ```
 
 **Never slower than the pipeline.** The frame is copied before its line goes on, because once the sink has released the slot the source refills it. A thread per arena then draws and writes it to `ffplay`, through a one-frame mailbox: when the window is behind, the newest frame replaces the one waiting (latest wins), so a slow window never slows the pipeline. At the end, the number of frames skipped this way is printed. `ffplay` gets a frame rate of 1000 with `-sync video -framedrop`, so it shows each frame as soon as it arrives and keeps no backlog.
@@ -310,8 +310,18 @@ flowchart TD
 | Option | Default | Description |
 | :--- | :--- | :--- |
 | `--out OUTPUT` | — | Record to this file or URL with `ffmpeg` instead of showing a window. A recording keeps **every** frame: when the encoder is behind, the pipeline waits for it. One arena only: the lines of other arenas just pass through |
-| `--fps F` | 25 | Frame rate written in the recording (use the source's). Each frame lasts 1/F, so frames skipped before `vpipe-view` (`--leaky`, or `mpdecimate`, on by default for live inputs) make the recording shorter than the capture |
+| `--fps F` | 25 | Frame rate of the lines without `pts_ns`, in a recording: each of their frames comes 1/F after the previous one. The frames of `vpipe-source` have a `pts_ns`, and keep their time in the video. The last frame of a recording lasts 1/F |
 | `-- OPTIONS…` | — | `ffmpeg` output options, placed before `OUTPUT`: a codec, `-y` to overwrite, … For an MP4 that every player reads, add `-c:v libx264 -pix_fmt yuv420p` |
+
+**A recording keeps the video's timing.** `ffmpeg` gets the frames in a Matroska stream, each with its time: its `pts_ns`, counted from the first frame recorded. It writes them with `-fps_mode vfr -enc_time_base -1`, before the `-- OPTIONS`, so each frame keeps its time: the frames skipped before `vpipe-view` (by `--leaky`, or by `mpdecimate`, on by default for live inputs) leave a frame on screen longer, and the recording lasts as long as the capture. Without these options, ffmpeg would write an MP4 at a constant frame rate guessed from the first frames, and fill the gaps with copies. For a constant frame rate anyway, add `-- -fps_mode cfr -r 25`: ffmpeg then repeats the previous frame to fill each gap.
+
+So a frame is found in the recording at its `pts_ns`. The picture of an event of `pts_ns` 4 200 000 000, say:
+
+```bash
+ffmpeg -ss 4.2 -i run.mp4 -frames:v 1 event.jpg
+```
+
+The recording starts at the first frame `vpipe-view` gets: the source's first one, whose `pts_ns` is 0, unless a stage before it dropped that frame.
 
 **Exit.** At the end of `stdin` it lets each child finish (`ffplay -autoexit` closes its window after the last frame) and exits with status 0. Closing the window is not an error: the lines keep going through, without a window. It exits with status 1 if `ffplay` or `ffmpeg` can't start or fails (no display, a bad option, ...): the lines go through anyway, since later stages must release their slots. When the next stage exits, it stops with status 1.
 
