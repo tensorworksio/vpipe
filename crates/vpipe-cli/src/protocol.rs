@@ -50,6 +50,9 @@ pub struct Memory {
     pub slot: SlotRef,
     /// `[height, width, 3]`: the pixels are `uint8`, `HWC`, `RGB`
     pub shape: [usize; 3],
+    /// The line's `pts_ns`: the frame's time in the video, in nanoseconds from the
+    /// first frame (`vpipe-source`)
+    pub pts_ns: Option<u64>,
 }
 
 impl Memory {
@@ -96,7 +99,16 @@ impl Memory {
                 );
             }
         }
-        Ok(Self { slot, shape })
+
+        let pts_ns = match meta.get("pts_ns") {
+            None => None,
+            Some(pts) => Some(pts.as_u64().context("pts_ns is not an unsigned integer")?),
+        };
+        Ok(Self {
+            slot,
+            shape,
+            pts_ns,
+        })
     }
 }
 
@@ -209,6 +221,7 @@ mod tests {
             assert_eq!(memory.slot.shm_name, line["memory"]["shm_name"]);
             assert_eq!(json!(memory.slot.slot_id), line["memory"]["slot_id"]);
             assert_eq!(json!(memory.shape), line["memory"]["shape"]);
+            assert_eq!(memory.pts_ns, line["pts_ns"].as_u64());
         }
     }
 

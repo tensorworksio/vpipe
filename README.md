@@ -51,7 +51,7 @@ To write your own stage, see [Writing a plugin](./python/vpipe/README.md#writing
 | Linux with `/dev/shm`, or macOS | — | Shared memory, see [Linux and macOS](./crates/libvpipe-shm/README.md#linux-and-macos) | — | — |
 | C compiler | any | Linking the Rust code | `apt install build-essential` | `xcode-select --install` |
 | Rust (`rustc`, `cargo`) | **1.95+** (tested 1.99) | Building the tools and the Python module | [`rustup`](https://rustup.rs/), then `rustup update stable` | same |
-| `ffmpeg` and `ffprobe` | **5.1+** (tested 6.1) | `vpipe-source`, integration tests | `apt install ffmpeg` | `brew install ffmpeg` |
+| `ffmpeg` and `ffprobe` | **6.1+** (tested 6.1) | `vpipe-source`, integration tests | `apt install ffmpeg` | `brew install ffmpeg` |
 | [`uv`](https://docs.astral.sh/uv/) | tested 0.10 | Python environment, plugins, dev tools | [installer](https://docs.astral.sh/uv/getting-started/installation/) | `brew install uv` |
 | Python | **3.12+** | The `vpipe` package and plugins. The dev environment uses 3.14 (`.python-version`), which `uv` installs | installed by `uv` | same |
 | `ffplay` | tested 6.1 | *Optional*: `vpipe-view`'s window. Comes with the `ffmpeg` packages | `apt install ffmpeg` | `brew install ffmpeg` |

@@ -184,6 +184,8 @@ fn streams_frames_and_removes_the_arena() {
         assert_eq!((meta.width, meta.height, meta.channels), (64, 48, 3));
         assert_eq!(meta.frame_id, count);
         assert_eq!(line["timestamp_ns"], meta.timestamp_ns);
+        // The frame's time in the video: 25 fps
+        assert_eq!(line["pts_ns"], count * 40_000_000);
         assert_eq!(downstream.arena().ref_count(frame.slot_id).unwrap(), 1);
 
         downstream.release(&frame);
@@ -281,6 +283,10 @@ fn vf_mpdecimate_skips_repeated_frames() {
     for pair in frames.windows(2) {
         assert!(pair[0].pixels != pair[1].pixels);
     }
+    // Their times keep the gaps: one image per second
+    for (i, frame) in frames.iter().enumerate() {
+        assert_eq!(frame.line["pts_ns"], i as u64 * 1_000_000_000);
+    }
     assert!(stderr.contains("5 frame(s), 0 dropped"), "{stderr}");
     assert!(!shm.path().exists());
 }
@@ -377,8 +383,11 @@ fn drops_new_frames_when_the_pool_is_full(leaky: &str) {
     let mut ids = Vec::new();
     while let Some(frame) = downstream.next() {
         std::thread::sleep(Duration::from_millis(20)); // much slower than ffmpeg
-        ids.push(frame.line["frame_id"].as_u64().unwrap());
+        let id = frame.line["frame_id"].as_u64().unwrap();
+        ids.push(id);
         assert_eq!(frame.line["leaky"], leaky);
+        // The frames dropped before it still count in its time
+        assert_eq!(frame.line["pts_ns"], id * 40_000_000, "frame {id}");
         downstream.release(&frame);
     }
     let stderr = stderr_of(&mut source);

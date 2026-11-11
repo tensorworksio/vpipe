@@ -115,7 +115,7 @@ fn capture(
     if meta.get("memory").is_none() {
         return Ok(None);
     }
-    let Memory { slot, shape } = Memory::from_line(&meta)?;
+    let Memory { slot, shape, .. } = Memory::from_line(&meta)?;
     let name = slot.shm_name.as_str();
 
     if !views.contains_key(name) {

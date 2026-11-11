@@ -62,6 +62,7 @@ One line = one frame = one JSON object, ending with `\n`.
   "vpipe_version": "1.1",
   "frame_id": 1042,
   "timestamp_ns": 1729248000123456,
+  "pts_ns": 34733333333,
   "leaky": "downstream",
   "memory": {
     "type": "posix_shm",
@@ -93,7 +94,8 @@ One line = one frame = one JSON object, ending with `\n`.
 | `memory.shape` | ✅ | `[height, width, channels]`, with 3 channels (RGB). H × W × C must equal the slot size stored in the arena header |
 | `memory.num_slots` | — | Informational. Stages read the layout from the arena header, not from this field |
 | `frame_id` | Recommended | Monotonic frame counter per source |
-| `timestamp_ns` | Recommended | Capture time in nanoseconds |
+| `timestamp_ns` | Recommended | Wall-clock time in nanoseconds at which the source read the frame. For latency: now − `timestamp_ns` is the frame's age |
+| `pts_ns` | Optional | The frame's time in the video, in nanoseconds from its first frame: a file's own timestamps, or the times that a camera or a stream gives its frames. Unlike `timestamp_ns`, it doesn't depend on how fast the pipeline reads the input, so a file processed faster than real time keeps its durations. Use it for durations, dwell times and speeds, and to find a frame in a recording (see [`vpipe-view`](#vpipe-view)) |
 | `leaky` | Optional | Which frames give way when the pipeline is slower than the source (`vpipe-source --leaky`): `no`, `upstream` or `downstream`. With `downstream`, a stage may skip this frame, and release its slot, when a newer frame of the same arena is already waiting. Stages that never skip frames ignore it. Rewrite it with `jq` to change the mode of one part of a pipeline |
 | `vpipe_version` | Recommended | Protocol version. `1.1` added the arena header (`LAYOUT_VERSION` 1): 1.0 and 1.1 stages can't share an arena |
 | `memory.type`, `dtype`, `layout`, `color` | Recommended | Describe the pixel buffer. Only `posix_shm` / `uint8` / `HWC` / `RGB` exist today |
@@ -181,9 +183,9 @@ vpipe-source --device /dev/video0 --vf ''                         # every frame,
 flowchart TD
     START["vpipe-source"] --> PROBE["ffprobe: frame size<br/>(skipped with --width/--height)"]
     PROBE --> CREATE["ShmArena::create_new<br/>(fails if the name exists)"]
-    CREATE --> SPAWN["spawn ffmpeg ... -f rawvideo -pix_fmt rgb24 pipe:1"]
+    CREATE --> SPAWN["spawn ffmpeg ... -f rawvideo -pix_fmt rgb24 pipe:1<br/>(the time of each frame on fd 3)"]
     SPAWN --> ACQ["acquire a free slot"]
-    ACQ --> READ["read W × H × 3 bytes from ffmpeg<br/>straight into the slot"]
+    ACQ --> READ["read W × H × 3 bytes from ffmpeg<br/>straight into the slot, and its time (pts_ns)"]
     READ --> META["write_frame_meta(slot)"]
     META --> EMIT["print the JSON line"]
     EMIT --> ACQ
@@ -212,7 +214,9 @@ flowchart TD
 
 **Frames.** `frame_id` counts the frames that ffmpeg outputs from 0, those dropped by `--leaky` included. Frames removed by a `--vf` filter never leave ffmpeg, so they aren't counted. `timestamp_ns` is the wall-clock time at which the frame was read from ffmpeg. Both are also written to the slot header. Frames are read in the coded orientation (`-noautorotate`), the one `ffprobe` reports.
 
-**Filters.** `--vf` adds ffmpeg video filters to the ones `vpipe-source` builds: ffmpeg runs `-vf fps=F,FILTERS,scale=W:H`. They come after `fps`, which would fill the gaps of a filter that drops frames with copies, and before the scaling, which brings every frame back to the arena's size (`--width` × `--height`, or the probed size) even when a filter changes it (`crop`, `pad`). ffmpeg also gets `-fps_mode vfr`, so it writes each frame that leaves the filters once, instead of duplicating frames to keep a constant frame rate. The main use is ffmpeg's `mpdecimate`, which skips the frames that barely change, so the stages don't run their models again on a still scene:
+**Time in the video.** `pts_ns` is the frame's presentation time, in nanoseconds from the first frame that ffmpeg outputs: the timestamps of a file, the times that a camera or an RTSP stream gives, or `N / F` after `--fps F`. ffmpeg writes it on a pipe of its own (its `-stats_mux_pre` line, on descriptor 3) before the frame's pixels. Each frame leaves ffmpeg once (`-fps_mode vfr`): a variable frame rate file isn't padded with copies of its frames up to a constant rate, so gaps stay gaps, and `pts_ns` tells how long they last. Frames dropped by `--leaky` keep their place in time, like in `frame_id`. A line has no `pts_ns` when ffmpeg gives no timestamp for its frame.
+
+**Filters.** `--vf` adds ffmpeg video filters to the ones `vpipe-source` builds: ffmpeg runs `-vf fps=F,FILTERS,scale=W:H`. They come after `fps`, which would fill the gaps of a filter that drops frames with copies, and before the scaling, which brings every frame back to the arena's size (`--width` × `--height`, or the probed size) even when a filter changes it (`crop`, `pad`). Each frame that leaves the filters is written once, and keeps its time in `pts_ns`. The main use is ffmpeg's `mpdecimate`, which skips the frames that barely change, so the stages don't run their models again on a still scene:
 
 - It compares each frame with the last frame it **kept**, in blocks of 8 × 8 pixels, by the sum of the absolute differences of their pixels.
 - It drops the frame when no block differs by more than `hi` (default 768, 12 levels per pixel on average) and at most a fraction `frac` of the blocks (default 0.33) differ by more than `lo` (default 320, 5 levels per pixel). A single block that changes a lot keeps the frame, so a small object coming in isn't missed, and a slow change (light, a slow object) adds up until a frame goes through.
