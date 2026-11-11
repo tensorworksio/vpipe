@@ -4,11 +4,11 @@ This package is what plugin authors import. It provides **`VPipePlugin`**, a bas
 
 | File | Content |
 | :--- | :--- |
-| `__init__.py` | Public API: `PyShmArena`, `VPipePlugin`, `MetaPlugin`, `Frame`, `Meta`, `Detection`, `check_detection`, `ProtocolError`, `find_model`, `model_arg`, `models_dir`, `VPIPE_VERSION`, `shm_dir`, `shm_path` |
+| `__init__.py` | Public API: `PyShmArena`, `VPipePlugin`, `MetaPlugin`, `Frame`, `Meta`, `Detection`, `check_detection`, `Event`, `check_event`, `ProtocolError`, `find_model`, `model_arg`, `models_dir`, `VPIPE_VERSION`, `shm_dir`, `shm_path` |
 | `py.typed` | Tells type checkers that the package has type annotations |
 | `plugin.py` | `VPipePlugin`: stdio loop, `stdout` protection, zero-copy frame view. `MetaPlugin`: the same loop for lines only |
 | `models.py` | `models_dir()`, `find_model()`, `model_arg()`: where plugins find their models |
-| `protocol.py` | `check_line()`: checks that a JSONL line points at a frame the SDK can read. `Detection` and `check_detection()`: one entry of `detections` |
+| `protocol.py` | `check_line()`: checks that a JSONL line points at a frame the SDK can read. `Detection` and `check_detection()`: one entry of `detections`. `Event` and `check_event()`: an [event line](../../crates/vpipe-cli/README.md#event-lines) |
 | `tensor_bridge.py` | `frame_tensor()`, `crop()`, `to_nchw()`, `letterbox()`, `crop_batch()`: frames → `tinygrad.Tensor` model inputs |
 | `_core.pyi` | Type stub for the compiled Rust module |
 | `_core.*.so` | Compiled Rust module (build output, not committed) |

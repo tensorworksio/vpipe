@@ -2,7 +2,7 @@
 
 This crate holds the native binaries that do the **plumbing** of a pipeline: they bring frames into shared memory, route JSONL lines between parallel branches, and give slots back to the pool. They run no inference, start in milliseconds, and only touch shared memory through [`libvpipe-shm`](../libvpipe-shm/README.md).
 
-This README also explains [how a pipeline works](#how-a-pipeline-works), the [message format](#the-message-format-jsonl) every stage reads and writes, the [rules](#rules-every-stage-must-follow) every stage follows, and how to [build pipelines](#building-pipelines) of several branches or cameras.
+This README also explains [how a pipeline works](#how-a-pipeline-works), the [message format](#the-message-format-jsonl) every stage reads and writes, the [event lines](#event-lines) written after the sink, the [rules](#rules-every-stage-must-follow) every stage follows, and how to [build pipelines](#building-pipelines) of several branches or cameras.
 
 | Binary | Status | Role | `ref_count` effect |
 | :--- | :--- | :--- | :--- |
@@ -107,6 +107,38 @@ Stages must **pass through every field they don't know**, so that plugins from d
 The schema grows with the stages that produce its fields: a field is added when the first stage that writes it is, as `track_id` was with `vpipe-track`, and `attributes.text` with `vpipe-ocr`. A new optional field keeps `vpipe_version`, since older stages pass it through. Only a breaking change (a new binary layout, or a field that changes meaning or disappears) bumps it.
 
 Stages that read pixels (Python plugins, `vpipe-view`) check each line before reading its frame: a missing `memory` field, another `vpipe_version`, or a pixel format other than `posix_shm` / `uint8` / `HWC` / `RGB` is an error (`vpipe.ProtocolError` in Python). Python and Rust apply the same rules with the same messages, tested on the shared cases of `tests/fixtures/`. See the [SDK README](../../python/vpipe/README.md#which-lines-are-accepted). Stages that only release slots read `memory.shm_name` and `memory.slot_id` alone, so that a line no stage could read is still released.
+
+## Event lines
+
+After `vpipe-sink`, a stage may write lines of another kind: **events**. An event is a change in the state of a tracked object, at one frame of its source: an object that appears, a plate read for sure, an object that leaves. Each event is one JSON line:
+
+```json
+{
+  "event": "track_update",
+  "source": "/vpipe_cam1",
+  "frame_id": 20,
+  "timestamp_ns": 1729248000456789,
+  "pts_ns": 666666666,
+  "track_id": 3,
+  "class": "car",
+  "score": 0.88,
+  "bbox": [800, 600, 950, 680],
+  "attributes": { "License_Plate": { "text": "AJ415TR", "text_score": 0.71, "text_votes": 4 } },
+  "attribute": "License_Plate.text",
+  "value": "AJ415TR"
+}
+```
+
+| Field | Required | Description |
+| :--- | :---: | :--- |
+| `event` | ✅ | The type of the event, a non-empty string: `track_start`, `track_update`, `track_end`, … |
+| `source` | ✅ | The arena of the frame lines it comes from (`memory.shm_name`): which camera |
+| `frame_id`, `timestamp_ns` | ✅ | Those of the frame at which it happened |
+| `pts_ns` | Optional | The frame's time in the video, when its line had one |
+| `track_id` | Optional | The object it is about. With it come the object's `class`, `score`, `bbox` and `attributes`, with the rules of a detection |
+| Others | — | The fields of each type of event, such as `attribute` and `value` above |
+
+An event has no `memory`: it holds no slot, so a filter may drop it (`jq select`, `grep`). Stages pass on the lines without `memory` that they don't know, `vpipe-sink` included. `vpipe.check_event` (Python) checks an event, tested on the cases of `tests/fixtures/events.json`. No Rust stage reads events, since they come after the sink.
 
 ---
 

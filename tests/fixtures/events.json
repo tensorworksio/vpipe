@@ -1,0 +1,28 @@
+{
+  "_comment": "Event lines checked by vpipe.check_event, with the error each one gets. Only Python reads events: no Rust stage comes after vpipe-sink.",
+  "valid": [
+    {"event": "track_start", "source": "/vpipe_cam1", "frame_id": 12, "timestamp_ns": 1729248000123456, "pts_ns": 400000000, "track_id": 3, "class": "car", "score": 0.91, "bbox": [812, 640, 948, 676], "attributes": {}},
+    {"event": "track_update", "source": "/vpipe_cam1", "frame_id": 20, "timestamp_ns": 1729248000456789, "track_id": 3, "class": "car", "score": 0.88, "bbox": [800, 600, 950, 680], "attributes": {"License_Plate": {"text": "AJ415TR", "text_score": 0.71, "text_votes": 4}}, "attribute": "License_Plate.text", "value": "AJ415TR"},
+    {"event": "track_end", "source": "/vpipe_cam1", "frame_id": 80, "timestamp_ns": 1729248002000000, "pts_ns": 2666666666, "track_id": 3, "class": "car", "score": 0.5, "bbox": [0, 0, 1, 1], "start_frame_id": 12, "frames": 69, "duration_ns": 2266666666},
+    {"event": "custom", "source": "", "frame_id": 0, "timestamp_ns": 0, "extra": {"kept": true}}
+  ],
+  "invalid": [
+    {"line": [1, 2], "error": "not a JSON object"},
+    {"line": {"source": "/a", "frame_id": 0, "timestamp_ns": 0}, "error": "event is missing or not a string"},
+    {"line": {"event": 3, "source": "/a", "frame_id": 0, "timestamp_ns": 0}, "error": "event is missing or not a string"},
+    {"line": {"event": "", "source": "/a", "frame_id": 0, "timestamp_ns": 0}, "error": "event is missing or not a string"},
+    {"line": {"event": "track_start", "source": "/a", "frame_id": 0, "timestamp_ns": 0, "memory": {"shm_name": "/a", "slot_id": 0}}, "error": "an event line has no memory"},
+    {"line": {"event": "track_start", "frame_id": 0, "timestamp_ns": 0}, "error": "source is missing or not a string"},
+    {"line": {"event": "track_start", "source": null, "frame_id": 0, "timestamp_ns": 0}, "error": "source is missing or not a string"},
+    {"line": {"event": "track_start", "source": "/a", "timestamp_ns": 0}, "error": "frame_id is missing or not an unsigned integer"},
+    {"line": {"event": "track_start", "source": "/a", "frame_id": -1, "timestamp_ns": 0}, "error": "frame_id is missing or not an unsigned integer"},
+    {"line": {"event": "track_start", "source": "/a", "frame_id": 0}, "error": "timestamp_ns is missing or not an unsigned integer"},
+    {"line": {"event": "track_start", "source": "/a", "frame_id": 0, "timestamp_ns": 1.5}, "error": "timestamp_ns is missing or not an unsigned integer"},
+    {"line": {"event": "track_start", "source": "/a", "frame_id": 0, "timestamp_ns": 0, "pts_ns": true}, "error": "pts_ns is not an unsigned integer"},
+    {"line": {"event": "track_start", "source": "/a", "frame_id": 0, "timestamp_ns": 0, "track_id": "3"}, "error": "track_id is not an unsigned integer"},
+    {"line": {"event": "track_start", "source": "/a", "frame_id": 0, "timestamp_ns": 0, "track_id": 3}, "error": "class is missing or not a string"},
+    {"line": {"event": "track_start", "source": "/a", "frame_id": 0, "timestamp_ns": 0, "track_id": 3, "class": "car", "score": 2, "bbox": [0, 0, 1, 1]}, "error": "score is missing or not a number between 0 and 1"},
+    {"line": {"event": "track_start", "source": "/a", "frame_id": 0, "timestamp_ns": 0, "track_id": 3, "class": "car", "score": 0.5, "bbox": [1, 0, 0, 1]}, "error": "bbox must be [x1, y1, x2, y2], numbers with x1 <= x2 and y1 <= y2"},
+    {"line": {"event": "track_start", "source": "/a", "frame_id": 0, "timestamp_ns": 0, "track_id": 3, "class": "car", "score": 0.5, "bbox": [0, 0, 1, 1], "attributes": "red"}, "error": "attributes is not an object"}
+  ]
+}

@@ -4,7 +4,7 @@ from typing import Any
 import orjson
 import pytest
 
-from vpipe import VPIPE_VERSION, ProtocolError, check_detection
+from vpipe import VPIPE_VERSION, ProtocolError, check_detection, check_event
 from vpipe.protocol import check_line
 
 # Shared with the Rust tests (crates/vpipe-cli/src/protocol.rs)
@@ -47,4 +47,19 @@ def test_invalid_detections_are_rejected_with_the_rust_message(
 ) -> None:
     with pytest.raises(ProtocolError) as error:
         check_detection(case["detection"])
+    assert str(error.value) == case["error"]
+
+
+EVENTS = orjson.loads((FIXTURES / "events.json").read_bytes())
+
+
+@pytest.mark.parametrize("event", EVENTS["valid"], ids=lambda event: event["event"])
+def test_valid_events_are_accepted(event: dict[str, Any]) -> None:
+    assert check_event(event) is event
+
+
+@pytest.mark.parametrize("case", EVENTS["invalid"], ids=lambda case: case["error"])
+def test_invalid_events_are_rejected(case: dict[str, Any]) -> None:
+    with pytest.raises(ProtocolError) as error:
+        check_event(case["line"])
     assert str(error.value) == case["error"]

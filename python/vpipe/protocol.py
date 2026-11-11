@@ -40,6 +40,27 @@ Detection = TypedDict(
 )
 
 
+# An event line: a change in the state of a tracked object, at one frame of its
+# source (vpipe-events). It has no `memory`, since it holds no slot. With a
+# `track_id` come the object's `class`, `score`, `bbox` and `attributes`, with the
+# rules of a detection. Each type of event adds fields of its own, which stages keep.
+Event = TypedDict(
+    "Event",
+    {
+        "event": str,
+        "source": str,
+        "frame_id": int,
+        "timestamp_ns": int,
+        "pts_ns": NotRequired[int],
+        "track_id": NotRequired[int],
+        "class": NotRequired[str],
+        "score": NotRequired[float],
+        "bbox": NotRequired[list[float]],
+        "attributes": NotRequired[dict[str, Any]],
+    },
+)
+
+
 def _json(value: object) -> str:
     """`value` as in a JSON line: error messages quote values the same way as Rust."""
     return orjson.dumps(value).decode()
@@ -97,6 +118,33 @@ def check_detection(value: object) -> Detection:
         if not (_is_number(text_score) and 0 <= text_score <= 1):
             raise ProtocolError("attributes.text_score is not a number between 0 and 1")
     return cast(Detection, value)
+
+
+def check_event(value: object) -> Event:
+    """Returns `value` typed as an Event, or raises ProtocolError.
+
+    Python only: no Rust stage reads events, which come after vpipe-sink. Tested on
+    `tests/fixtures/events.json`.
+    """
+    if not isinstance(value, dict):
+        raise ProtocolError("not a JSON object")
+    if not (isinstance(value.get("event"), str) and value["event"]):
+        raise ProtocolError("event is missing or not a string")
+    if "memory" in value:
+        raise ProtocolError("an event line has no memory")
+    if not isinstance(value.get("source"), str):
+        raise ProtocolError("source is missing or not a string")
+    for name in ("frame_id", "timestamp_ns"):
+        if not _is_uint(value.get(name)):
+            raise ProtocolError(f"{name} is missing or not an unsigned integer")
+    if "pts_ns" in value and not _is_uint(value["pts_ns"]):
+        raise ProtocolError("pts_ns is not an unsigned integer")
+    if "track_id" in value:
+        if not _is_uint(value["track_id"]):
+            raise ProtocolError("track_id is not an unsigned integer")
+        # The object's fields, with the rules of a detection
+        check_detection(value)
+    return cast(Event, value)
 
 
 def check_line(meta: dict[str, Any]) -> None:
