@@ -38,6 +38,7 @@ The frames stay in shared memory, and only one small JSON line per frame goes th
 | [`vpipe-tee`](./crates/vpipe-cli/README.md#vpipe-tee) | Splits a pipeline into branches that work on the same frames, each ending with its own `vpipe-sink` |
 | [`vpipe-probe`](./crates/vpipe-cli/README.md#vpipe-probe) | Reports frame rate, latency, dropped frames and busy slots on `stderr` |
 | [`vpipe-sink`](./crates/vpipe-cli/README.md#vpipe-sink) | Ends every pipeline: frees each frame's slot and prints its line |
+| [`vpipe-events`](./plugins/vpipe-events/README.md) | After the sink: turns tracked objects into event lines, when each one appears, gets a text read on it, and leaves |
 | [`vpipe-top`](./crates/vpipe-cli/README.md#vpipe-top) | Shows the running pipelines from outside: their arenas, busy slots, frame rate and processes |
 
 To write your own stage, see [Writing a plugin](./python/vpipe/README.md#writing-a-plugin): a project of its own that installs its command next to these, with no fork of vpipe.
@@ -138,6 +139,11 @@ vpipe-source --device /dev/video0 | vpipe-detect --onnx yolo26n.onnx \
 vpipe-source --device /dev/video0 | vpipe-detect --onnx yolo26n.onnx --conf 0.1 | vpipe-track \
   | vpipe-view | vpipe-sink | jq -c '[.detections[] | {class, track_id}]'
 
+# One line per object, once it's gone, with how long it stayed: vpipe-events turns
+# the tracked objects into events, after the sink
+vpipe-source --device /dev/video0 | vpipe-detect --onnx yolo26n.onnx --conf 0.1 | vpipe-track \
+  | vpipe-sink | vpipe-events | jq -c 'select(.event == "track_end") | {class, track_id, seconds: (.duration_ns / 1e9)}'
+
 # Record the boxes to a video file instead of showing them
 vpipe-source --video clip.mp4 | vpipe-detect --onnx yolo26n.onnx \
   | vpipe-view --out boxes.mp4 -- -c:v libx264 -pix_fmt yuv420p | vpipe-sink > /dev/null
@@ -154,7 +160,7 @@ A network camera works the same way with `--rtsp rtsp://HOST/STREAM`. Tinygrad p
 > [!WARNING]
 > Filters that drop lines (`jq select`, `grep`) go **after** `vpipe-sink`: a line dropped before it never frees its slot.
 
-**4. Read license plates:** [`examples/alpr`](./examples/alpr/README.md) downloads a plate detector and a plate OCR, then reads the plates of a video or a webcam with `vpipe-detect`, `vpipe-track` and `vpipe-ocr`.
+**4. Read license plates:** [`examples/alpr`](./examples/alpr/README.md) downloads a plate detector and a plate OCR, then reads the plates of the vehicles of a video or a webcam with `vpipe-detect`, `vpipe-track` and `vpipe-ocr`, and prints one line per vehicle with its plate with `vpipe-events`.
 
 ---
 

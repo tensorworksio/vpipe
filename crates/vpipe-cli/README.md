@@ -110,7 +110,7 @@ Stages that read pixels (Python plugins, `vpipe-view`) check each line before re
 
 ## Event lines
 
-After `vpipe-sink`, a stage may write lines of another kind: **events**. An event is a change in the state of a tracked object, at one frame of its source: an object that appears, a plate read for sure, an object that leaves. Each event is one JSON line:
+After `vpipe-sink`, a stage may write lines of another kind: **events**. An event is a change in the state of a tracked object, at one frame of its source: an object that appears, a plate read for sure, an object that leaves. [`vpipe-events`](../../plugins/vpipe-events/README.md) writes them from the frame lines of tracked objects. Each event is one JSON line:
 
 ```json
 {
