@@ -123,6 +123,8 @@ pub struct Detection {
     pub bbox: [f64; 4],
     /// The same for one object across the frames of a source (`vpipe-track`)
     pub track_id: Option<u64>,
+    /// The `track_id` of the object this one is part of (`vpipe-track --attach`)
+    pub parent_track_id: Option<u64>,
     /// `attributes.text`: the text read inside the box (`vpipe-ocr`)
     pub text: Option<String>,
     /// `attributes.text_score`: the confidence of `text`, in [0, 1]
@@ -160,6 +162,13 @@ impl Detection {
             None => None,
             Some(id) => Some(id.as_u64().context("track_id is not an unsigned integer")?),
         };
+        let parent_track_id = match object.get("parent_track_id") {
+            None => None,
+            Some(id) => Some(
+                id.as_u64()
+                    .context("parent_track_id is not an unsigned integer")?,
+            ),
+        };
         let (mut text, mut text_score) = (None, None);
         if let Some(attributes) = object.get("attributes") {
             let attributes = attributes
@@ -183,6 +192,7 @@ impl Detection {
             score,
             bbox,
             track_id,
+            parent_track_id,
             text,
             text_score,
         })
@@ -272,6 +282,7 @@ mod tests {
             assert_eq!(detection.score, value["score"].as_f64().unwrap());
             assert_eq!(detection.id.as_deref(), value["id"].as_str());
             assert_eq!(detection.track_id, value["track_id"].as_u64());
+            assert_eq!(detection.parent_track_id, value["parent_track_id"].as_u64());
             let attributes = &value["attributes"];
             assert_eq!(detection.text.as_deref(), attributes["text"].as_str());
             assert_eq!(detection.text_score, attributes["text_score"].as_f64());
