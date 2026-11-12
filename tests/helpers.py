@@ -101,11 +101,13 @@ def tiny_detector_onnx(
     names: str | None = NAMES,
     output: npt.NDArray[np.float32] | None = None,
     mean_at: tuple[int, ...] | None = None,
+    gain: float = 1.0,
 ) -> str:
     """A model with a (1, 3, 6) output of ROWS, whose row 0 scores the input's mean.
 
     `output` replaces ROWS, with any shape, and `mean_at` is then the index of the
-    output value that the input's mean is added to (none by default).
+    output value that the input's mean, times `gain`, is added to (none by default):
+    a box that moves with the frame's brightness, for instance.
     """
     import onnx  # a dev dependency, only needed by the tests that build models
     from onnx import TensorProto, helper, numpy_helper
@@ -115,7 +117,7 @@ def tiny_detector_onnx(
         mean_at = (0, 0, 4)
     mask = np.zeros_like(output)
     if mean_at is not None:
-        mask[mean_at] = 1
+        mask[mean_at] = gain
     nodes = [
         helper.make_node("ReduceMean", ["images"], ["mean"], keepdims=1),
         helper.make_node("Reshape", ["mean", "flat"], ["mean_flat"]),
