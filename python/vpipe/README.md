@@ -489,7 +489,9 @@ With `"pass"`, one bad frame or a model error doesn't stop the pipeline, and the
 | Event | Exit status |
 | :--- | :--- |
 | Ctrl+C (`SIGINT`) | 130 |
-| The next stage exited, so writing to `stdout` fails | 1, with `stdout closed by the next stage, stopping` on `stderr` |
+| The next stage exited | 1, with `stdout closed by the next stage, stopping` on `stderr` |
+
+The SDK checks every 50 ms that `stdout` still has a reader, from the moment `main()` starts, so a plugin stops within 50 ms of the next stage, even while it builds its model or waits for a line. Waiting for a write to fail could hang the pipeline: the next stage took the slots of its lines with it, and the source may be waiting for them, so no line would come. Only a reader that is gone stops the plugin, never a quiet input. It exits at once, like a Unix filter killed by `SIGPIPE`: `finish()` isn't called, since what it would emit has nowhere to go.
 
 Lines the plugin read but didn't pass on still hold their slots. The source gives up on them after its `--drain-timeout`.
 

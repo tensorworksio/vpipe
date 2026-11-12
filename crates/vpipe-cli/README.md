@@ -118,6 +118,7 @@ Stages that read pixels (Python plugins, `vpipe-view`) check each line before re
 4. **Never drop a line before the sink** unless your stage releases the slot itself (see [Mixing in standard Unix tools](#mixing-in-standard-unix-tools)). A Python plugin drops a frame by returning `None` from `process_frame`, and the SDK releases the slot for it. A plugin that reads only the JSON (`process_meta`) can't drop a line, so it goes before or after the sink alike.
 5. **Keep unknown fields.** Pass through everything you don't understand.
 6. **Models are ONNX**, run through Tinygrad (`OnnxRunner` + `@TinyJit`) so the same plugin works on CUDA, Metal, AMD, OpenCL or CPU.
+7. **Stop as soon as the next stage exits**, even while you wait for a line, a free slot or a frame, not only when a write fails. The slots that the next stage held are lost with it, and the source may be waiting for them: then no line comes, no write fails, and the pipeline hangs. The `vpipe-*` tools check every 50 ms that their `stdout` still has a reader (`vpipe_cli::pipe::watch_stdout`), and so does the Python SDK for every plugin, from before it builds its model. Only a reader that is gone counts: a quiet camera or a long compilation never stops a stage.
 
 ---
 
@@ -157,7 +158,7 @@ flowchart TD
 
 It only reads `memory.shm_name` and `memory.slot_id`: the arena layout comes from the arena header.
 
-**Errors.** A bad line never stops the sink, because the lines after it still hold slots that must be released. A line is dropped from `stdout`, and reported on `stderr` with its line number, when it isn't a JSON object, when `memory.shm_name` or `memory.slot_id` is missing, when the arena can't be opened, when the slot is out of range, or on a double free. So only lines whose slot was actually released go downstream. At the end of input, the sink exits with status 1 if any line failed. Only I/O errors on `stdin` or `stdout` stop it early.
+**Errors.** A bad line never stops the sink, because the lines after it still hold slots that must be released. A line is dropped from `stdout`, and reported on `stderr` with its line number, when it isn't a JSON object, when `memory.shm_name` or `memory.slot_id` is missing, when the arena can't be opened, when the slot is out of range, or on a double free. So only lines whose slot was actually released go downstream. At the end of input, the sink exits with status 1 if any line failed. Only I/O errors on `stdin` or `stdout` stop it early. When the next stage exits, it stops at once with status 1, even while no line comes (rule 7).
 
 > [!NOTE]
 > Since `vpipe-sink` echoes its input, anything placed after it sees the full metadata. It must not read pixels, though, because the slot may already be refilled by the source.
@@ -236,7 +237,7 @@ Measured with `vpipe-probe` behind a plugin at 10 fps, a camera at 25 fps and `-
 
 A camera can't be paused, so when every slot is still busy, a leaky source reads the frame from ffmpeg, discards it, and moves on. Each line carries the mode in its `leaky` field, for the stages. Downstream sees gaps in `frame_id`. The first drop is logged, and the total is printed on exit (`N frame(s), D dropped`).
 
-**Shutdown.** When the input ends, the source closes its `stdout` so the next stages see EOF and finish. It then waits for the pipeline to **drain** (every `ref_count` back to 0) and removes the arena. If downstream exits early, the source notices (a write fails, or the pipe reports that its reader is gone), stops ffmpeg and does the same. Slots held by a stage that crashed are never released: the source gives up after `--drain-timeout` seconds without any slot being released, and removes the arena anyway.
+**Shutdown.** When the input ends, the source closes its `stdout` so the next stages see EOF and finish. It then waits for the pipeline to **drain** (every `ref_count` back to 0) and removes the arena. If downstream exits early, the source notices (a write fails, or the pipe reports that its reader is gone, which it checks every 50 ms, even while it waits for a frame of a still camera), stops ffmpeg and does the same. Slots held by a stage that crashed are never released: the source gives up after `--drain-timeout` seconds without any slot being released, and removes the arena anyway.
 
 **Signals.** The first `SIGINT`, `SIGTERM` or `SIGHUP` stops decoding: the source sends `SIGTERM` to ffmpeg, then closes `stdout`, drains and removes the arena as above, and exits with status 0. A second signal skips the drain. So `kill <pid>` stops one source cleanly, and Ctrl+C on a whole pipeline leaves no arena file behind (when the other stages die too, the source waits at most `--drain-timeout` seconds for their slots).
 
@@ -278,7 +279,7 @@ It stays quiet until the first line arrives (while a plugin loads its model, say
 
 It maps each arena once, the first time it reports on it, and only reads its `ref_count` values: it never retains or releases a slot, so it doesn't change the slot accounting of the pipeline.
 
-**Exit.** At the end of `stdin` it prints a summary (lines, average rate since the first line, frames dropped, mean and max latency) and exits with status 0. Lines it can't read (invalid JSON, not an object) are still passed through, since a later stage may have to release their slot: they are only reported on `stderr`. Ctrl+C (`SIGINT`, `SIGTERM`, `SIGHUP`) prints the summary and exits with status 130. When the next stage exits, it prints the summary and exits with status 1.
+**Exit.** At the end of `stdin` it prints a summary (lines, average rate since the first line, frames dropped, mean and max latency) and exits with status 0. Lines it can't read (invalid JSON, not an object) are still passed through, since a later stage may have to release their slot: they are only reported on `stderr`. Ctrl+C (`SIGINT`, `SIGTERM`, `SIGHUP`) prints the summary and exits with status 130. When the next stage exits, even while no line comes, it prints the summary and exits with status 1.
 
 ## `vpipe-view`
 
@@ -323,7 +324,7 @@ ffmpeg -ss 4.2 -i run.mp4 -frames:v 1 event.jpg
 
 The recording starts at the first frame `vpipe-view` gets: the source's first one, whose `pts_ns` is 0, unless a stage before it dropped that frame.
 
-**Exit.** At the end of `stdin` it lets each child finish (`ffplay -autoexit` closes its window after the last frame) and exits with status 0. Closing the window is not an error: the lines keep going through, without a window. It exits with status 1 if `ffplay` or `ffmpeg` can't start or fails (no display, a bad option, ...): the lines go through anyway, since later stages must release their slots. When the next stage exits, it stops with status 1.
+**Exit.** At the end of `stdin` it lets each child finish (`ffplay -autoexit` closes its window after the last frame) and exits with status 0. Closing the window is not an error: the lines keep going through, without a window. It exits with status 1 if `ffplay` or `ffmpeg` can't start or fails (no display, a bad option, ...): the lines go through anyway, since later stages must release their slots. When the next stage exits, even while no line comes, it stops at once with status 1: the window closes, and a recording ends with the frames it got.
 
 ## `vpipe-top`
 

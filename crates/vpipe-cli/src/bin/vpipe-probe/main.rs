@@ -11,6 +11,7 @@ use std::process::ExitCode;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use vpipe_cli::pipe::{exit_for_closed_stdout, watch_stdout};
 
 #[derive(Parser, Debug)]
 #[command(
@@ -332,6 +333,14 @@ fn pass_through(stats: &Mutex<Stats>, prefix: &Prefix) -> io::Result<()> {
     Ok(())
 }
 
+/// The next stage is gone: the message, then the summary, and exit with status 1
+fn closed_stdout(stats: &Mutex<Stats>, prefix: &Prefix) -> ! {
+    exit_for_closed_stdout(|| {
+        log(prefix, "stdout closed by the next stage, stopping");
+        print_summary(stats, prefix);
+    })
+}
+
 fn run(args: Args) -> Result<ExitCode> {
     let prefix = Prefix::new(args.name.as_deref(), use_color());
     let stats = Arc::new(Mutex::new(Stats::new(Instant::now())));
@@ -345,6 +354,11 @@ fn run(args: Args) -> Result<ExitCode> {
     })
     .context("failed to install the signal handler")?;
 
+    // The next stage exited, found by the watch, even while no line comes, or by a
+    // failed write
+    let (watch_stats, watch_prefix) = (Arc::clone(&stats), prefix.clone());
+    watch_stdout(move || closed_stdout(&watch_stats, &watch_prefix));
+
     let (reporter_stats, reporter_prefix) = (Arc::clone(&stats), prefix.clone());
     thread::spawn(move || report_every(&reporter_stats, args.interval, &reporter_prefix));
 
@@ -354,11 +368,7 @@ fn run(args: Args) -> Result<ExitCode> {
             print_summary(&stats, &prefix);
             Ok(ExitCode::SUCCESS)
         }
-        Err(e) if e.kind() == ErrorKind::BrokenPipe => {
-            log(&prefix, "stdout closed by the next stage, stopping");
-            print_summary(&stats, &prefix);
-            Ok(ExitCode::FAILURE)
-        }
+        Err(e) if e.kind() == ErrorKind::BrokenPipe => closed_stdout(&stats, &prefix),
         Err(e) => {
             print_summary(&stats, &prefix);
             Err(e).context("failed to pass the lines through")

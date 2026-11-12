@@ -2,12 +2,14 @@ import argparse
 import io
 import os
 import select
+import stat
 import sys
 import threading
+import time
 import traceback
 from collections import deque
 from collections.abc import Sequence
-from typing import Any, BinaryIO, Literal, NamedTuple, TypeVar, get_args
+from typing import Any, BinaryIO, Literal, NamedTuple, NoReturn, TypeVar, get_args
 
 import numpy as np
 import numpy.typing as npt
@@ -23,11 +25,16 @@ P = TypeVar("P", bound="VPipePlugin")
 
 # The pipe, once _protect_stdout() has moved it off fd 1
 _pipe_fd: int | None = None
+# How often the next stage is checked for, in seconds
+_WATCH_EVERY = 0.05
+# Taken by the first thread to find the next stage gone: the watch, or a failed write
+_exiting = threading.Lock()
 
 
-def _protect_stdout() -> int:
+def _protect_stdout(name: str) -> int:
     """Protects the JSONL pipe: moves it to a private descriptor, and points fd 1
     at stderr, so that every print() and every library's output goes to stderr.
+    Then watches the pipe, to stop the plugin `name` once the next stage is gone.
 
     Returns the pipe's descriptor. Calling it again returns the same one.
     """
@@ -40,7 +47,58 @@ def _protect_stdout() -> int:
         # what's printed shows up in order with the logs
         if isinstance(sys.stdout, io.TextIOWrapper):
             sys.stdout.reconfigure(line_buffering=True)
+        threading.Thread(
+            target=_watch_stdout, args=(_pipe_fd, name), name="vpipe-watch", daemon=True
+        ).start()
     return _pipe_fd
+
+
+def _reader_closed(fd: int) -> bool:
+    """True when `fd` is the write end of a pipe or a FIFO whose read end is closed.
+    Always false for other files (a terminal, a regular file). The checks of
+    `reader_closed` in crates/vpipe-cli/src/pipe.rs."""
+    # A pipe whose reader exited reports POLLERR (Linux) or POLLHUP (macOS). macOS
+    # only reports it when POLLOUT is requested, and never for a FIFO
+    poll = select.poll()
+    poll.register(fd, select.POLLOUT)
+    if any(events & (select.POLLERR | select.POLLHUP) for _, events in poll.poll(0)):
+        return True
+    if sys.platform != "darwin" or not stat.S_ISFIFO(os.fstat(fd).st_mode):
+        return False
+    # On macOS, a write of no bytes to a FIFO fails with EPIPE once its reader exited
+    # (Python ignores SIGPIPE). Linux returns 0 without looking at the reader
+    try:
+        os.write(fd, b"")
+    except BrokenPipeError:
+        return True
+    return False
+
+
+def _watch_stdout(fd: int, name: str) -> None:
+    """Stops the plugin once the next stage is gone, even while it builds its model
+    or waits for a line, rather than at its next write: the slots that the next stage
+    held are lost with it, and the source may be waiting for them, so no line would
+    come to write. Checks every 50 ms, and never stops a plugin whose stdout isn't a
+    pipe or a FIFO."""
+    while not _reader_closed(fd):
+        time.sleep(_WATCH_EVERY)
+    _exit_for_closed_stdout(name)
+
+
+def _exit_for_closed_stdout(name: str) -> NoReturn:
+    """The next stage is gone: says so, then exits with status 1 at once, like a
+    Unix filter killed by SIGPIPE, since its lines and what `finish()` would emit
+    have nowhere to go. The watch and a failed write can find out at the same time:
+    only the first one reports, and the other waits for it to exit."""
+    if not _exiting.acquire(blocking=False):
+        while True:
+            time.sleep(1)
+    print(
+        f"{name}: stdout closed by the next stage, stopping",
+        file=sys.stderr,
+        flush=True,
+    )
+    os._exit(1)
 
 
 class VPipePlugin:
@@ -146,7 +204,7 @@ class VPipePlugin:
         # protected, so that what the plugin prints while it builds (a library
         # loading or compiling a model, say) can't reach the pipe
         args = cls._parse_args(argv)
-        _protect_stdout()
+        _protect_stdout(cls.__name__)
         try:
             plugin = cls._build(args)
         except KeyboardInterrupt:
@@ -217,12 +275,13 @@ class VPipePlugin:
         """Processes the JSONL lines of stdin until EOF, then calls `finish()`.
 
         Exits with status 1 if any line or `finish()` failed (see `on_error`).
-        Ctrl+C exits with status 130, and a closed stdout (the next stage exited)
-        with status 1, both without a traceback.
+        Ctrl+C exits with status 130, without a traceback. When the next stage
+        exits, the plugin stops at once with status 1, even while it waits for a
+        line: see `_watch_stdout`.
         """
         if _reads_meta(type(self)) and self.on_error == "drop":
             raise ValueError(f"{type(self).__name__}: {_NO_DROP}")
-        real_stdout_fd = _protect_stdout()
+        real_stdout_fd = _protect_stdout(type(self).__name__)
         pipe_out = os.fdopen(real_stdout_fd, "wb")
 
         try:
@@ -239,11 +298,7 @@ class VPipePlugin:
         except KeyboardInterrupt:
             sys.exit(130)
         except BrokenPipeError:
-            self._log("stdout closed by the next stage, stopping")
-            # The writer flushes what's left of its buffer at exit: send it to
-            # /dev/null instead of the broken pipe, which would raise again
-            os.dup2(os.open(os.devnull, os.O_WRONLY), real_stdout_fd)
-            sys.exit(1)
+            _exit_for_closed_stdout(type(self).__name__)
 
     def _process_lines(self, pipe_out: BinaryIO) -> None:
         with self._out_lock:

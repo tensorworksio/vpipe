@@ -155,7 +155,7 @@ Keep each file to one theme: a test goes in the file of the stage or module it i
 ### Adding a CLI binary
 
 1. Create `crates/vpipe-cli/src/bin/vpipe-<name>/main.rs`: one folder per binary, with the modules only it uses next to `main.rs` (like `vpipe-source/ffmpeg.rs`). Cargo detects it automatically. Code shared by several binaries goes in the crate's library (`src/lib.rs`).
-2. Read JSONL from `stdin`, write JSONL to `stdout`, log with `eprintln!`.
+2. Read JSONL from `stdin`, write JSONL to `stdout`, log with `eprintln!`. Call `vpipe_cli::pipe::watch_stdout` first, so it stops as soon as the next stage exits, even while it waits for a line (rule 7 of [the CLI README](./crates/vpipe-cli/README.md#rules-every-stage-must-follow)).
 3. Cache arenas in a `HashMap<String, ShmArena>` keyed by `shm_name`, like `vpipe-sink` does.
 4. Document it in `crates/vpipe-cli/README.md` and in the tools table of the root `README.md`.
 

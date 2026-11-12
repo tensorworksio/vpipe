@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::ShmGuard;
+use common::{wait_at_most, ShmGuard};
 use libvpipe_shm::ShmArena;
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Read};
@@ -430,6 +430,30 @@ fn stops_and_cleans_up_when_downstream_exits() {
     assert!(source.wait().unwrap().success(), "{stderr}");
     assert!(stderr.contains("downstream exited"), "{stderr}");
     assert!(stderr.contains("still held"), "{stderr}");
+    assert!(!shm.path().exists(), "the arena must be removed");
+}
+
+#[test]
+fn stops_when_downstream_exits_while_no_frame_comes() {
+    require_ffmpeg!();
+    let shm = ShmGuard::new("source_downstream_exit_still");
+    // A still camera: ffmpeg decodes 25 frames a second, but the image changes every
+    // 5 s, and mpdecimate drops its copies
+    let still = "testsrc2=size=64x48:rate=0.2,fps=25";
+    let mut source = spawn_source(
+        &shm,
+        &["--lavfi", still, "--realtime", "--vf", "mpdecimate"],
+    );
+    let mut downstream = Downstream::new(&mut source);
+    let frame = downstream.next().unwrap();
+    downstream.release(&frame);
+    drop(downstream);
+
+    // Long before the next image, which a write would need to find out
+    let status = wait_at_most(&mut source, Duration::from_secs(3));
+    let stderr = stderr_of(&mut source);
+    assert!(status.success(), "{stderr}");
+    assert_eq!(stderr.matches("downstream exited").count(), 1, "{stderr}");
     assert!(!shm.path().exists(), "the arena must be removed");
 }
 

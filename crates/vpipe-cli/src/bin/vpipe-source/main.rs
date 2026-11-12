@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use vpipe_cli::pipe::reader_closed;
+use vpipe_cli::pipe::{reader_closed, watch_stdout};
 
 const CHANNELS: u32 = 3;
 
@@ -40,17 +40,37 @@ fn stopping() -> bool {
     STOP.load(Ordering::SeqCst)
 }
 
-fn on_signal() {
+/// Stops decoding, then drains and cleans up. Sends `signal` to ffmpeg, which
+/// unblocks the frame read: ffmpeg exits, the pipe reaches EOF. False if it was
+/// already stopping.
+fn stop(signal: libc::c_int) -> bool {
     if STOP.swap(true, Ordering::SeqCst) {
-        ABORT.store(true, Ordering::SeqCst);
-        eprintln!("vpipe-source: second signal, skipping the drain");
-        return;
+        return false;
     }
-    eprintln!("vpipe-source: stopping");
-    // Unblocks the frame read: ffmpeg exits, the pipe reaches EOF
     let pid = FFMPEG_PID.load(Ordering::SeqCst);
     if pid > 0 {
-        unsafe { libc::kill(pid, libc::SIGTERM) };
+        unsafe { libc::kill(pid, signal) };
+    }
+    true
+}
+
+fn on_signal() {
+    // ffmpeg stops cleanly, like on a Ctrl+C of its own
+    if stop(libc::SIGTERM) {
+        eprintln!("vpipe-source: stopping");
+    } else {
+        ABORT.store(true, Ordering::SeqCst);
+        eprintln!("vpipe-source: second signal, skipping the drain");
+    }
+}
+
+/// Downstream exited, found by the stdout watch, a failed write or a slot wait. Said
+/// once, and not after a signal: a frame read before the watch stopped ffmpeg can
+/// still meet the closed pipe. Nobody wants ffmpeg's frames any more: it's killed, so
+/// that it doesn't report the pipe we close while it ends.
+fn on_downstream_exit() {
+    if stop(libc::SIGKILL) {
+        eprintln!("vpipe-source: downstream exited, stopping");
     }
 }
 
@@ -411,9 +431,7 @@ fn stream(
             },
         };
         let Some(slot) = acquired else {
-            if !stopping() {
-                eprintln!("vpipe-source: downstream exited, stopping");
-            }
+            on_downstream_exit();
             break;
         };
         // We own the slot: it was just acquired and isn't published yet
@@ -426,10 +444,13 @@ fn stream(
                 break;
             }
             ReadResult::Truncated(n) => {
-                eprintln!(
-                    "vpipe-source: ffmpeg stopped in the middle of a frame ({} bytes)",
-                    n
-                );
+                // Unless we stopped it ourselves
+                if !stopping() {
+                    eprintln!(
+                        "vpipe-source: ffmpeg stopped in the middle of a frame ({} bytes)",
+                        n
+                    );
+                }
                 arena.release_slot(slot)?;
                 stats.input_ended = true;
                 break;
@@ -469,7 +490,7 @@ fn stream(
             // The line never reached downstream: the slot is still ours to release
             arena.release_slot(slot)?;
             if e.kind() == ErrorKind::BrokenPipe {
-                eprintln!("vpipe-source: downstream exited, stopping");
+                on_downstream_exit();
                 break;
             }
             return Err(e).context("failed to write to stdout");
@@ -517,6 +538,8 @@ fn drain(arena: &ShmArena, timeout: Duration) {
 
 fn run(args: Args) -> Result<()> {
     ctrlc::set_handler(on_signal).context("failed to install the signal handler")?;
+    // Downstream exited, even while no frame comes (a still camera, behind mpdecimate)
+    watch_stdout(on_downstream_exit);
     let input = args.input.into_input();
     let mut opts = DecodeOptions {
         size: args.width.zip(args.height),
