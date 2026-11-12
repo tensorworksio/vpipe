@@ -215,6 +215,17 @@ fn stops_when_the_next_stage_exits() {
 }
 
 #[test]
+fn stops_when_the_next_stage_exits_while_no_line_comes() {
+    let (status, stderr) = common::run_with_closed_stdout(env!("CARGO_BIN_EXE_vpipe-probe"));
+    assert_eq!(status.code(), Some(1));
+    assert_eq!(
+        stderr,
+        "vpipe-probe: stdout closed by the next stage, stopping\n\
+         vpipe-probe: 0 line(s), 0 dropped\n"
+    );
+}
+
+#[test]
 fn prints_the_summary_on_ctrl_c() {
     let mut child = spawn_probe(&["--name", "live"]);
     let mut stdin = child.stdin.take().unwrap();

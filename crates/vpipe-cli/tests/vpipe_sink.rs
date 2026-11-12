@@ -202,3 +202,13 @@ fn reports_a_double_free_and_keeps_going() {
     assert_eq!(arena.ref_count(0).unwrap(), 0);
     assert_eq!(arena.ref_count(1).unwrap(), 0);
 }
+
+#[test]
+fn stops_when_the_next_stage_exits_while_no_line_comes() {
+    let (status, stderr) = common::run_with_closed_stdout(env!("CARGO_BIN_EXE_vpipe-sink"));
+    assert_eq!(status.code(), Some(1));
+    assert_eq!(
+        stderr,
+        "vpipe-sink: stdout closed by the next stage, stopping\n"
+    );
+}

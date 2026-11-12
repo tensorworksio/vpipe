@@ -4,6 +4,7 @@ use serde_json::Value;
 use std::collections::hash_map::{Entry, HashMap};
 use std::io::{self, BufRead, Write};
 use std::process::ExitCode;
+use vpipe_cli::pipe::{exit_for_closed_stdout, watch_stdout};
 use vpipe_cli::protocol::SlotRef;
 
 /// Releases the slot described by a line's `memory` object
@@ -63,12 +64,26 @@ fn run() -> Result<usize> {
     Ok(failed)
 }
 
+fn closed_stdout() -> ! {
+    exit_for_closed_stdout(|| eprintln!("vpipe-sink: stdout closed by the next stage, stopping"))
+}
+
 fn main() -> ExitCode {
+    // The next stage exited, found by the watch, even while no line comes (the lines
+    // left in stdin hold their slots, and the stages before may be waiting for them),
+    // or by a failed write
+    watch_stdout(|| closed_stdout());
     match run() {
         Ok(0) => ExitCode::SUCCESS,
         Ok(failed) => {
             eprintln!("vpipe-sink: {} line(s) failed", failed);
             ExitCode::FAILURE
+        }
+        Err(e)
+            if e.downcast_ref::<io::Error>().map(io::Error::kind)
+                == Some(io::ErrorKind::BrokenPipe) =>
+        {
+            closed_stdout()
         }
         Err(e) => {
             eprintln!("vpipe-sink: {:#}", e);

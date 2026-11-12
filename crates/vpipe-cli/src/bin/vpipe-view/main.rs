@@ -13,6 +13,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::io::{self, BufRead, ErrorKind, Write};
 use std::process::ExitCode;
+use vpipe_cli::pipe::{exit_for_closed_stdout, watch_stdout};
 use vpipe_cli::protocol::{self, Memory};
 
 #[derive(Parser, Debug)]
@@ -215,9 +216,16 @@ fn run(args: Args) -> Result<ExitCode> {
         },
         None => Mode::Show,
     };
+    // The next stage exited, found by the watch, even while no line comes, or by a
+    // failed write. The windows and recordings see EOF when the process exits: ffplay
+    // closes, ffmpeg finishes its file
+    watch_stdout(|| closed_stdout());
     let mut views = Views::new();
     let mut invalid = Invalid::default();
     let result = pass_through(&mut views, &mode, &mut invalid);
+    if matches!(&result, Err(e) if e.kind() == ErrorKind::BrokenPipe) {
+        closed_stdout();
+    }
     if invalid.0 > 0 {
         log(&format!("{} invalid detection(s) not drawn", invalid.0));
     }
@@ -243,12 +251,12 @@ fn run(args: Args) -> Result<ExitCode> {
         } else {
             ExitCode::SUCCESS
         }),
-        Err(e) if e.kind() == ErrorKind::BrokenPipe => {
-            log("stdout closed by the next stage, stopping");
-            Ok(ExitCode::FAILURE)
-        }
         Err(e) => Err(e).context("failed to pass the lines through"),
     }
+}
+
+fn closed_stdout() -> ! {
+    exit_for_closed_stdout(|| log("stdout closed by the next stage, stopping"))
 }
 
 fn main() -> ExitCode {

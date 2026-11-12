@@ -1,5 +1,44 @@
 //! Checks on the pipes that connect the stages.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::Duration;
+
+/// How often `watch_stdout` checks that the next stage is still there
+const WATCH_EVERY: Duration = Duration::from_millis(50);
+
+/// Calls `on_closed` once the process reading stdout has exited, from a thread that
+/// checks every 50 ms. The stage then stops at once, even while it waits for a line,
+/// a free slot or a frame of a still camera, instead of at its next write: the slots
+/// that the next stage held are lost with it, and the source may be waiting for them,
+/// so no line would come to write. Never called when stdout isn't a pipe or a FIFO.
+pub fn watch_stdout(on_closed: impl FnOnce() + Send + 'static) {
+    watch(libc::STDOUT_FILENO, on_closed);
+}
+
+/// Stops a stage whose next stage is gone: `report` says so, then the process exits
+/// with status 1. The watch and a failed write can find out at the same time: only the
+/// first one reports, and the other waits for it to exit.
+pub fn exit_for_closed_stdout(report: impl FnOnce()) -> ! {
+    static EXITING: AtomicBool = AtomicBool::new(false);
+    if EXITING.swap(true, Ordering::SeqCst) {
+        loop {
+            thread::park();
+        }
+    }
+    report();
+    std::process::exit(1);
+}
+
+fn watch(fd: libc::c_int, on_closed: impl FnOnce() + Send + 'static) {
+    thread::spawn(move || {
+        while !reader_closed(fd) {
+            thread::sleep(WATCH_EVERY);
+        }
+        on_closed();
+    });
+}
+
 /// True when `fd` is the write end of a pipe or a FIFO whose read end is closed.
 /// Always false for other files (a terminal, a regular file).
 pub fn reader_closed(fd: libc::c_int) -> bool {
@@ -61,6 +100,21 @@ mod tests {
         assert!(!reader_closed(write_end));
         unsafe { libc::close(read_end) };
         assert!(reader_closed(write_end));
+        unsafe { libc::close(write_end) };
+    }
+
+    #[test]
+    fn watch_calls_back_once_the_reader_exits() {
+        let mut fds = [0; 2];
+        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        let [read_end, write_end] = fds;
+        let (closed, on_closed) = std::sync::mpsc::channel();
+        watch(write_end, move || closed.send(()).unwrap());
+        // Not while the reader is there
+        assert!(on_closed.recv_timeout(Duration::from_millis(200)).is_err());
+
+        unsafe { libc::close(read_end) };
+        on_closed.recv_timeout(Duration::from_secs(10)).unwrap();
         unsafe { libc::close(write_end) };
     }
 

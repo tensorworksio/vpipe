@@ -409,3 +409,13 @@ fn ffplay_shows_the_frames() {
     assert!(output.status.success(), "{}", stderr(&output));
     assert_eq!(String::from_utf8_lossy(&output.stdout), lines_of(&lines));
 }
+
+#[test]
+fn stops_when_the_next_stage_exits_while_no_line_comes() {
+    let (status, stderr) = common::run_with_closed_stdout(env!("CARGO_BIN_EXE_vpipe-view"));
+    assert_eq!(status.code(), Some(1));
+    assert_eq!(
+        stderr,
+        "vpipe-view: stdout closed by the next stage, stopping\n"
+    );
+}

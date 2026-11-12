@@ -1,4 +1,5 @@
-"""VPipePlugin.run(): the JSONL loop, a clean stdout, dropped frames, and stopping.
+"""VPipePlugin.run(): the JSONL loop, a clean stdout, dropped frames, and stopping,
+also when the next stage exits.
 
 run() redirects file descriptor 1, which would break pytest's own capture: the
 plugins run in a subprocess.
@@ -8,8 +9,11 @@ import os
 import signal
 import subprocess
 import sys
+from pathlib import Path
 
 import orjson
+
+from vpipe.plugin import _reader_closed
 
 from conftest import Arena, acquire
 
@@ -164,3 +168,85 @@ def test_a_closed_stdout_exits_without_a_traceback(arena: Arena) -> None:
     assert b"stdout closed by the next stage" in result.stderr
     assert b"Traceback" not in result.stderr, result.stderr.decode()
     assert b"Exception ignored" not in result.stderr, result.stderr.decode()
+
+
+def _run_with_closed_stdout(script: str) -> tuple[int, bytes]:
+    """Runs `script` as a stage whose next stage exits while no line comes: its stdin
+    stays open without a line, and the read end of its stdout is closed at once.
+    Returns its exit status and stderr."""
+    read_end, write_end = os.pipe()
+    proc = subprocess.Popen(
+        [sys.executable, "-c", script],
+        stdin=subprocess.PIPE,
+        stdout=write_end,
+        stderr=subprocess.PIPE,
+    )
+    os.close(write_end)
+    os.close(read_end)
+    assert proc.stdin is not None and proc.stderr is not None
+    try:
+        # Without the watch, it would wait for a line forever
+        returncode = proc.wait(timeout=30)
+    finally:
+        proc.kill()
+        proc.wait()
+        proc.stdin.close()
+    stderr = proc.stderr.read()
+    proc.stderr.close()
+    return returncode, stderr
+
+
+def test_a_closed_stdout_stops_the_plugin_while_no_line_comes() -> None:
+    returncode, stderr = _run_with_closed_stdout(ECHO_SCRIPT)
+
+    assert returncode == 1
+    assert stderr == b"VPipePlugin: stdout closed by the next stage, stopping\n"
+
+
+BUILDING_SCRIPT = """
+import time
+from vpipe import VPipePlugin
+
+class SlowPlugin(VPipePlugin):
+    def __init__(self):
+        super().__init__()
+        time.sleep(600)  # compiling a model
+
+SlowPlugin.main([])
+"""
+
+
+def test_a_closed_stdout_stops_the_plugin_while_it_builds() -> None:
+    returncode, stderr = _run_with_closed_stdout(BUILDING_SCRIPT)
+
+    assert returncode == 1
+    assert stderr == b"SlowPlugin: stdout closed by the next stage, stopping\n"
+
+
+def test_reader_closed_detects_a_widowed_pipe() -> None:
+    read_end, write_end = os.pipe()
+    try:
+        assert not _reader_closed(write_end)
+        os.close(read_end)
+        assert _reader_closed(write_end)
+    finally:
+        os.close(write_end)
+
+
+def test_reader_closed_detects_a_widowed_fifo(tmp_path: Path) -> None:
+    # macOS reports no POLLHUP on a FIFO, unlike on a pipe
+    path = tmp_path / "fifo"
+    os.mkfifo(path)
+    read_end = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    write_end = os.open(path, os.O_WRONLY)
+    try:
+        assert not _reader_closed(write_end)
+        os.close(read_end)
+        assert _reader_closed(write_end)
+    finally:
+        os.close(write_end)
+
+
+def test_reader_closed_is_false_for_a_regular_file() -> None:
+    with open(__file__, "rb") as file:
+        assert not _reader_closed(file.fileno())
