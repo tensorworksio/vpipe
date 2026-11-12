@@ -1,0 +1,11 @@
+# The counting line of paris.mp4, for vpipe-count: across the avenue, from its left
+# edge to its right one. Its points are relative to the frame, so it fits any
+# resolution of the video.
+#
+# Drawn from left to right, its "in" side is below it: the cars that come toward the
+# camera, on the left, cross it "in", and the cars that drive away, on the right,
+# cross it "out".
+
+[[line]]
+name = "count"
+points = [[0, 0.95], [1, 0.8]]

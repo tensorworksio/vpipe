@@ -1,6 +1,6 @@
 # `vpipe-count` — Counting objects across lines and in zones
 
-Counts the tracked objects that cross the lines, and enter and leave the zones, of a TOML file, by class. Put it after [`vpipe-track`](../vpipe-track/README.md), usually after `vpipe-sink`:
+Counts the tracked objects that cross the lines, and enter and leave the zones, of a TOML file, by class. Put it after [`vpipe-track`](../vpipe-track/README.md), usually after `vpipe-sink`. The [car counting example](../../examples/car-counting/README.md) counts the cars of a street with it:
 
 ```bash
 vpipe-source --video street.mp4 \

@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Counts the vehicles of a video file or a webcam that cross the line of cars.toml,
+# shows them in a window, and prints one JSON line per vehicle counted, with the
+# totals so far. Run ./get-models.sh first.
+#
+#   ./count.sh paris.mp4
+#   PLACES=webcam.toml ./count.sh /dev/video0    # a webcam (Linux; 0 on macOS)
+#   ./count.sh paris.mp4 --out cars.mp4 -- -c:v libx264 -pix_fmt yuv420p
+#
+# PLACES is the file of lines and zones to count on (cars.toml by default). The
+# options after the input go to vpipe-view: --out records the frames instead of
+# showing them.
+set -euo pipefail
+
+input=${1:?usage: count.sh VIDEO|DEVICE [vpipe-view options]}
+shift
+here=$(cd "$(dirname "$0")" && pwd)
+places=${PLACES:-$here/cars.toml}
+case $input in
+  /dev/video* | [0-9]) source_args=(--device "$input") ;;
+  *) source_args=(--video "$input") ;;
+esac
+
+vpipe-source "${source_args[@]}" \
+  | vpipe-detect --onnx yolo26n.onnx --conf 0.1 --classes car,truck,bus,motorcycle \
+  | vpipe-track \
+  | vpipe-view ${1+"$@"} \
+  | vpipe-sink \
+  | vpipe-count "$places" \
+  | jq -c --unbuffered '.counts as $counts | ((.pts_ns // 0) / 1e9) as $at
+      | .detections[] | select(.counted) | . as $vehicle | .counted[]
+      | {at_s: $at, track_id: $vehicle.track_id, class: $vehicle.class}
+        + . + {totals: $counts[.line // .zone]}'
