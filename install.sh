@@ -439,7 +439,9 @@ install_plugins() {
         run uv tool uninstall vpipe
     fi
     # vpipe comes from this checkout, as a wheel built once, for the Python that the
-    # plugins' environments get (a plugin of the user's takes vpipe from Git instead)
+    # plugins' environments get (a plugin of the user's takes vpipe from Git instead).
+    # Each plugin is rebuilt too: uv would reuse the wheel it cached at the first
+    # install, since it rebuilds a folder only when its pyproject.toml changes
     local python wheels name
     python=$(cd "$REPO" && uv python find --show-version) || die "uv found no Python for vpipe: run uv python install"
     wheels=$(mktemp -d)
@@ -447,7 +449,7 @@ install_plugins() {
     for name in $(plugin_names); do
         run env UV_TOOL_BIN_DIR="$BIN_DIR" uv tool install --force --python "$python" \
             --no-sources-package vpipe --with "$wheels"/vpipe-*.whl --reinstall-package vpipe \
-            "$REPO/plugins/$name"
+            --reinstall-package "$name" "$REPO/plugins/$name"
     done
     rm -rf "$wheels"
     echo "Installed $(plugin_names | tr '\n' ' ')into $BIN_DIR."
