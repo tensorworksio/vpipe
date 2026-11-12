@@ -44,3 +44,6 @@ htmlcov/
 
 # test data
 data/
+
+# Graphify
+graphify-out/
