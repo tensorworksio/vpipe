@@ -154,7 +154,7 @@ A network camera works the same way with `--rtsp rtsp://HOST/STREAM`. Tinygrad p
 > [!WARNING]
 > Filters that drop lines (`jq select`, `grep`) go **after** `vpipe-sink`: a line dropped before it never frees its slot.
 
-**4. Read license plates:** [`examples/alpr`](./examples/alpr/README.md) downloads a plate detector and a plate OCR, then reads the plates of a video or a webcam with `vpipe-detect`, `vpipe-track` and `vpipe-ocr`.
+**4. Read license plates:** [`examples/alpr`](./examples/alpr/README.md) downloads a plate detector and a plate OCR, then reads the plates of the vehicles of a video or a webcam with `vpipe-detect`, `vpipe-track` and `vpipe-ocr`. `vpipe-track --attach` gives each plate the track of its vehicle, so the example prints each vehicle with its plate.
 
 ---
 
