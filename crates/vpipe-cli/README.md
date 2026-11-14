@@ -300,7 +300,7 @@ It draws a box per entry of `detections`, with a `class score` label (`class #tr
 ... | vpipe-view --draw line:0,0.95:1,0.8:count --draw poly:0.1,0.1:0.5,0.1:0.3,0.4:gate | vpipe-sink
 ```
 
-It is geometry only: `vpipe-view` gives the shapes no meaning, and knows nothing of the file they come from. A script that has a file of lines and zones of its own prints these options for it.
+It is geometry only: `vpipe-view` gives the shapes no meaning, and knows nothing of the file they come from. The [car-counting example](../../examples/car-counting/README.md)'s script prints these options for its own file of lines and zones.
 
 ```mermaid
 flowchart TD
