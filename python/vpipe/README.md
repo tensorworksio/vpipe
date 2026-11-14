@@ -210,7 +210,7 @@ To try an idea in vpipe's development environment (`./install.sh --dev`), a plug
 
 ### Plugins that read only the JSON (`process_meta`)
 
-A tracker, a counter or an LLM reads only the lines, not the pixels. Override `process_meta(meta)` instead of `process_frame`: the SDK then maps no arena and releases no slot, so the plugin goes **anywhere** in a pipeline, before `vpipe-sink` or after it. After it, the slots are free and the source may have removed its arena, which a plugin that reads the frames can't live with. This one adds the number of detections of each class to each line, and writes the totals at the end:
+Some plugins work during the frame lifecycle, between `vpipe-source` and `vpipe-sink`, without reading the pixels: a tracker reads only the boxes of the lines. Such a plugin overrides `process_meta(meta)` instead of `process_frame`: the SDK then maps no arena and releases no slot, and the plugin costs nothing per frame beyond its own work. What consumes the finished stream after `vpipe-sink` (counting, alerts, MQTT) isn't a plugin: it is `jq` or a script of your own, reading the lines that the sink echoes (see the [examples](../../examples)). This one adds the number of detections of each class to each line, and writes the totals at the end:
 
 ```python
 from collections import Counter
@@ -237,15 +237,15 @@ class ClassesPlugin(VPipePlugin):
 ```
 
 ```bash
-vpipe-source --video street.mp4 | vpipe-detect --onnx yolo26n.onnx | vpipe-sink \
-  | vpipe-classes | jq -c '.classes // .totals'
+vpipe-source --video street.mp4 | vpipe-detect --onnx yolo26n.onnx | vpipe-classes \
+  | vpipe-sink | jq -c '.classes // .totals'
 ```
 
 | | |
 | :--- | :--- |
-| **`meta`** | Any JSON object: the line of a frame, with or without its slot, or a line that another plugin wrote, such as an alert. The SDK doesn't check it. Keep every field you don't know. |
+| **`meta`** | Any JSON object: the line of a frame, with or without its slot, or a line that another plugin wrote with `emit`. The SDK doesn't check it. Keep every field you don't know. |
 | **return** | The enriched `meta`, always. The plugin can't tell whether `vpipe-sink` already released the line's slot, so it can't drop the line: returning `None` is an error, and `--on-error drop` isn't offered. Filter after `vpipe-sink`, with `jq 'select(...)'`. |
-| **`emit(meta)`** | Writes a line of the plugin's own, at once: an alert, a summary. It works from any thread while `run()` runs, for a worker that answers later. Called from `process_meta`, the line comes before the one being processed. Plugins that override `process_frame` have it too. |
+| **`emit(meta)`** | Writes a line of the plugin's own, at once: a summary, a result that arrives late. It works from any thread while `run()` runs, for a worker that answers later. Called from `process_meta`, the line comes before the one being processed. Plugins that override `process_frame` have it too. |
 | **`finish()`** | Called at the end of the input, after the last line, while `emit` still works: write a summary, wait for a worker. If it raises, the plugin exits with status 1. Plugins that override `process_frame` have it too. |
 | **stale frames** | Not skipped: without the pixels, a stale line costs nothing to pass on. |
 

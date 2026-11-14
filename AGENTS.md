@@ -30,7 +30,7 @@ This file defines the architecture rules, tooling, formatting, typing and testin
 
 | Plane | Channel | Rule |
 | :--- | :--- | :--- |
-| **Control** | `stdin` / `stdout` | **JSONL only**: exactly one valid JSON object per line, ending with `\n`. Nothing else ever goes to `stdout`. All logs, warnings and progress output go to `stderr`. |
+| **Control** | `stdin` / `stdout` | **JSONL only**: exactly one valid JSON object per line, ending with `\n`. Nothing else ever goes to `stdout`. All logs, warnings and progress output go to `stderr`. After `vpipe-sink`, the stream is read by post-sink consumers (`jq`, the examples' scripts), which are not stages (§2.6). |
 | **Data** | Shared memory: `/dev/shm` on Linux, `$TMPDIR` on macOS (`shm_dir()`) | Frames live in the ring buffer managed by `libvpipe-shm`: 64-byte slot headers with an atomic `ref_count` (`AtomicU32`), followed by raw pixels. |
 
 ### 2.2 Zero copy
@@ -50,11 +50,18 @@ This file defines the architecture rules, tooling, formatting, typing and testin
 - The binary layout (`SlotHeader`, slot stride) and the atomics exist **only** in `crates/libvpipe-shm`. Python and CLI code call it. They never reimplement offsets or atomic operations.
 - Where arenas live is decided **only** by `shm_dir()` / `shm_path()` in `crates/libvpipe-shm` (exported as `vpipe.shm_dir()` / `vpipe.shm_path()`). Never hard-code `/dev/shm`.
 - Stages must keep every JSON field they don't recognize.
+- A format becomes a protocol only when two in-repo components must agree on it. A format local to an example (a TOML of lines and zones) is read by the example's own script, which bridges it to the stages' flags. CLI flags carry numbers (points, sizes), not domain concepts.
 
 ### 2.5 Deep learning
 
 - Every model is a standard **ONNX** file.
 - Inference runs through **Tinygrad** (`tinygrad.nn.onnx.OnnxRunner` + `@TinyJit`), so plugins stay portable across CUDA, Metal, AMD, OpenCL and CPU.
+
+### 2.6 Scope: the frame lifecycle
+
+- An official stage (a binary of `vpipe-cli`, a plugin of `plugins/`) works **during the frame lifecycle**: between `vpipe-source` and `vpipe-sink`, while the slots live. It reads the pixels (`process_frame`), or the JSON of the frames being processed (`process_meta`, like `vpipe-track`).
+- What consumes the finished stream after `vpipe-sink` (counting, rules, alerts, MQTT) is out of scope: at most an **example** in `examples/`, as `jq` recipes or a small script. The sink echoes every field, so nothing but the pixels is lost after it.
+- **Plugin or example?** A task that happens during the frame lifecycle, before `vpipe-sink`, is a **plugin** (or a binary). A task that processes the JSONL after `vpipe-sink` is an **example**: scripts and `jq` recipes in `examples/<use-case>/`, never a plugin or a member of the uv workspace.
 
 ---
 
@@ -174,10 +181,10 @@ Keep each file to one theme: a test goes in the file of the stage or module it i
 
 ### Adding a Python plugin
 
-Users write their plugins as projects of their own, following [Writing a plugin](./python/vpipe/README.md#writing-a-plugin), with no fork of vpipe. An official plugin is built the same way, so that the guide and the plugins stay aligned:
+Users write their plugins as projects of their own, following [Writing a plugin](./python/vpipe/README.md#writing-a-plugin), with no fork of vpipe. An official plugin is built the same way, so that the guide and the plugins stay aligned. It must work during the frame lifecycle (§2.6): a task that only reads the JSONL after `vpipe-sink` is an example instead.
 
 1. Create the project `plugins/vpipe-<name>/` with the guide's layout: `pyproject.toml` (the command in `[project.scripts]`, and `vpipe = { workspace = true }` in `[tool.uv.sources]` instead of Git), `README.md` for the command, `src/vpipe_<name>/` (the plugin class in `__init__.py`, `__main__.py` to run it, the modules only it uses) and `tests/`. Add it to the `dev` group and the `[tool.uv.sources]` of the root `pyproject.toml`, so `uv sync --dev` installs it, and to the tables of `plugins/README.md` and of the root `README.md`. `./install.sh --plugins` finds it by itself.
-2. Subclass `vpipe.VPipePlugin` and override `process_frame(frame, meta) -> meta` for a plugin that reads the pixels, or `process_meta(meta) -> meta` for one that reads only the JSON (a tracker, a counter, an LLM): never both. A `process_meta` plugin maps no arena, so it also works after `vpipe-sink`. It can't drop a line, since it can't tell whether the sink released its slot.
+2. Subclass `vpipe.VPipePlugin` and override `process_frame(frame, meta) -> meta` for a plugin that reads the pixels, or `process_meta(meta) -> meta` for one that reads only the JSON during the frame lifecycle (a tracker): never both. A `process_meta` plugin maps no arena. It can't drop a line, since it can't tell whether the sink released its slot.
 3. Never write to `frame`. Add results to `meta` (`detections`, `attributes`). In `process_frame`, return `None` to drop a frame: the SDK releases its slot. Never call `release_slot` from a plugin. Write lines of the plugin's own with `emit(meta)`, and act at the end of the input in `finish()`.
 4. Load the ONNX model once, in `__init__`, not on every frame. Build model inputs with `vpipe.tensor_bridge` (`frame_tensor`, `crop_batch`, then `letterbox` or `to_nchw`): `Tensor(frame)` fails on GPUs because frames are read-only. Run the model in a `TinyJit` function that takes the host tensor and moves it to the device itself (`.to(Device.DEFAULT)`): a tensor realized outside of a JIT costs milliseconds once a model is loaded.
 5. Add its options with `add_arguments` / `from_args` (the model is `--onnx PATH` with `type=vpipe.model_arg`, so a bare file name is found in the models folder; the device comes from Tinygrad's `DEV` variable, not a flag), and give the class a docstring: `--help` shows it.
