@@ -9,7 +9,7 @@ Pipeline stages built on the [Python SDK](../python/vpipe/README.md). Each one i
 | `vpipe-ocr` | [`vpipe-ocr/`](./vpipe-ocr/README.md) | ✅ Available | Frames | The text read inside detections (`attributes.text`), such as license plates |
 | `vpipe-reid` | — | 🚧 Planned | Frames | A Re-ID embedding per detection |
 
-A plugin that reads frames (`process_frame`) goes before `vpipe-sink`, while the slots are held. One that reads only the JSON (`process_meta`) maps no arena, so it goes anywhere, after `vpipe-sink` too. See [Plugins that read only the JSON](../python/vpipe/README.md#plugins-that-read-only-the-json-process_meta).
+A plugin that reads frames (`process_frame`) goes before `vpipe-sink`, while the slots are held. One that reads only the JSON (`process_meta`), like `vpipe-track`, maps no arena: it works during the frame lifecycle too, without the pixels. What consumes the stream after `vpipe-sink` is `jq` or a script, not a plugin. See [Plugins that read only the JSON](../python/vpipe/README.md#plugins-that-read-only-the-json-process_meta).
 
 ```text
 plugins/
