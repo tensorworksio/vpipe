@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Reports the vehicles of a video file or a camera that cross the stop line of
-# stop.toml, with the state of the traffic light when they do and the vehicle's
-# license plate, and shows them in a window with the line drawn. Prints one JSON
+# Reports the vehicles of a video file or a camera whose license plate crosses the
+# stop line of stop.toml, with the state of the traffic light when it does and the
+# plate's text, and shows them in a window with the line drawn. Prints one JSON
 # line per crossing, 2 seconds of video after it so that the plate can be read, with
 # "red": true when the light was red. Run ./get-models.sh first.
 #
@@ -43,5 +43,5 @@ vpipe-source "${source_args[@]}" \
       --alphabet 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_ --pad _ \
   | vpipe-view ${draw[@]+"${draw[@]}"} ${1+"$@"} \
   | vpipe-sink \
-  | "${events[@]}" "$places" \
+  | "${events[@]}" --anchor-part License_Plate "$places" \
   | jq -n -c --unbuffered --argjson wait 2 -f "$here/crossings.jq"
