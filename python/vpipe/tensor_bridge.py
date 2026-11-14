@@ -4,8 +4,10 @@ A frame is a read-only NumPy view on a slot, which Tinygrad can't take as it is:
 its copy to a GPU asks for a writable buffer. `frame_tensor` bridges the two
 without a copy, as a tensor in host memory that the model's TinyJit function moves
 to the device. There, `crop`, `to_nchw` and `letterbox` prepare model inputs.
-`crop_batch` is for models that only look at small parts of a frame (OCR, Re-ID):
-it resizes them on the host, so that only they are copied to the device.
+`crop_batch` is for models that only look at small parts of a frame (OCR, Re-ID,
+classifiers): it resizes them on the host, so that only they are copied to the
+device. `InputSpec` reads what such a model's input looks like, and `batch_sizes`
+the batches to compile it for.
 
 Why the copy belongs inside TinyJit: realizing a tensor outside of a JIT makes
 Tinygrad look through every live tensor first, which takes milliseconds once a
@@ -17,9 +19,11 @@ import ctypes
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Literal
 
 import numpy as np
 import numpy.typing as npt
+from tinygrad.dtype import DType, dtypes
 from tinygrad.tensor import Tensor
 
 from .plugin import Frame
@@ -230,3 +234,64 @@ def _sample(
         sampled = on_left + (on_right - on_left) * fx
         crop[...] = np.clip(np.rint(sampled), 0, 255)
     return crops
+
+
+@dataclass(frozen=True)
+class InputSpec:
+    """What a model's image input looks like, read from the shape and dtype of an
+    input of `OnnxRunner(path).graph_inputs`."""
+
+    layout: Literal["NHWC", "NCHW"]
+    size: tuple[int, int]  # (height, width)
+    channels: int  # 1 (gray) or 3 (RGB)
+    dtype: DType  # uint8: the model normalizes; float: in [0, 1]
+    batch: int | None  # a fixed batch size, or None when the model takes any
+
+    @classmethod
+    def read(
+        cls, model_path: str, shape: tuple[str | int, ...], dtype: DType
+    ) -> "InputSpec":
+        """The spec of an (N, H, W, C) or (N, C, H, W) input, or ValueError."""
+        if len(shape) == 4 and shape[3] in (1, 3):
+            layout: Literal["NHWC", "NCHW"] = "NHWC"
+            batch, height, width, channels = shape
+        elif len(shape) == 4 and shape[1] in (1, 3):
+            layout = "NCHW"
+            batch, channels, height, width = shape
+        else:
+            raise ValueError(
+                f"{model_path}: expected an (N, H, W, C) or (N, C, H, W) image input "
+                f"with 1 or 3 channels, found {shape}"
+            )
+        if not (isinstance(height, int) and isinstance(width, int)):
+            raise ValueError(
+                f"{model_path}: the input size isn't fixed ({shape}): export the "
+                "model with a fixed height and width"
+            )
+        assert isinstance(channels, int)
+        if not (dtype == dtypes.uint8 or dtypes.is_float(dtype)):
+            raise ValueError(
+                f"{model_path}: expected a uint8 or float input, found {dtype}"
+            )
+        return cls(
+            layout,
+            (height, width),
+            channels,
+            dtype,
+            batch if isinstance(batch, int) else None,
+        )
+
+
+def batch_sizes(fixed: int | None, most: int) -> list[int]:
+    """The batch sizes to compile a model for, smallest first: the model's `fixed`
+    batch size when it has one, otherwise 1, 2, 4, ... up to `most`, which is
+    included. TinyJit replays fixed shapes only, so each size is compiled once,
+    and a frame's crops go to the smallest batch they fit in."""
+    if fixed is not None:
+        return [fixed]
+    if most < 1:
+        raise ValueError(f"the largest batch must be at least 1, not {most}")
+    sizes = [1 << i for i in range(most.bit_length()) if 1 << i <= most]
+    if sizes[-1] != most:
+        sizes.append(most)
+    return sizes

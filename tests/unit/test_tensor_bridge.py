@@ -2,6 +2,7 @@ import ctypes
 
 import numpy as np
 import pytest
+from tinygrad.dtype import DType, dtypes
 from tinygrad.engine.jit import TinyJit
 from tinygrad.tensor import Tensor
 
@@ -9,7 +10,9 @@ from vpipe import VPipePlugin
 from vpipe.plugin import Frame
 from vpipe.tensor_bridge import (
     HOST,
+    InputSpec,
     Letterbox,
+    batch_sizes,
     crop,
     crop_batch,
     frame_tensor,
@@ -118,7 +121,7 @@ def test_to_nchw_makes_a_float_batch(arena: Arena, device: str) -> None:
 
 @pytest.mark.parametrize("device", DEVICES)
 def test_to_nchw_resizes(device: str) -> None:
-    from tinygrad.dtype import dtypes
+    from tinygrad.dtype import DType, dtypes
 
     # A flat image stays flat whatever the interpolation
     flat = Tensor.full((40, 30, 3), 51, dtype=dtypes.uint8, device=device)
@@ -172,7 +175,7 @@ def test_letterbox_maps_boxes_back_to_the_frame() -> None:
 
 @pytest.mark.parametrize("device", DEVICES)
 def test_letterbox_pads_around_the_resized_image(device: str) -> None:
-    from tinygrad.dtype import dtypes
+    from tinygrad.dtype import DType, dtypes
 
     flat = Tensor.full((40, 80, 3), 51, dtype=dtypes.uint8, device=device)
     batch, box = letterbox(flat, (32, 32))
@@ -251,3 +254,35 @@ def test_crop_batch_takes_a_whole_frame(arena: Arena) -> None:
     frame = _gradient_frame(arena)
     with pytest.raises(ValueError, match=r"expected a whole \(H, W, C\) uint8 frame"):
         crop_batch(frame[:, :, 0], [[0, 0, 1, 1]], (4, 8))
+
+
+def test_an_input_spec_reads_both_layouts() -> None:
+    nhwc = InputSpec.read("m.onnx", ("N", 64, 128, 3), dtypes.uint8)
+    assert nhwc == InputSpec("NHWC", (64, 128), 3, dtypes.uint8, None)
+    nchw = InputSpec.read("m.onnx", (4, 1, 32, 16), dtypes.float32)
+    assert nchw == InputSpec("NCHW", (32, 16), 1, dtypes.float32, 4)
+
+
+@pytest.mark.parametrize(
+    "shape, dtype, error",
+    [
+        ((1, 64, 128), dtypes.uint8, r"expected an \(N, H, W, C\) or \(N, C, H, W\)"),
+        ((1, 4, 64, 128), dtypes.uint8, "with 1 or 3 channels"),
+        ((1, 3, "h", "w"), dtypes.float32, "the input size isn't fixed"),
+        ((1, 3, 8, 8), dtypes.int32, "expected a uint8 or float input"),
+    ],
+)
+def test_an_input_spec_rejects_other_inputs(
+    shape: tuple[str | int, ...], dtype: DType, error: str
+) -> None:
+    with pytest.raises(ValueError, match=f"^m.onnx: .*{error}"):
+        InputSpec.read("m.onnx", shape, dtype)
+
+
+def test_batch_sizes_double_up_to_the_largest_or_keep_a_fixed_one() -> None:
+    assert batch_sizes(None, 1) == [1]
+    assert batch_sizes(None, 4) == [1, 2, 4]
+    assert batch_sizes(None, 6) == [1, 2, 4, 6]
+    assert batch_sizes(6, 4) == [6]
+    with pytest.raises(ValueError, match="at least 1"):
+        batch_sizes(None, 0)
