@@ -219,3 +219,76 @@ def tiny_ocr_onnx(
     model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 17)])
     onnx.save(model, path)
     return str(path)
+
+
+# --- A tiny ONNX image classifier for vpipe-classify -----------------------------
+
+# The classes of the tiny classifier: the color channel that is brightest
+CLASSIFIER_NAMES = "{0: 'red', 1: 'green', 2: 'blue'}"
+# Its logits are this many times the mean of each channel of the (normalized) input
+CLASSIFIER_GAIN = 10.0
+
+
+def tiny_classifier_onnx(
+    path: Path,
+    layout: str = "NCHW",
+    dtype: str = "float",
+    batch: int | str = "N",
+    names: str | None = CLASSIFIER_NAMES,
+    softmax: bool = True,
+    classes: int = 3,
+    size: tuple[int, int] = (8, 8),
+) -> str:
+    """A model that scores each color channel of its input: a red crop is `red`.
+
+    Its input is a batch of `size` RGB images, float (normalized by the plugin) or
+    uint8 (the model divides it by 255 itself). Its output, (N, `classes`), is
+    CLASSIFIER_GAIN times the mean of each channel, through a softmax unless
+    `softmax` is False, padded with zeros for `classes` > 3.
+    """
+    import onnx
+    from onnx import TensorProto, helper, numpy_helper
+
+    height, width = size
+    if layout == "NHWC":
+        shape: list[int | str] = [batch, height, width, 3]
+        axes = [1, 2]
+    else:
+        shape = [batch, 3, height, width]
+        axes = [2, 3]
+    nodes = []
+    image = "input"
+    if dtype == "uint8":
+        nodes += [
+            helper.make_node("Cast", ["input"], ["as_float"], to=TensorProto.FLOAT),
+            helper.make_node("Div", ["as_float", "max"], ["scaled"]),
+        ]
+        image = "scaled"
+    nodes += [
+        helper.make_node("ReduceMean", [image], ["mean"], axes=axes, keepdims=0),
+        helper.make_node("Mul", ["mean", "gain"], ["gained"]),
+        helper.make_node("Pad", ["gained", "pads"], ["logits"]),
+    ]
+    output = "logits"
+    if softmax:
+        nodes.append(helper.make_node("Softmax", ["logits"], ["probs"], axis=-1))
+        output = "probs"
+    elem = TensorProto.UINT8 if dtype == "uint8" else TensorProto.FLOAT
+    graph = helper.make_graph(
+        nodes,
+        "tiny_classifier",
+        [helper.make_tensor_value_info("input", elem, shape)],
+        [helper.make_tensor_value_info(output, TensorProto.FLOAT, [batch, classes])],
+        [
+            numpy_helper.from_array(np.array(255, dtype=np.float32), "max"),
+            numpy_helper.from_array(np.array(CLASSIFIER_GAIN, np.float32), "gain"),
+            numpy_helper.from_array(
+                np.array([0, 0, 0, classes - 3], dtype=np.int64), "pads"
+            ),
+        ],
+    )
+    model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 17)])
+    if names is not None:
+        helper.set_model_props(model, {"names": names, "task": "classify"})
+    onnx.save(model, path)
+    return str(path)

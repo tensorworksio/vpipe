@@ -7,12 +7,21 @@ Pipeline stages built on the [Python SDK](../python/vpipe/README.md). Each one i
 | `vpipe-detect` | [`vpipe-detect/`](./vpipe-detect/README.md) | ✅ Available | Frames | `detections[]` from a YOLO model in ONNX: end-to-end, such as YOLO26, or a raw head, through NMS |
 | `vpipe-track` | [`vpipe-track/`](./vpipe-track/README.md) | ✅ Available | JSON only | A `track_id` per detection, the same for one object on every frame (ByteTrack) |
 | `vpipe-ocr` | [`vpipe-ocr/`](./vpipe-ocr/README.md) | ✅ Available | Frames | The text read inside detections (`attributes.text`), such as license plates |
+| `vpipe-classify` | [`vpipe-classify/`](./vpipe-classify/README.md) | ✅ Available | Frames | A label for detections from an image classifier (`attributes.<name>`), such as a traffic light's state |
 | `vpipe-reid` | — | 🚧 Planned | Frames | A Re-ID embedding per detection |
 
 A plugin that reads frames (`process_frame`) goes before `vpipe-sink`, while the slots are held. One that reads only the JSON (`process_meta`), like `vpipe-track`, maps no arena: it works during the frame lifecycle too, without the pixels. What consumes the stream after `vpipe-sink` is `jq` or a script, not a plugin. See [Plugins that read only the JSON](../python/vpipe/README.md#plugins-that-read-only-the-json-process_meta).
 
 ```text
 plugins/
+├── vpipe-classify/
+│   ├── pyproject.toml           # depends on vpipe, declares vpipe-classify
+│   ├── README.md
+│   ├── src/vpipe_classify/
+│   │   ├── __init__.py          # ClassifyPlugin(VPipePlugin)
+│   │   └── __main__.py          # python -m vpipe_classify
+│   └── tests/
+│       └── test_classify.py
 ├── vpipe-detect/
 │   ├── pyproject.toml           # depends on vpipe, declares the vpipe-detect command
 │   ├── README.md                # the command: options, models, speed
@@ -45,7 +54,7 @@ plugins/
 Living in vpipe's repository makes two differences with a plugin of yours:
 
 - **vpipe comes from this checkout.** The plugins are members of the uv workspace that the repository's `pyproject.toml` declares, and take `vpipe = { workspace = true }` instead of a Git source. `uv sync --dev` installs them in the development environment, editable: run them with `uv run vpipe-detect ...`, or put `.venv/bin` on your `PATH`.
-- **Their tests run with vpipe's.** They import what they share with vpipe's tests from the repository's [`tests/helpers.py`](../tests/helpers.py) (test arena names, Tinygrad devices, tiny ONNX detectors), and `uv run invoke test` runs them. The pipelines that run their commands are in the repository's [`tests/`](../tests), one file per command (`test_vpipe_detect.py`, `test_vpipe_ocr.py`, `test_vpipe_track.py`).
+- **Their tests run with vpipe's.** They import what they share with vpipe's tests from the repository's [`tests/helpers.py`](../tests/helpers.py) (test arena names, Tinygrad devices, tiny ONNX detectors), and `uv run invoke test` runs them. The pipelines that run their commands are in the repository's [`tests/`](../tests), one file per command (`test_vpipe_detect.py`, `test_vpipe_ocr.py`, `test_vpipe_classify.py`, `test_vpipe_track.py`).
 
 `./install.sh --plugins` installs each one as you would install yours, with `uv tool install plugins/<name>`: in an environment of its own, with its command linked into `~/.local/bin` (`<prefix>/bin`), next to the `vpipe-*` tools. vpipe and the plugins go into these environments as wheels built from this checkout, not as links to it, so run `./install.sh --plugins` again after a `git pull`: it rebuilds them.
 
