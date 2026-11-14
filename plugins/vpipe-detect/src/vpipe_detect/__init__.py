@@ -67,10 +67,13 @@ class DetectionModel:
     class (end-to-end), or a raw head, (1, 4 + classes, anchors): cx, cy, w, h in
     input pixels, then the score of each class (in [0, 1]) for every anchor. Of a
     raw head, the `max_candidates` best anchors come back from the device, as rows
-    like an end-to-end model's, and `detect` runs NMS on them.
+    like an end-to-end model's, and `detect` runs NMS on them. Its class names come
+    from the `labels` file when given, otherwise from the file's metadata.
     """
 
-    def __init__(self, model_path: str, max_candidates: int = 1000) -> None:
+    def __init__(
+        self, model_path: str, max_candidates: int = 1000, labels: str | None = None
+    ) -> None:
         self.runner = OnnxRunner(model_path)
         if len(self.runner.graph_inputs) != 1:
             raise ValueError(
@@ -81,7 +84,8 @@ class DetectionModel:
         self.input_dtype = spec.dtype
         self.size = self._input_size(model_path, spec.shape)
         self.output_name = self.runner.graph_outputs[0]
-        self.names = class_names(model_path)
+        self.names = class_names(model_path, labels)
+        self.names_from = labels or "the model"
         self.max_candidates = max_candidates
         # Known once the model has run (see warmup): its output's kind and shape
         self.head: Head | None = None
@@ -141,7 +145,7 @@ class DetectionModel:
             if raw_shaped:
                 raise ValueError(
                     f"the output {shape} looks like a raw YOLO head with "
-                    f"{channels - 4} class scores, but the model names "
+                    f"{channels - 4} class scores, but {self.names_from} names "
                     f"{len(self.names)} classes"
                 )
         raise ValueError(
@@ -226,7 +230,8 @@ class DetectPlugin(VPipePlugin):
     y2, score, class (YOLO26 exported with `yolo export model=yolo26n.pt
     format=onnx nms=False`), or a raw YOLO head, (1, 4 + classes, anchors), on
     which NMS runs (YOLOv8, YOLO11, ...). Put it in the models folder to pass it by
-    name. Adds one entry per object to `detections`, with its class, score and bbox
+    name. Class names come from the model's file (Ultralytics) or from --labels.
+    Adds one entry per object to `detections`, with its class, score and bbox
     in pixels of the frame. The frame is resized on the device (DEV=CUDA, METAL,
     CPU, ...) to the model's input size, keeping its aspect ratio.
     """
@@ -239,9 +244,10 @@ class DetectPlugin(VPipePlugin):
         iou: float = 0.7,
         max_det: int = 300,
         max_candidates: int = 1000,
+        labels: str | None = None,
     ) -> None:
         super().__init__()
-        self.model = DetectionModel(model_path, max_candidates)
+        self.model = DetectionModel(model_path, max_candidates, labels)
         self.conf = conf
         self.iou = iou
         self.max_det = max_det
@@ -295,6 +301,12 @@ class DetectPlugin(VPipePlugin):
             f"{models_dir()}",
         )
         parser.add_argument(
+            "--labels",
+            type=model_arg,
+            help="class names, one per line, for a model that has none in its file "
+            "(or other ones): a path, or a file name in the models folder",
+        )
+        parser.add_argument(
             "--conf",
             type=float,
             default=0.25,
@@ -335,6 +347,7 @@ class DetectPlugin(VPipePlugin):
             args.iou,
             args.max_det,
             args.max_candidates,
+            args.labels,
         )
 
     def process_frame(self, frame: Frame, meta: Meta) -> Meta:

@@ -28,6 +28,7 @@ YOLO26n on a 1280×720 photo of two people:
 | Option | Default | Effect |
 | :--- | :--- | :--- |
 | `--onnx PATH` | required | The model: a path, or a file name in the [models folder](#models) (`--onnx yolo26n.onnx`) |
+| `--labels FILE` | the model's | Class names, one per line, in the order of the model's classes: a path, or a file name in the [models folder](#models). For a model that has none in its file, or to rename its classes |
 | `--conf C` | 0.25 | Minimum score of a detection |
 | `--classes A,B` | all | Classes to keep, by name (`person,car`) or number (`0,2`). An unknown name is an error that lists the model's classes |
 | `--iou F` | 0.7 | NMS of a raw head: a box that overlaps a better one of its class by more than this intersection over union is dropped. Ultralytics uses the same default |
@@ -47,7 +48,7 @@ YOLO26n on a 1280×720 photo of two people:
 Both kinds of model must have:
 
 - one `(1, 3, H, W)` input, of a fixed size, RGB in `[0, 1]`,
-- their class names in the file's metadata (`names`), as Ultralytics writes them. Without names, classes are numbers. A raw head must have one score per name.
+- their class names in the file's metadata (`names`), as Ultralytics writes them, or in a labels file given with `--labels` (one name per line), as models exported by other tools often ship them. Without names, classes are numbers. A raw head must have one score per name.
 
 Any other model is rejected when it loads, with the shape that was found. YOLOv5's `(1, anchors, 5 + C)` output, with its objectness score, and DETR's pair of outputs, for instance, need their own plugin, which takes a few lines with the [SDK](../../python/vpipe/README.md#writing-a-plugin).
 
