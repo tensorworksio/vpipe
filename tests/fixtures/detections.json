@@ -13,7 +13,13 @@
     {"class": "person", "score": 0.5, "bbox": [0, 0, 1, 1], "track_id": 0},
     {"class": "plate", "score": 0.5, "bbox": [0, 0, 1, 1], "attributes": {"text": "", "text_score": 0}},
     {"class": "plate", "score": 0.5, "bbox": [0, 0, 1, 1], "track_id": 8, "parent_track_id": 7},
-    {"class": "plate", "score": 0.5, "bbox": [0, 0, 1, 1], "parent_track_id": 0}
+    {"class": "plate", "score": 0.5, "bbox": [0, 0, 1, 1], "parent_track_id": 0},
+    {
+      "class": "traffic light",
+      "score": 1,
+      "bbox": [0, 0, 1, 1],
+      "attributes": {"state": "red", "state_score": 0.97, "kind": "vertical"}
+    }
   ],
   "invalid": [
     {"detection": [0, 0, 1, 1], "error": "not a JSON object"},

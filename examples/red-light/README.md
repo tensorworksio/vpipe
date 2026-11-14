@@ -48,7 +48,7 @@ The violations only, or just their plates:
 
 On an RTX 2070, the whole pipeline reads `hongkong.mp4` at 28 fps, and at 44 fps without the plates.
 
-`vpipe-view` draws the light's region as a detection (`traffic light #6 1.00`), each vehicle with its `track_id` and, at the end of its label, the text read in its plate (`car #38 0.70 YB6433`), and the line, in yellow: `red-light.sh` asks `events.py --draw-args stop.toml` for the [`--draw`](../../crates/vpipe-cli/README.md#vpipe-view) options of its line.
+`vpipe-view` draws the light's region as a detection, with its state at the end of its label (`traffic light #6 1.00 red`), each vehicle with its `track_id` and, at the end of its label, the text read in its plate (`car #38 0.70 YB6433`), and the line, in yellow: `red-light.sh` asks `events.py --draw-args stop.toml` for the [`--draw`](../../crates/vpipe-cli/README.md#vpipe-view) options of its line.
 
 ## How the light is read
 
