@@ -16,7 +16,7 @@ from tinygrad.helpers import DEBUG, Context
 
 from vpipe import Detection, PyShmArena, VPipePlugin, check_detection
 from vpipe.plugin import Frame
-from vpipe_detect import DetectionModel, DetectPlugin, class_names
+from vpipe_detect import DetectionModel, DetectPlugin
 from vpipe_detect.nms import nms
 
 from helpers import (
@@ -70,13 +70,6 @@ def _detect(plugin: DetectPlugin, frame: Frame) -> list[Detection]:
     meta = plugin.process_frame(frame, {"memory": {}})
     # Whatever the model returns, the plugin writes detections the protocol accepts
     return [check_detection(d) for d in meta["detections"]]
-
-
-def test_class_names_come_from_the_ultralytics_metadata() -> None:
-    assert class_names({"names": NAMES}) == {0: "person", 1: "car"}
-    assert class_names({"names": "['a', 'b']"}) == {0: "a", 1: "b"}
-    assert class_names({}) == {}
-    assert class_names({"names": "not python"}) == {}
 
 
 def test_the_model_s_input_size_and_names_come_from_its_file(model_path: str) -> None:

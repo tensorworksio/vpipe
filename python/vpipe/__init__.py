@@ -1,5 +1,12 @@
 from ._core import VPIPE_VERSION, PyShmArena, shm_dir, shm_path
-from .models import find_model, model_arg, models_dir
+from .models import (
+    class_names,
+    find_model,
+    model_arg,
+    models_dir,
+    onnx_metadata,
+    read_labels,
+)
 from .plugin import Frame, Meta, VPipePlugin
 from .protocol import Detection, ProtocolError, check_detection
 
@@ -12,9 +19,12 @@ __all__ = [
     "PyShmArena",
     "VPipePlugin",
     "check_detection",
+    "class_names",
     "find_model",
     "model_arg",
     "models_dir",
+    "onnx_metadata",
+    "read_labels",
     "shm_dir",
     "shm_path",
 ]

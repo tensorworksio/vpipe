@@ -5,7 +5,16 @@ from pathlib import Path
 
 import pytest
 
-from vpipe import find_model, model_arg, models_dir
+from vpipe import (
+    class_names,
+    find_model,
+    model_arg,
+    models_dir,
+    onnx_metadata,
+    read_labels,
+)
+
+from helpers import NAMES, tiny_detector_onnx
 
 
 @pytest.fixture
@@ -77,3 +86,56 @@ def test_a_missing_model_is_a_usage_error(home: Path) -> None:
     assert parser.parse_args(["--onnx", "a.onnx"]).onnx == str(model)
     with pytest.raises(argparse.ArgumentTypeError, match="model b.onnx not found"):
         model_arg("b.onnx")
+
+
+def test_the_metadata_of_an_onnx_file_is_read(tmp_path: Path) -> None:
+    model = tiny_detector_onnx(tmp_path / "tiny.onnx")
+    assert onnx_metadata(model) == {"names": NAMES, "task": "detect"}
+    assert onnx_metadata(tiny_detector_onnx(tmp_path / "anon.onnx", names=None)) == {}
+
+
+@pytest.mark.parametrize(
+    "names, expected",
+    [
+        (NAMES, {0: "person", 1: "car"}),
+        ("['a', 'b']", {0: "a", 1: "b"}),
+        (None, {}),
+        ("not python", {}),
+        ("42", {}),
+    ],
+)
+def test_class_names_come_from_the_ultralytics_metadata(
+    tmp_path: Path, names: str | None, expected: dict[int, str]
+) -> None:
+    model = tiny_detector_onnx(tmp_path / "tiny.onnx", names=names)
+    assert class_names(model) == expected
+
+
+def test_a_labels_file_wins_over_the_metadata(tmp_path: Path) -> None:
+    model = tiny_detector_onnx(tmp_path / "tiny.onnx")
+    labels = tmp_path / "labels.txt"
+    labels.write_text("green\nleft,red\ntraffic light  \n\n")
+    assert class_names(model, str(labels)) == {
+        0: "green",
+        1: "left,red",
+        2: "traffic light",
+    }
+
+
+def test_a_labels_file_without_a_final_newline_is_read(tmp_path: Path) -> None:
+    labels = tmp_path / "labels.txt"
+    labels.write_text("red\ngreen")
+    assert read_labels(str(labels)) == ["red", "green"]
+
+
+@pytest.mark.parametrize(
+    "content, error",
+    [("", "no class names"), ("\n \n", "no class names"), ("a\n\nb\n", "line 2")],
+)
+def test_a_labels_file_without_a_name_on_a_line_is_rejected(
+    tmp_path: Path, content: str, error: str
+) -> None:
+    labels = tmp_path / "labels.txt"
+    labels.write_text(content)
+    with pytest.raises(ValueError, match=f"labels.txt: {error}"):
+        read_labels(str(labels))

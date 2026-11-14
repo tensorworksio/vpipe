@@ -14,7 +14,6 @@ few KB) come back to the host, to be filtered and mapped to frame pixels.
 """
 
 import argparse
-import ast
 import sys
 import time
 from collections.abc import Callable, Sequence
@@ -25,10 +24,18 @@ import numpy.typing as npt
 from tinygrad.device import Device
 from tinygrad.engine.jit import TinyJit
 from tinygrad.helpers import DEBUG, Context
-from tinygrad.nn.onnx import OnnxPBParser, OnnxRunner
+from tinygrad.nn.onnx import OnnxRunner
 from tinygrad.tensor import Tensor
 
-from vpipe import Detection, Frame, Meta, VPipePlugin, model_arg, models_dir
+from vpipe import (
+    Detection,
+    Frame,
+    Meta,
+    VPipePlugin,
+    class_names,
+    model_arg,
+    models_dir,
+)
 from vpipe.tensor_bridge import Letterbox, frame_tensor, letterbox
 
 from .nms import nms
@@ -36,39 +43,6 @@ from .nms import nms
 Detections = npt.NDArray[np.float32]  # (N, 6): x1, y1, x2, y2, score, class
 # What the model outputs: its final detections, or a raw YOLO head that needs NMS
 Head = Literal["end-to-end", "raw"]
-
-
-def read_metadata(model_path: str) -> dict[str, str]:
-    """The `metadata_props` of an ONNX file, where Ultralytics stores class names."""
-    # Tinygrad's parser skips this field (ModelProto.metadata_props = 14): read it
-    # with its protobuf reader, skipping everything else
-    parser = OnnxPBParser(model_path, load_external_data=False)
-    props: dict[str, str] = {}
-    for field, wire_type in parser._parse_message(parser.reader.len):
-        if field != 14:
-            parser.reader.skip_field(wire_type)
-            continue
-        entry: dict[int, str] = {}
-        for key, entry_wire_type in parser._parse_message(parser._decode_end_pos()):
-            if key in (1, 2):  # StringStringEntryProto: key, value
-                entry[key] = parser.reader.read_string()
-            else:
-                parser.reader.skip_field(entry_wire_type)
-        props[entry.get(1, "")] = entry.get(2, "")
-    return props
-
-
-def class_names(metadata: dict[str, str]) -> dict[int, str]:
-    """Class names from Ultralytics metadata (`{0: 'person', ...}`), or {}."""
-    try:
-        names = ast.literal_eval(metadata.get("names", "{}"))
-    except (ValueError, SyntaxError):
-        return {}
-    if isinstance(names, list):
-        names = dict(enumerate(names))
-    if not isinstance(names, dict):
-        return {}
-    return {int(k): str(v) for k, v in names.items()}
 
 
 def _fraction(text: str) -> float:
@@ -107,7 +81,7 @@ class DetectionModel:
         self.input_dtype = spec.dtype
         self.size = self._input_size(model_path, spec.shape)
         self.output_name = self.runner.graph_outputs[0]
-        self.names = class_names(read_metadata(model_path))
+        self.names = class_names(model_path)
         self.max_candidates = max_candidates
         # Known once the model has run (see warmup): its output's kind and shape
         self.head: Head | None = None
