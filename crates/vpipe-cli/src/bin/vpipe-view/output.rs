@@ -1,6 +1,6 @@
 //! Where the frames of one arena go: an ffplay window, or an ffmpeg recording.
 //!
-//! A thread per arena draws the detections and writes the frames to the child's
+//! A thread per arena draws the detections and the `--draw` shapes, and writes the frames to the child's
 //! stdin: raw `rgb24` frames to ffplay, and to ffmpeg a Matroska stream, which gives
 //! each frame its time (`mkv`). Frames reach the thread through a one-frame mailbox,
 //! so the main thread never waits for a window: when the window falls behind, the
@@ -14,7 +14,7 @@ use std::io::{ErrorKind, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
-use vpipe_cli::draw::Image;
+use vpipe_cli::draw::{Image, Shape};
 use vpipe_cli::protocol::Detection;
 
 /// What to do with the frames
@@ -103,8 +103,15 @@ pub struct Output {
 }
 
 impl Output {
-    /// Starts the child for `width` x `height` frames of the arena `name`
-    pub fn start(name: &str, width: usize, height: usize, mode: &Mode) -> Result<Self> {
+    /// Starts the child for `width` x `height` frames of the arena `name`, which
+    /// draws `shapes` over every frame
+    pub fn start(
+        name: &str,
+        width: usize,
+        height: usize,
+        mode: &Mode,
+        shapes: &[Shape],
+    ) -> Result<Self> {
         let size = format!("{width}x{height}");
         let quiet = ["-hide_banner", "-loglevel", "error"];
         let raw_input = [
@@ -163,6 +170,7 @@ impl Output {
         let mailbox = Arc::new(Mailbox::default());
         let label = format!("{name}: {program}");
         let thread_mailbox = Arc::clone(&mailbox);
+        let shapes = shapes.to_vec();
         let thread = thread::spawn(move || {
             write_frames(
                 &thread_mailbox,
@@ -170,6 +178,7 @@ impl Output {
                 stdin,
                 (width, height),
                 timeline,
+                &shapes,
                 &label,
             )
         });
@@ -222,13 +231,15 @@ impl Output {
     }
 }
 
-/// Draws and writes each frame until the input ends. With a timeline, the frames
-/// go into a Matroska stream, each at its time
+/// Draws and writes each frame until the input ends: its detections, then the
+/// shapes over them. With a timeline, the frames go into a Matroska stream, each at
+/// its time
 fn write_all(
     mailbox: &Mailbox,
     stdin: &mut ChildStdin,
     (width, height): (usize, usize),
     mut timeline: Option<Timeline>,
+    shapes: &[Shape],
 ) -> std::io::Result<()> {
     if let Some(timeline) = &timeline {
         stdin.write_all(&mkv::header(width, height, timeline.period_ns()))?;
@@ -237,6 +248,7 @@ fn write_all(
         // The main thread checked the size against the arena
         if let Ok(mut image) = Image::new(&mut frame.pixels, width, height) {
             image.detections(&frame.detections);
+            image.shapes(shapes);
         }
         let mut result = Ok(());
         if let Some(timeline) = &mut timeline {
@@ -258,9 +270,10 @@ fn write_frames(
     mut stdin: ChildStdin,
     size: (usize, usize),
     timeline: Option<Timeline>,
+    shapes: &[Shape],
     label: &str,
 ) -> bool {
-    let written = write_all(mailbox, &mut stdin, size, timeline);
+    let written = write_all(mailbox, &mut stdin, size, timeline, shapes);
     mailbox.stop();
     // EOF for the child: ffplay -autoexit and ffmpeg then exit
     drop(stdin);

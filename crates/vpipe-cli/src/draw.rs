@@ -2,11 +2,15 @@
 //! (`class #track_id score` for a tracked object), followed by the text read inside
 //! the box, if any, and by the text read in its children (`parent_track_id`).
 //!
+//! It also draws [`Shape`]s, lines and polygons given on the command line, over
+//! every frame: geometry only, for debugging, with no meaning attached to them.
+//!
 //! Frames in shared memory are read-only, so this always works on a copy.
 
 use crate::protocol::Detection;
 use anyhow::{ensure, Result};
 use font8x8::{UnicodeFonts, BASIC_FONTS};
+use std::str::FromStr;
 
 pub type Rgb = [u8; 3];
 
@@ -28,6 +32,72 @@ const PALETTE: [Rgb; 12] = [
 
 /// Side of a glyph of `font8x8`, in pixels before scaling
 const GLYPH: usize = 8;
+
+/// The color of every [`Shape`]: a yellow that no class gets
+pub const SHAPE_COLOR: Rgb = [255, 255, 0];
+
+/// A line through 2 points or more, or a closed polygon of 3 points or more, with
+/// points relative to the frame: `(0, 0)` is its top-left corner, `(1, 1)` its
+/// bottom-right one. Written `line:X,Y:X,Y[:LABEL]` or `poly:X,Y:X,Y:X,Y[:LABEL]`
+/// (no spaces, so that a script can print it as one word).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shape {
+    /// A polygon: its last point joins its first one
+    pub closed: bool,
+    pub points: Vec<[f64; 2]>,
+    /// Drawn at the first point
+    pub label: Option<String>,
+}
+
+impl FromStr for Shape {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let mut parts = s.split(':');
+        let (closed, min_points) = match parts.next() {
+            Some("line") => (false, 2),
+            Some("poly") => (true, 3),
+            _ => {
+                return Err(format!(
+                    "{s:?} must start with line: or poly:, e.g. line:0,0.5:1,0.5"
+                ))
+            }
+        };
+        let parts: Vec<&str> = parts.collect();
+        let mut points = Vec::new();
+        let mut label = None;
+        for (i, part) in parts.iter().enumerate() {
+            if let Some((x, y)) = part.split_once(',') {
+                let coordinate = |c: &str| -> Result<f64, String> {
+                    c.parse::<f64>()
+                        .ok()
+                        .filter(|c| (0.0..=1.0).contains(c))
+                        .ok_or_else(|| {
+                            format!("{part:?} must be a point X,Y with X and Y in [0, 1]")
+                        })
+                };
+                points.push([coordinate(x)?, coordinate(y)?]);
+            } else if i + 1 == parts.len() && !part.is_empty() {
+                label = Some(part.to_string());
+            } else {
+                return Err(format!(
+                    "{part:?} must be a point X,Y (only the last part can be a label)"
+                ));
+            }
+        }
+        if points.len() < min_points {
+            let kind = if closed { "a poly" } else { "a line" };
+            return Err(format!(
+                "{kind} needs {min_points} points or more, in {s:?}"
+            ));
+        }
+        Ok(Self {
+            closed,
+            points,
+            label,
+        })
+    }
+}
 
 /// The text drawn above a box: `car 0.91`, or `car #7 0.91` for a tracked object,
 /// then the text read inside the box (`attributes.text`): `plate #7 0.91 AB123CD`
@@ -151,6 +221,88 @@ impl<'a> Image<'a> {
         let right = (x2.ceil() as usize).min(self.width);
         let bottom = (y2.ceil() as usize).min(self.height);
         (left < right && top < bottom).then_some(((left, top), (right, bottom)))
+    }
+
+    /// Draws `label` on a background of `color`, its top-left corner at (x, y), moved
+    /// left and up as needed to stay in the image
+    fn tag(&mut self, (x, y): (usize, usize), label: &str, color: Rgb) {
+        let scale = self.scale();
+        let pad = scale;
+        let width = label.chars().count() * GLYPH * scale + 2 * pad;
+        let height = GLYPH * scale + 2 * pad;
+        let left = x.min(self.width.saturating_sub(width));
+        let top = y.min(self.height.saturating_sub(height));
+        self.fill((left, top), (left + width, top + height), color);
+        self.text((left + pad, top + pad), label, scale, text_color(color));
+    }
+
+    /// Fills a square of side `side` centered on (x, y), clipped to the image
+    fn dot(&mut self, (x, y): (usize, usize), side: usize) {
+        let (x0, y0) = (x.saturating_sub(side / 2), y.saturating_sub(side / 2));
+        self.fill((x0, y0), (x0 + side, y0 + side), SHAPE_COLOR);
+    }
+
+    /// Draws the segment from `a` to `b` (Bresenham), `side` pixels thick
+    fn segment(&mut self, a: (usize, usize), b: (usize, usize), side: usize) {
+        let (mut x, mut y) = (a.0 as i64, a.1 as i64);
+        let (x1, y1) = (b.0 as i64, b.1 as i64);
+        let (dx, dy) = ((x1 - x).abs(), -(y1 - y).abs());
+        let (sx, sy) = ((x1 - x).signum(), (y1 - y).signum());
+        let mut error = dx + dy;
+        loop {
+            // Both ends are in the image, so every point between them is too
+            self.dot((x as usize, y as usize), side);
+            if x == x1 && y == y1 {
+                break;
+            }
+            let e2 = 2 * error;
+            if e2 >= dy {
+                error += dy;
+                x += sx;
+            }
+            if e2 <= dx {
+                error += dx;
+                y += sy;
+            }
+        }
+    }
+
+    /// The pixel of a point relative to the image: `(1, 1)` is its last pixel
+    fn pixel_of(&self, [x, y]: [f64; 2]) -> (usize, usize) {
+        let last = |n: usize| n.saturating_sub(1) as f64;
+        // `as` saturates, and the points are in [0, 1]: always in the image
+        (
+            (x * last(self.width)).round() as usize,
+            (y * last(self.height)).round() as usize,
+        )
+    }
+
+    /// Draws a [`Shape`] in [`SHAPE_COLOR`], twice as thick as the boxes, and its label
+    /// at its first point
+    pub fn shape(&mut self, shape: &Shape) {
+        if self.width == 0 || self.height == 0 {
+            return;
+        }
+        let side = 2 * self.scale();
+        let points: Vec<_> = shape.points.iter().map(|&p| self.pixel_of(p)).collect();
+        for pair in points.windows(2) {
+            self.segment(pair[0], pair[1], side);
+        }
+        if shape.closed {
+            if let (Some(&first), Some(&last)) = (points.first(), points.last()) {
+                self.segment(last, first, side);
+            }
+        }
+        if let (Some(label), Some(&first)) = (&shape.label, points.first()) {
+            self.tag(first, label, SHAPE_COLOR);
+        }
+    }
+
+    /// Draws every shape, in order
+    pub fn shapes(&mut self, shapes: &[Shape]) {
+        for shape in shapes {
+            self.shape(shape);
+        }
     }
 
     /// Draws a detection's box, and its [`label`] above the box, or inside it when
@@ -377,5 +529,141 @@ mod tests {
     fn a_class_keeps_its_color() {
         assert_eq!(class_color("person"), class_color("person"));
         assert_ne!(class_color("person"), class_color("car"));
+    }
+
+    #[test]
+    fn shapes_are_parsed_from_one_word() {
+        assert_eq!(
+            "line:0,0.5:1,0.5:count".parse(),
+            Ok(Shape {
+                closed: false,
+                points: vec![[0.0, 0.5], [1.0, 0.5]],
+                label: Some("count".to_string()),
+            })
+        );
+        assert_eq!(
+            "poly:0.1,0.1:0.5,0.1:0.3,0.4".parse(),
+            Ok(Shape {
+                closed: true,
+                points: vec![[0.1, 0.1], [0.5, 0.1], [0.3, 0.4]],
+                label: None,
+            })
+        );
+        // A line can go through more than 2 points
+        let polyline: Shape = "line:0,0:0.5,0.5:1,0".parse().unwrap();
+        assert_eq!(polyline.points.len(), 3);
+    }
+
+    #[test]
+    fn bad_shapes_are_refused() {
+        for (bad, error) in [
+            ("circle:0,0:1,1", "must start with line: or poly:"),
+            ("line:0,0", "a line needs 2 points or more"),
+            ("poly:0,0:1,1:lot", "a poly needs 3 points or more"),
+            (
+                "line:0,0:1.5,1",
+                "must be a point X,Y with X and Y in [0, 1]",
+            ),
+            ("line:0,0:-0.1,1", "in [0, 1]"),
+            ("line:0,0:x,1", "in [0, 1]"),
+            ("line:0,0:label:1,1", "only the last part can be a label"),
+            ("line:0,0:1,1:", "only the last part can be a label"),
+        ] {
+            let result = bad.parse::<Shape>();
+            assert!(
+                matches!(&result, Err(e) if e.contains(error)),
+                "{bad}: {result:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_line_joins_its_points_across_the_frame() {
+        let (width, height) = (64, 48);
+        let mut pixels = vec![0; width * height * 3];
+        let mut image = Image::new(&mut pixels, width, height).unwrap();
+        image.shape(&"line:0,0.5:1,0.5".parse().unwrap());
+        // Row round(0.5 * 47) = 24, 2 pixels thick: rows 23 and 24
+        for x in [0, 32, 63] {
+            assert_eq!(pixel(&pixels, width, (x, 24)), SHAPE_COLOR, "{x}");
+            assert_eq!(pixel(&pixels, width, (x, 23)), SHAPE_COLOR, "{x}");
+            assert_eq!(pixel(&pixels, width, (x, 22)), BLACK, "{x}");
+            assert_eq!(pixel(&pixels, width, (x, 25)), BLACK, "{x}");
+        }
+    }
+
+    #[test]
+    fn a_diagonal_line_has_no_gaps() {
+        let (width, height) = (64, 48);
+        let mut pixels = vec![0; width * height * 3];
+        let mut image = Image::new(&mut pixels, width, height).unwrap();
+        image.shape(&"line:0,0:1,1".parse().unwrap());
+        // Every column holds the line, at the row Bresenham picks for it
+        for x in 0..width {
+            assert!(
+                (0..height).any(|y| pixel(&pixels, width, (x, y)) == SHAPE_COLOR),
+                "column {x}"
+            );
+        }
+        assert_eq!(pixel(&pixels, width, (0, 0)), SHAPE_COLOR);
+        assert_eq!(pixel(&pixels, width, (63, 47)), SHAPE_COLOR);
+        assert_eq!(pixel(&pixels, width, (63, 0)), BLACK);
+    }
+
+    #[test]
+    fn a_polygon_is_closed_and_not_filled() {
+        let (width, height) = (101, 101);
+        let mut pixels = vec![0; width * height * 3];
+        let mut image = Image::new(&mut pixels, width, height).unwrap();
+        image.shape(&"poly:0.2,0.2:0.8,0.2:0.8,0.8:0.2,0.8".parse().unwrap());
+        // The left side joins the last point to the first one
+        assert_eq!(pixel(&pixels, width, (20, 50)), SHAPE_COLOR);
+        assert_eq!(pixel(&pixels, width, (80, 50)), SHAPE_COLOR);
+        assert_eq!(pixel(&pixels, width, (50, 20)), SHAPE_COLOR);
+        assert_eq!(pixel(&pixels, width, (50, 50)), BLACK, "not filled");
+
+        // The same points as a line leave the left side open
+        let mut pixels = vec![0; width * height * 3];
+        let mut image = Image::new(&mut pixels, width, height).unwrap();
+        image.shape(&"line:0.2,0.2:0.8,0.2:0.8,0.8:0.2,0.8".parse().unwrap());
+        assert_eq!(pixel(&pixels, width, (20, 50)), BLACK);
+    }
+
+    #[test]
+    fn a_label_goes_at_the_first_point_and_stays_in_the_frame() {
+        let (width, height) = (200, 100);
+        let mut pixels = vec![0; width * height * 3];
+        let mut image = Image::new(&mut pixels, width, height).unwrap();
+        image.shape(&"line:0.25,0.2:0.75,0.2:north".parse().unwrap());
+        // At (50, 20): "north" is 5 glyphs of 8 pixels, plus 1 of padding on each side
+        let text = text_color(SHAPE_COLOR);
+        let tag: Vec<Rgb> = (20..30)
+            .flat_map(|y| (50..92).map(move |x| (x, y)))
+            .map(|xy| pixel(&pixels, width, xy))
+            .collect();
+        assert!(tag.contains(&text));
+        assert!(tag.iter().all(|&p| p == text || p == SHAPE_COLOR));
+        assert_eq!(pixel(&pixels, width, (92, 25)), BLACK);
+
+        // At the bottom-right corner, the label moves back into the frame
+        let mut pixels = vec![0; width * height * 3];
+        let mut image = Image::new(&mut pixels, width, height).unwrap();
+        image.shape(&"line:1,1:0,1:a long label".parse().unwrap());
+        assert_eq!(pixel(&pixels, width, (199, 90)), SHAPE_COLOR);
+        assert_eq!(pixel(&pixels, width, (199, 89)), BLACK);
+    }
+
+    #[test]
+    fn shapes_on_the_borders_stay_in_the_frame() {
+        // Corners, a 1-pixel image and large frames don't panic
+        for (width, height) in [(64, 48), (1, 1), (1920, 1080)] {
+            let mut pixels = vec![0; width * height * 3];
+            let mut image = Image::new(&mut pixels, width, height).unwrap();
+            image.shapes(&[
+                "poly:0,0:1,0:1,1:0,1:corners".parse().unwrap(),
+                "line:1,1:0,0:1,1".parse().unwrap(),
+            ]);
+            assert_eq!(pixel(&pixels, width, (width - 1, height - 1)), SHAPE_COLOR);
+        }
     }
 }
