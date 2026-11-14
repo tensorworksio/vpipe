@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Downloads what the red-light example needs: the traffic light classifier and its
-# labels into vpipe's models folder ($VPIPE_MODELS, or ~/.local/share/vpipe/models),
-# where --onnx and --labels find them by name, and a sample video next to this
-# script. Files already there are kept. The vehicle detector, yolo26n.onnx, is
-# exported with Ultralytics: it says how when it's missing.
+# labels, and the plate detector and OCR, into vpipe's models folder ($VPIPE_MODELS,
+# or ~/.local/share/vpipe/models), where --onnx and --labels find them by name, and a
+# sample video next to this script. Files already there are kept. The vehicle
+# detector, yolo26n.onnx, is exported with Ultralytics: it says how when it's
+# missing.
 set -euo pipefail
 
 models=${VPIPE_MODELS:-$HOME/.local/share/vpipe/models}
@@ -11,6 +12,12 @@ here=$(cd "$(dirname "$0")" && pwd)
 
 # Autoware's traffic light classifier, pinned to the commit of its v4.0 tag
 autoware=https://huggingface.co/AutowareFoundation/traffic_light_classifier/resolve/e17bc9873938b55f5fe8a19441b8ca1b27caca3c
+# The plate models of the ALPR example: Hugging Face files pinned to a commit, and
+# the assets of fast-plate-ocr's arg-plates release
+# (https://github.com/ankandrew/fast-plate-ocr/releases/tag/arg-plates), through
+# GitHub's API, which answers when the release's download links time out
+plates=https://huggingface.co/ishaqinu/yolo26n-license-plate-detection/resolve/b9162ec575eae48a1c3c3d42cd24e87fea83214b
+ocr=https://api.github.com/repos/ankandrew/fast-plate-ocr/releases/assets
 # A public Kaggle dataset, version 1: its API sends one file of it as a zip, with no
 # account, to a client that names itself
 kaggle=https://www.kaggle.com/api/v1/datasets/download/farzadnekouei/license-plate-recognition-for-red-light-violation
@@ -32,6 +39,10 @@ mkdir -p "$models"
 fetch "$autoware/traffic_light_classifier_mobilenetv2_batch_1.onnx" \
   "$models/traffic_light_classifier_mobilenetv2_batch_1.onnx"
 fetch "$autoware/lamp_labels.txt" "$models/lamp_labels.txt"
+# License plate detector: YOLO26n trained on license plates (AGPL-3.0)
+fetch "$plates/alpr_26n.onnx" "$models/alpr_26n.onnx"
+# Plate OCR: fast-plate-ocr's cct_s_v2_global (MIT repository)
+fetch "$ocr/373528983" "$models/cct_s_v2_global.onnx" -H "Accept: application/octet-stream"
 
 # 27 s of a street in Hong Kong at night, with a traffic light drawn in its corner
 if [ -s "$here/hongkong.mp4" ]; then
