@@ -237,6 +237,28 @@ def test_a_raw_head_needs_one_score_per_class_name(tmp_path: Path) -> None:
     # Without names, the classes are numbers
     plugin = DetectPlugin(tiny_raw_detector_onnx(tmp_path / "anon.onnx", names=None))
     assert plugin.model.head == "raw"
+    # Names from a labels file must match too
+    labels = tmp_path / "labels.txt"
+    labels.write_text("person\ncar\nbus\n")
+    path = tiny_raw_detector_onnx(tmp_path / "raw2.onnx", names=None)
+    with pytest.raises(
+        ValueError, match=r"2 class scores, but .*labels.txt names 3 classes"
+    ):
+        DetectPlugin(path, labels=str(labels))
+
+
+def test_class_names_come_from_a_labels_file(frames: Frames, tmp_path: Path) -> None:
+    labels = tmp_path / "labels.txt"
+    labels.write_text("traffic light\nbus\n")
+    anon = tiny_detector_onnx(tmp_path / "anon.onnx", names=None)
+    named = tiny_detector_onnx(tmp_path / "named.onnx")
+    white = frames.filled(0, 255)
+
+    for path in (anon, named):  # the file wins over the model's own names
+        plugin = DetectPlugin(path, labels=str(labels), classes=["traffic light"])
+        assert [d["class"] for d in _detect(plugin, white)] == ["traffic light"]
+    plugin = DetectPlugin(anon, labels=str(labels))
+    assert [d["class"] for d in _detect(plugin, white)] == ["traffic light", "bus"]
 
 
 def _rows(*rows: list[float]) -> npt.NDArray[np.float32]:
