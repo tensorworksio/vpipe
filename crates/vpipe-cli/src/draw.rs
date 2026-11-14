@@ -1,6 +1,7 @@
 //! Draws detections on a copy of a frame: a box, and a `class score` label above it
-//! (`class #track_id score` for a tracked object), followed by the text read inside
-//! the box, if any, and by the text read in its children (`parent_track_id`).
+//! (`class #track_id score` for a tracked object), followed by the values of its
+//! string attributes, such as the text read inside the box or a classifier's label,
+//! and by those of its children (`parent_track_id`).
 //!
 //! It also draws [`Shape`]s, lines and polygons given on the command line, over
 //! every frame: geometry only, for debugging, with no meaning attached to them.
@@ -100,22 +101,31 @@ impl FromStr for Shape {
 }
 
 /// The text drawn above a box: `car 0.91`, or `car #7 0.91` for a tracked object,
-/// then the text read inside the box (`attributes.text`): `plate #7 0.91 AB123CD`
+/// then the values of its string attributes, in the order of their keys, such as
+/// the text read inside the box (`attributes.text`): `plate #7 0.91 AB123CD`, or a
+/// classifier's label: `traffic light #4 1.00 red`. Empty values are skipped
 pub fn label(detection: &Detection) -> String {
     let mut label = match detection.track_id {
         Some(id) => format!("{} #{id} {:.2}", detection.class, detection.score),
         None => format!("{} {:.2}", detection.class, detection.score),
     };
-    if let Some(text) = detection.text.as_deref().filter(|text| !text.is_empty()) {
-        label.push(' ');
-        label.push_str(text);
-    }
+    push_values(&mut label, detection);
     label
 }
 
+/// Appends the non-empty values of `detection`'s string attributes to `label`
+fn push_values(label: &mut String, detection: &Detection) {
+    for (_, value) in &detection.string_attributes {
+        if !value.is_empty() {
+            label.push(' ');
+            label.push_str(value);
+        }
+    }
+}
+
 /// The labels of a frame's detections, in order: each one's [`label`], then, for a
-/// tracked object, the text read in the detections attached to it (their
-/// `parent_track_id` is its `track_id`): `car #3 0.91 AB123CD`
+/// tracked object, the values of the string attributes of the detections attached
+/// to it (their `parent_track_id` is its `track_id`): `car #3 0.91 AB123CD`
 pub fn labels(detections: &[Detection]) -> Vec<String> {
     detections
         .iter()
@@ -128,11 +138,8 @@ pub fn labels(detections: &[Detection]) -> Vec<String> {
                 .iter()
                 .filter(|child| child.parent_track_id == Some(id))
                 .filter(|child| !std::ptr::eq(*child, detection));
-            for text in children.filter_map(|child| child.text.as_deref()) {
-                if !text.is_empty() {
-                    label.push(' ');
-                    label.push_str(text);
-                }
+            for child in children {
+                push_values(&mut label, child);
             }
             label
         })
@@ -359,7 +366,21 @@ mod tests {
             text: None,
             text_score: None,
             parent_track_id: None,
+            string_attributes: Vec::new(),
         }
+    }
+
+    /// `detection` with the string attributes `pairs`, and `text` if one is named so
+    fn with_strings(mut detection: Detection, pairs: &[(&str, &str)]) -> Detection {
+        for &(key, value) in pairs {
+            if key == "text" {
+                detection.text = Some(value.to_string());
+            }
+            detection
+                .string_attributes
+                .push((key.to_string(), value.to_string()));
+        }
+        detection
     }
 
     fn pixel(pixels: &[u8], width: usize, (x, y): (usize, usize)) -> Rgb {
@@ -431,28 +452,42 @@ mod tests {
 
     #[test]
     fn the_text_read_in_a_box_ends_its_label() {
-        let mut plate = detection("plate", [0.0, 0.0, 10.0, 10.0]);
-        plate.text = Some("AB123CD".to_string());
+        let box_ = detection("plate", [0.0, 0.0, 10.0, 10.0]);
+        let mut plate = with_strings(box_.clone(), &[("text", "AB123CD")]);
         assert_eq!(label(&plate), "plate 0.50 AB123CD");
         plate.track_id = Some(7);
         assert_eq!(label(&plate), "plate #7 0.50 AB123CD");
-        plate.text = Some(String::new());
-        assert_eq!(label(&plate), "plate #7 0.50");
+        let mut empty = with_strings(box_, &[("text", "")]);
+        empty.track_id = Some(7);
+        assert_eq!(label(&empty), "plate #7 0.50");
+    }
+
+    #[test]
+    fn every_string_attribute_ends_the_label_in_the_order_of_their_keys() {
+        // As Detection::from_value reads them: string values only, keys sorted
+        let mut light = detection("traffic light", [0.0, 0.0, 10.0, 10.0]);
+        light.score = 1.0;
+        light.track_id = Some(4);
+        let light = with_strings(light, &[("kind", "vertical"), ("state", "red")]);
+        assert_eq!(label(&light), "traffic light #4 1.00 vertical red");
+        let value = serde_json::json!({
+            "class": "traffic light", "score": 1, "bbox": [0, 0, 10, 10], "track_id": 4,
+            "attributes": {"state": "red", "state_score": 0.97, "kind": "vertical"},
+        });
+        let read = Detection::from_value(&value).unwrap();
+        assert_eq!(label(&read), "traffic light #4 1.00 vertical red");
     }
 
     #[test]
     fn a_tracked_object_ends_its_label_with_the_text_of_its_children() {
         let mut car = detection("car", [0.0, 0.0, 100.0, 50.0]);
         car.track_id = Some(3);
-        let mut plate = detection("plate", [40.0, 30.0, 60.0, 40.0]);
-        plate.track_id = Some(8);
-        plate.parent_track_id = Some(3);
-        plate.text = Some("AB123CD".to_string());
-        let mut unread = plate.clone();
-        unread.text = None;
-        let mut other = plate.clone();
+        let mut unread = detection("plate", [40.0, 30.0, 60.0, 40.0]);
+        unread.track_id = Some(8);
+        unread.parent_track_id = Some(3);
+        let plate = with_strings(unread.clone(), &[("text", "AB123CD")]);
+        let mut other = with_strings(unread.clone(), &[("text", "ZZ999ZZ")]);
         other.parent_track_id = Some(4);
-        other.text = Some("ZZ999ZZ".to_string());
         assert_eq!(
             labels(&[plate.clone(), car.clone(), unread, other]),
             [
@@ -461,6 +496,12 @@ mod tests {
                 "plate #8 0.50",
                 "plate #8 0.50 ZZ999ZZ",
             ]
+        );
+        // Its own values come first, then its children's
+        let kind = with_strings(car.clone(), &[("kind", "minivan")]);
+        assert_eq!(
+            labels(&[kind, plate.clone()])[0],
+            "car #3 0.50 minivan AB123CD"
         );
         // An untracked object has no children
         car.track_id = None;

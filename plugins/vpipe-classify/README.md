@@ -18,7 +18,7 @@ vpipe-source --video street.mp4 \
 | `attributes.<attribute>` | The class the model finds most likely for the box: its name (`minivan`), or its number when the model has no names. `<attribute>` is `--attribute`, `label` by default |
 | `attributes.<attribute>_score` | Its probability, in `[0, 1]`, rounded to 4 decimals |
 
-Other attributes of the detection are kept. These keys are free-form for the protocol: the next stages, `jq` or a script after `vpipe-sink`, read them by the name given with `--attribute`. A single frame can be misread: put a tracker after it, so that the labels of one object can be compared across frames.
+Other attributes of the detection are kept. These keys are free-form for the protocol: the next stages, `jq` or a script after `vpipe-sink`, read them by the name given with `--attribute`. [`vpipe-view`](../../crates/vpipe-cli/README.md#vpipe-view) shows the label at the end of the box's (`car #3 0.91 minivan`). A single frame can be misread: put a tracker after it, so that the labels of one object can be compared across frames.
 
 ## Options
 

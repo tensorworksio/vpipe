@@ -129,6 +129,9 @@ pub struct Detection {
     pub text: Option<String>,
     /// `attributes.text_score`: the confidence of `text`, in [0, 1]
     pub text_score: Option<f64>,
+    /// The `attributes` whose value is a string, `text` included, in the order of
+    /// their keys: `("state", "red")`. The other values (numbers, lists) aren't kept
+    pub string_attributes: Vec<(String, String)>,
 }
 
 impl Detection {
@@ -169,11 +172,15 @@ impl Detection {
                     .context("parent_track_id is not an unsigned integer")?,
             ),
         };
-        let (mut text, mut text_score) = (None, None);
+        let (mut text, mut text_score, mut string_attributes) = (None, None, Vec::new());
         if let Some(attributes) = object.get("attributes") {
             let attributes = attributes
                 .as_object()
                 .context("attributes is not an object")?;
+            string_attributes = attributes
+                .iter()
+                .filter_map(|(key, value)| Some((key.clone(), value.as_str()?.to_string())))
+                .collect();
             if let Some(value) = attributes.get("text") {
                 let value = value.as_str().context("attributes.text is not a string")?;
                 text = Some(value.to_string());
@@ -195,6 +202,7 @@ impl Detection {
             parent_track_id,
             text,
             text_score,
+            string_attributes,
         })
     }
 }
@@ -286,6 +294,13 @@ mod tests {
             let attributes = &value["attributes"];
             assert_eq!(detection.text.as_deref(), attributes["text"].as_str());
             assert_eq!(detection.text_score, attributes["text_score"].as_f64());
+            let strings: Vec<(String, String)> = attributes
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
+                .collect();
+            assert_eq!(detection.string_attributes, strings);
         }
     }
 
