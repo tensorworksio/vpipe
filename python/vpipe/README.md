@@ -4,10 +4,10 @@ This package is what plugin authors import. It provides **`VPipePlugin`**, a bas
 
 | File | Content |
 | :--- | :--- |
-| `__init__.py` | Public API: `PyShmArena`, `VPipePlugin`, `Frame`, `Meta`, `Detection`, `check_detection`, `ProtocolError`, `find_model`, `model_arg`, `models_dir`, `VPIPE_VERSION`, `shm_dir`, `shm_path` |
+| `__init__.py` | Public API: `PyShmArena`, `VPipePlugin`, `Frame`, `Meta`, `Detection`, `check_detection`, `ProtocolError`, `find_model`, `model_arg`, `models_dir`, `class_names`, `read_labels`, `onnx_metadata`, `VPIPE_VERSION`, `shm_dir`, `shm_path` |
 | `py.typed` | Tells type checkers that the package has type annotations |
 | `plugin.py` | `VPipePlugin`: stdio loop, `stdout` protection, zero-copy frame view, `process_meta`, `emit`, `finish` |
-| `models.py` | `models_dir()`, `find_model()`, `model_arg()`: where plugins find their models |
+| `models.py` | `models_dir()`, `find_model()`, `model_arg()`: where plugins find their models. `class_names()`, `read_labels()`, `onnx_metadata()`: their class names |
 | `protocol.py` | `check_line()`: checks that a JSONL line points at a frame the SDK can read. `Detection` and `check_detection()`: one entry of `detections` |
 | `tensor_bridge.py` | `frame_tensor()`, `crop()`, `to_nchw()`, `letterbox()`, `crop_batch()`: frames → `tinygrad.Tensor` model inputs |
 | `_core.pyi` | Type stub for the compiled Rust module |
@@ -318,6 +318,14 @@ parser.add_argument("--onnx", required=True, type=model_arg, help="Re-ID model")
 ```
 
 With `type=vpipe.model_arg`, `--onnx` takes a path, or a bare file name looked up in that folder (`--onnx osnet.onnx`), and passes the plugin the file's path. A path to an existing file always wins. A missing model is a usage error (exit status 2) that says where it was looked for, instead of a traceback from the model loader. `vpipe.find_model(name)` does the lookup outside `argparse`.
+
+A model's classes have names in its file when Ultralytics exported it (the `names` entry of the ONNX metadata), and often in a labels file next to it otherwise: one name per line, in the order of the model's classes. `vpipe.class_names(model_path, labels)` returns them by class number: those of the labels file when one is given, otherwise those of the file's metadata, otherwise none (`{}`), and the classes are then known by their number. A plugin takes the labels file as `--labels FILE`, with `type=model_arg` too, so that a labels file in the models folder is found by name:
+
+```python
+parser.add_argument("--labels", type=model_arg, help="class names, one per line")
+...
+names = class_names(args.onnx, args.labels)  # {0: "green", 1: "left,red", ...}
+```
 
 ### Running a model with Tinygrad (sketch)
 
