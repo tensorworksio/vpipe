@@ -55,6 +55,31 @@ jq -s -c '[.[].vehicles[]] | group_by(.track_id)[]
 
 Those are the six plates readable in `paris.mp4`, one per vehicle. The vehicles dropped by `select` never had the same text read 3 times: their plates stay too small or slanted to read.
 
+## A watchlist of plates
+
+The lines of `alpr.sh` are the end of the pipeline: what to do with them is up to the tools that read JSON lines, with no stage of vpipe. To alert when a plate of `watchlist.txt` (one plate per line) is seen, `jq` keeps the vehicles whose plate is on the list, and writes the first one of each `track_id` only, with its frame:
+
+```bash
+printf '%s\n' AJ415TR DX279BR > watchlist.txt
+./alpr.sh paris.mp4 | jq -n -c --unbuffered --rawfile list watchlist.txt '
+  ($list | split("\n") | map(select(length > 0))) as $watch
+  | foreach (inputs | . as {$frame_id} | .vehicles[] | select(.plate | IN($watch[])) | . + {$frame_id}) as $v
+      ({}; .[$v.track_id | tostring] += 1; if .[$v.track_id | tostring] == 1 then $v else empty end)'
+```
+
+```json
+{"track_id":14,"class":"car","plate":"AJ415TR","score":0.9945,"frame_id":106}
+{"track_id":22,"class":"car","plate":"DX279BR","score":0.9831,"frame_id":201}
+```
+
+To publish each alert to an [MQTT](https://mqtt.org) broker, pipe them to Mosquitto's `mosquitto_pub` (from the `mosquitto-clients` package), which sends one message per line with `-l`. `jq --unbuffered` writes each alert as soon as it is found, so the message goes out at once:
+
+```bash
+./alpr.sh paris.mp4 | jq -n -c --unbuffered ... | mosquitto_pub -h localhost -t vpipe/plates -l
+```
+
+**Exact or fuzzy.** `jq` needs the exact text, and is deterministic, instant and free. But a plate is read by a model, frame after frame, and a read can be off by a character: car 14's plate also reads `AJ413TM` or `AJ15TR`, which the list above misses. Close matches, or rules in plain language ("a truck with a plate that starts with AB"), are where an LLM earns its place: feed the same lines to the command-line client of an LLM, with the rule in its prompt, after `jq` has kept one line per vehicle. Its answers are a model's, which can miss a plate or match a wrong one: keep `jq` for the rules that must not fail.
+
 ## How the stages are set
 
 | Stage | Option | Why |

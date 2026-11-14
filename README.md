@@ -228,7 +228,7 @@ Read [`AGENTS.md`](./AGENTS.md) before changing code: it covers dependencies, fo
 | [`crates/vpipe-cli`](./crates/vpipe-cli/README.md) | How a pipeline works, the JSONL message format, the rules of a stage, every `vpipe-*` tool, and building pipelines (fan-out, several cameras, backpressure) |
 | [`python/vpipe`](./python/vpipe/README.md) | The Python SDK: [writing a plugin](./python/vpipe/README.md#writing-a-plugin) as a project of its own, `VPipePlugin`'s execution loop, options, models and the Tinygrad tensor bridge |
 | [`plugins`](./plugins/README.md) | The official plugins (`vpipe-detect`, `vpipe-track`, `vpipe-ocr`), each a project like a plugin of yours, and their models |
-| [`examples/alpr`](./examples/alpr/README.md) | Reading license plates with downloaded models: the pipeline, how its stages are set, and one plate per vehicle |
+| [`examples/alpr`](./examples/alpr/README.md) | Reading license plates with downloaded models: the pipeline, how its stages are set, one plate per vehicle, and a watchlist |
 | [`crates/libvpipe-shm`](./crates/libvpipe-shm/README.md) | The ring buffer in shared memory: memory layout, `ref_count` lifecycle, Linux and macOS |
 | [`crates/vpipe-py`](./crates/vpipe-py/README.md) | The Rust → Python binding (`vpipe._core`) |
 
