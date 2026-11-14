@@ -1,6 +1,6 @@
 # Red light — Reporting the vehicles that cross a stop line on red
 
-Reports the vehicles of a video file or a camera that cross a stop line, with the state of the traffic light when they do and their license plate, using vpipe's generic stages and five pretrained ONNX models. Two detectors box the vehicles and their plates, a classifier reads the traffic light in a **fixed region** of the frame (`vpipe-classify --roi`), a tracker follows each vehicle across frames and attaches its plate to it, and an OCR model reads the plates: that is the work done on the frames. After `vpipe-sink`, [`events.py`](./events.py) turns the lines into **event lines** (a vehicle crossed the line of [`stop.toml`](./stop.toml)), each with the light's state on that frame, and [`crossings.jq`](./crossings.jq) writes each crossing with a `red` flag and the vehicle's plate.
+Reports the vehicles of a video file or a camera whose license plate crosses a stop line, with the state of the traffic light when it does and the plate's text, using vpipe's generic stages and five pretrained ONNX models. Two detectors box the vehicles and their plates, a classifier reads the traffic light in a **fixed region** of the frame (`vpipe-classify --roi`), a tracker follows each vehicle across frames and attaches its plate to it, and an OCR model reads the plates: that is the work done on the frames. After `vpipe-sink`, [`events.py`](./events.py) turns the lines into **event lines** (a vehicle's plate crossed the line of [`stop.toml`](./stop.toml)), each with the light's state on that frame, and [`crossings.jq`](./crossings.jq) writes each crossing with a `red` flag and the vehicle's plate.
 
 ```mermaid
 flowchart LR
@@ -11,11 +11,11 @@ flowchart LR
     TRK --> OCR["vpipe-ocr<br/>cct_s_v2_global.onnx:<br/>the plates' text"]
     OCR --> VIEW["vpipe-view --draw<br/>window or --out"]
     VIEW --> SINK["vpipe-sink"]
-    SINK --> EV["events.py stop.toml<br/>event lines,<br/>with the light in context"]
+    SINK --> EV["events.py --anchor-part License_Plate<br/>stop.toml: event lines,<br/>with the light in context"]
     EV --> JQ["jq -f crossings.jq<br/>one line per crossing:<br/>red, and the plate"]
 ```
 
-`events.py` is a copy of the [car counting](../car-counting/README.md) example's: each example stands alone. It isn't a stage of vpipe: it reads the stream after `vpipe-sink`, where no slot is held, and needs only Python 3.11 or later, which `red-light.sh` gets through `uv`.
+`events.py` is a copy of the [car counting](../car-counting/README.md) example's, with an option of its own, `--anchor-part` (see [The line](#the-line)): each example stands alone. It isn't a stage of vpipe: it reads the stream after `vpipe-sink`, where no slot is held, and needs only Python 3.11 or later, which `red-light.sh` gets through `uv`.
 
 ## Run it
 
@@ -27,23 +27,23 @@ It needs the `vpipe-*` tools and the official plugins (`./install.sh --plugins`,
 ./red-light.sh hongkong.mp4 --out red-light.mp4 -- -c:v libx264 -pix_fmt yuv420p   # records instead
 ```
 
-The options after the input go to [`vpipe-view`](../../crates/vpipe-cli/README.md#vpipe-view). The models compile for about 30 seconds before the first frame. Then each vehicle that crosses the line prints one line, 2 seconds of video later (see [The plate](#the-plate)), with the time of the crossing in the video (`at_s`), its `track_id`, the light's state on that frame, `red`, and its plate. On `hongkong.mp4`:
+The options after the input go to [`vpipe-view`](../../crates/vpipe-cli/README.md#vpipe-view). The models compile for about 30 seconds before the first frame. Then each vehicle whose plate crosses the line prints one line, 2 seconds of video later (see [The plate](#the-plate)), with the time of the crossing in the video (`at_s`), its `track_id`, the light's state on that frame, `red`, and its plate. On `hongkong.mp4`:
 
 ```json
-{"at_s":6.759579235,"track_id":19,"class":"car","line":"stop","direction":"in","light":"green","red":false,"plate":"KT4540"}
-{"at_s":11.01279763,"track_id":38,"class":"car","line":"stop","direction":"in","light":"red","red":true,"plate":"YB6433"}
-{"at_s":12.797630349,"track_id":42,"class":"car","line":"stop","direction":"in","light":"red","red":true,"plate":"NN773"}
-{"at_s":14.924239547,"track_id":49,"class":"car","line":"stop","direction":"in","light":"red","red":true,"plate":"SB4212"}
-{"at_s":22.55724756,"track_id":59,"class":"truck","line":"stop","direction":"in","light":"red","red":true,"plate":"XP1329"}
+{"at_s":8.202635476,"track_id":19,"class":"car","line":"stop","direction":"in","light":"yellow","red":false,"plate":"KT4540"}
+{"at_s":10.329244673,"track_id":31,"class":"truck","line":"stop","direction":"in","light":"yellow","red":false,"plate":"CC435"}
+{"at_s":11.924201572,"track_id":38,"class":"car","line":"stop","direction":"in","light":"red","red":true,"plate":"YB6433"}
+{"at_s":16.709072266,"track_id":49,"class":"car","line":"stop","direction":"in","light":"green","red":false,"plate":"SB4212"}
+{"at_s":20.05088672,"track_id":56,"class":"car","line":"stop","direction":"in","light":"yellow","red":false,"plate":"YA8262"}
 ```
 
-Four vehicles cross on red, and one on green, each with its plate. The car at 11.01 s crosses on the very frame the light turns red: a rule for real fines would give the light's change a grace time. The video is a **demo clip**: shots of a street in Hong Kong, edited together, with a traffic light that the dataset's author drew in the top-right corner of every frame, cycling green, yellow and red. The vehicles don't obey it: they only show how the stages work together. On a real camera, the light and the line are those of the intersection.
+One vehicle crosses on red, three on yellow and one on green, each with its plate. The video is a **demo clip**: shots of a street in Hong Kong, edited together, with a traffic light that the dataset's author drew in the top-right corner of every frame, cycling green, yellow and red. The vehicles don't obey it: they only show how the stages work together. On a real camera, the light and the line are those of the intersection.
 
 The violations only, or just their plates:
 
 ```bash
 ./red-light.sh hongkong.mp4 | jq -c 'select(.red)'
-./red-light.sh hongkong.mp4 | jq -r 'select(.red) | .plate'    # YB6433, NN773, SB4212, XP1329
+./red-light.sh hongkong.mp4 | jq -r 'select(.red) | .plate'    # YB6433
 ```
 
 On an RTX 2070, the whole pipeline reads `hongkong.mp4` at 28 fps, and at 44 fps without the plates.
@@ -86,7 +86,7 @@ It was trained on Japanese lights, which are **horizontal**. A vertical light, c
 
 The plates are read as in the [ALPR example](../alpr/README.md): a second detector boxes them (`alpr_26n.onnx`), `vpipe-track --attach` gives each one the `track_id` of the vehicle around it as its `parent_track_id`, and `vpipe-ocr` reads its text. A plate is often read on many frames, and a single frame can misread a character: car 49's plate reads `SB4212` 68 times, but also `SH4212` or `SR4212`.
 
-[`crossings.jq`](./crossings.jq) keeps, for each vehicle, the total score of each text read in its plates, from the frame lines that `events.py` passes on. A vehicle's plate is the text with the highest total. The plate is often read best after the crossing, when the vehicle is closest to the camera, so each crossing is written **2 seconds of video after it** (`--argjson wait 2`), with the plate read best by then, or `null` if none was read. Here, taking the best read at the crossing itself would miss car 38's plate (its shot starts with the car at the line, its plate read only after it) and give car 49 `SH4212`, its best read before it crosses. At the end of the input, the crossings still waiting are written at once.
+[`crossings.jq`](./crossings.jq) keeps, for each vehicle, the total score of each text read in its plates, from the frame lines that `events.py` passes on. A vehicle's plate is the text with the highest total. The plate is often read best after the crossing, when the vehicle is closest to the camera, so each crossing is written **2 seconds of video after it** (`--argjson wait 2`), with the plate read best by then, or `null` if none was read. Here, taking the best read at the crossing itself would give car 19 `B449`, instead of `KT4540`. At the end of the input, the crossings still waiting are written at once.
 
 Only the plates that have a `track_id` count: as in the ALPR example, those without one are mostly misread.
 
@@ -100,7 +100,15 @@ name = "stop"
 points = [[0.25, 0.8], [1, 0.8]]
 ```
 
-Drawn from left to right, its `in` side is below it, so a vehicle that comes toward the camera crosses it `in`. A vehicle crosses it when the bottom-center of its box, where its wheels touch the road, has stayed on the other side for 3 frames. A vehicle seen first below the line, such as one that enters the frame there, crosses nothing: on `hongkong.mp4`, the close shots start with cars already below it.
+Drawn from left to right, its `in` side is below it, so a vehicle that comes toward the camera crosses it `in`. A vehicle seen first below the line, such as one that enters the frame there, crosses nothing: on `hongkong.mp4`, the close shots start with cars already below it.
+
+**A vehicle crosses it when its plate does.** The bottom of a vehicle's box is its front bumper's shadow, in front of the car: it crosses the stop line while the car stops just behind it. `red-light.sh` runs `events.py --anchor-part License_Plate`, which places each tracked vehicle at the bottom-center of the plate attached to it (`parent_track_id`), not of its own box, and counts a crossing once that point has stayed on the other side for 3 frames:
+
+- **On a frame where its plate isn't seen, a vehicle stands nowhere:** it neither moves nor crosses. Taking its box instead would jump the point by the plate's height, across the line.
+- **Only a plate in the lower half of its vehicle's box counts.** The plate detector also boxes a taxi's roof sign, which `vpipe-track --attach` gives to the taxi: it would make the taxi cross back and forth.
+- **A vehicle is reported once, on its first crossing `in`** (`crossings.jq`). A car close to the camera, whose plate has left the frame, holds the plate of the car behind it in its box: here, car 19 crosses back `out` that way, 3 seconds after its crossing.
+
+A vehicle whose plate is never seen near the line isn't reported. A plate sits higher than the road, so the line goes where the plates are when the vehicles reach the stop line: on `hongkong.mp4`, moving it from 80% to 75% of the frame's height changes which vehicles cross, and when.
 
 **For another camera,** write a file of your own, with the stop line where the vehicles must stop, and pass it in `PLACES`, with the light's region in `LIGHT`:
 
@@ -112,13 +120,13 @@ The file's format, its other keys and the event lines are those of the car count
 
 ## Recipes
 
-With `events.py` in a pipeline ending like `red-light.sh`'s, `... | vpipe-sink | ./events.py stop.toml | jq ...`:
+With `events.py` in a pipeline ending like `red-light.sh`'s, `... | vpipe-sink | ./events.py --anchor-part License_Plate stop.toml | jq ...`. These read every crossing of the event lines, crossings back `out` included, unlike `crossings.jq`:
 
 | Answer | `jq` |
 | :--- | :--- |
 | Every crossing, with the light's state | `jq -c 'select(.event == "line_cross") \| {pts_ns, track_id, class, light: .context["traffic light"][0].state}'` |
 | The crossings on red only | `jq -c 'select(.event == "line_cross" and (.context["traffic light"][0].state // "" \| split(",") \| index("red")))'` |
-| The number of crossings by state, at the end (`{"green":1,"red":4}`) | `jq -n -c 'reduce (inputs \| select(.event == "line_cross")) as $e ({}; .[$e.context["traffic light"][0].state // "none"] += 1)'` |
+| The number of crossings by state, at the end (`{"yellow":3,"red":2,"green":1}`) | `jq -n -c 'reduce (inputs \| select(.event == "line_cross")) as $e ({}; .[$e.context["traffic light"][0].state // "none"] += 1)'` |
 
 The light's changes need no `events.py`: they are in the frames' lines, which `vpipe-sink` echoes. One line per change, with `foreach`:
 
@@ -154,8 +162,9 @@ To publish the violations to an [MQTT](https://mqtt.org) broker, one message per
 | `vpipe-ocr` | `--classes License_Plate --min-width 40` | Reads only the plates, and skips those under 40 pixels wide, which are rarely readable |
 | `vpipe-ocr` | `--alphabet 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_ --pad _` | The model's alphabet and padding, from its `cct_s_v2_global_plate_config.yaml` |
 | `vpipe-view` | `--draw` from `events.py --draw-args` | Draws the line over the frames |
+| `events.py` | `--anchor-part License_Plate` | A vehicle crosses the line when its plate does: see [The line](#the-line) |
 | `events.py` | `stop.toml` (`PLACES`) | The stop line. Each event's `context` holds the light's state on its frame |
-| `jq` | `-f crossings.jq --argjson wait 2` | One line per crossing, 2 seconds of video after it, with `red` and the vehicle's plate |
+| `jq` | `-f crossings.jq --argjson wait 2` | One line per vehicle, on its first crossing `in`, 2 seconds of video after it, with `red` and its plate |
 
 `vpipe-classify` runs before `vpipe-track`, so the light gets a `track_id` too: it stays in its region, and crosses nothing. `jq` comes **after** `vpipe-sink`, since it drops lines: see [Building pipelines](../../crates/vpipe-cli/README.md#building-pipelines).
 
@@ -163,7 +172,7 @@ To publish the violations to an [MQTT](https://mqtt.org) broker, one message per
 
 - **One frame's state.** A crossing takes the state that the classifier read on its frame, with no smoothing over the frames before it: a misread frame gives a wrong `red`. Here, the readings were the same on every frame of a phase.
 - **One light per region.** For several lights, give `vpipe-classify` one `--roi` each, with classes of their own (`light left`, `light right`), and read each one's state in `context`.
-- **A plate needs to be seen.** A vehicle whose plate is hidden, too small or unread in the 2 seconds after its crossing gets `"plate": null`. The OCR model reads plates of 65 countries; read the ALPR example for its limits.
+- **A plate needs to be seen.** A vehicle whose plate isn't detected near the line doesn't cross it, and one whose plate is unread in the 2 seconds after its crossing gets `"plate": null`. The OCR model reads plates of 65 countries; read the ALPR example for its limits.
 - **Tracked vehicles only.** A vehicle whose track breaks while it crosses the line isn't reported: its new track starts on the other side.
 - **The light's position is fixed.** A camera that moves, or a video edited from several framings, needs the region of each framing. `hongkong.mp4`'s light is drawn at the same place on all of its shots.
 

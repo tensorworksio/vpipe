@@ -21,7 +21,10 @@ for `zone_now`, the object's `track_id` and `class`, and `context`: the detectio
 of the frame with string attributes, by class (a traffic light's `state`, a
 plate's `text`).
 
-An object stands at the bottom-center of its box. A change counts once it held for
+An object stands at the bottom-center of its box, or, with --anchor-part CLASS, of
+the detection of CLASS attached to it (vpipe-track --attach): a car crosses a line
+when its plate does, and stands nowhere on a frame where its plate isn't seen. A
+change counts once it held for
 --min-frames frames in a row, so a box that jitters on a line counts nothing, and
 an object's first frame only tells where it is. Detections with a
 `parent_track_id` are skipped: their parent counts. Untracked detections count in
@@ -273,10 +276,17 @@ def context(detections: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]
 class Source:
     """The objects of one source, and what its zones held on its last frame."""
 
-    def __init__(self, places: Places, min_frames: int, forget_after: int) -> None:
+    def __init__(
+        self,
+        places: Places,
+        min_frames: int,
+        forget_after: int,
+        anchor_part: str | None = None,
+    ) -> None:
         self.places = places
         self.min_frames = min_frames
         self.forget_after = forget_after
+        self.anchor_part = anchor_part
         self.frames = 0
         self._tracks: dict[int, _Track] = {}
         self._now: dict[str, dict[str, int]] = {}
@@ -290,15 +300,22 @@ class Source:
         events: list[Event] = []
         now: dict[str, dict[str, int]] = {zone.name: {} for zone in self.places.zones}
         frame_context: dict[str, list[dict[str, Any]]] | None = None
+        parts = self._parts(detections)
         for detection in detections:
             if "parent_track_id" in detection:
                 continue
             kind = str(detection.get("class"))
-            point = anchor(detection["bbox"], size)
+            track_id = detection.get("track_id")
+            bbox = detection["bbox"]
+            if self.anchor_part is not None:
+                if track_id not in parts:
+                    # Its part isn't seen: it stands nowhere on this frame
+                    continue
+                bbox = parts[track_id]
+            point = anchor(bbox, size)
             for zone in self.places.zones:
                 if zone.contains(point):
                     now[zone.name][kind] = now[zone.name].get(kind, 0) + 1
-            track_id = detection.get("track_id")
             if track_id is None:
                 continue
             for change in self._move(self._track(track_id), point):
@@ -314,6 +331,35 @@ class Source:
                 events.append({"event": "zone_now", "zone": name, "now": objects})
         self._now = now
         return events
+
+    def _parts(self, detections: list[dict[str, Any]]) -> dict[int, list[float]]:
+        """The box of each object's part of class `anchor_part`, by the object's
+        `track_id`: the part with the highest score among those whose center is in
+        the lower half of the object's box, where a vehicle's plate is (a sign on its
+        roof or a window isn't)."""
+        parts: dict[int, list[float]] = {}
+        best: dict[int, float] = {}
+        if self.anchor_part is None:
+            return parts
+        boxes = {
+            detection["track_id"]: detection["bbox"]
+            for detection in detections
+            if "track_id" in detection and "parent_track_id" not in detection
+        }
+        for detection in detections:
+            parent = detection.get("parent_track_id")
+            if not isinstance(parent, int) or parent not in boxes:
+                continue
+            if detection.get("class") != self.anchor_part:
+                continue
+            _, top, _, bottom = boxes[parent]
+            _, y1, _, y2 = detection["bbox"]
+            if (y1 + y2) / 2 < (top + bottom) / 2:
+                continue
+            score = float(detection.get("score", 0))
+            if parent not in best or score > best[parent]:
+                best[parent], parts[parent] = score, detection["bbox"]
+        return parts
 
     def _track(self, track_id: int) -> _Track:
         track = self._tracks.get(track_id)
@@ -382,10 +428,17 @@ class Source:
 class Events:
     """The sources seen, each with its own objects."""
 
-    def __init__(self, places: Places, min_frames: int, forget_after: int) -> None:
+    def __init__(
+        self,
+        places: Places,
+        min_frames: int,
+        forget_after: int,
+        anchor_part: str | None = None,
+    ) -> None:
         self.places = places
         self.min_frames = min_frames
         self.forget_after = forget_after
+        self.anchor_part = anchor_part
         self.sources: dict[str, Source] = {}
 
     def of_line(self, meta: object) -> list[Event]:
@@ -400,7 +453,10 @@ class Events:
         source = self.sources.get(name)
         if source is None:
             source = self.sources[name] = Source(
-                self.places.of_source(name), self.min_frames, self.forget_after
+                self.places.of_source(name),
+                self.min_frames,
+                self.forget_after,
+                self.anchor_part,
             )
         frame = {"source": name, "frame_id": meta.get("frame_id")}
         if "pts_ns" in meta:
@@ -451,6 +507,13 @@ def main(argv: list[str] | None = None) -> int:
         help="frames of its source after which an unseen object is forgotten "
         "(default: 300)",
     )
+    parser.add_argument(
+        "--anchor-part",
+        metavar="CLASS",
+        help="place each tracked object at the bottom-center of its attached "
+        "detection of CLASS (its parent_track_id), such as its license plate, "
+        "instead of its own box; an object without one on a frame stands nowhere",
+    )
     args = parser.parse_args(argv)
     if args.min_frames < 1 or args.forget_after < 1:
         parser.error("--min-frames and --forget-after must be 1 or more")
@@ -462,7 +525,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.draw_args:
         print(" ".join(draw_args(places)))
         return 0
-    events = Events(places, args.min_frames, args.forget_after)
+    events = Events(places, args.min_frames, args.forget_after, args.anchor_part)
     failed = run(events, sys.stdin, sys.stdout)
     if failed:
         print(f"events.py: {failed} line(s) failed", file=sys.stderr)
