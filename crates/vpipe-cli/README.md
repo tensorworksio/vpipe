@@ -294,6 +294,14 @@ vpipe-source --device /dev/video0 | vpipe-detect --onnx yolo26n.onnx | vpipe-vie
 
 It draws a box per entry of `detections`, with a `class score` label (`class #track_id score` for an object followed by [`vpipe-track`](../../plugins/vpipe-track/README.md)), followed by the text read inside the box by [`vpipe-ocr`](../../plugins/vpipe-ocr/README.md) (`License_Plate #7 0.91 AJ415TR`), in a color that depends on the class only. A tracked object's label ends with the text read in the detections attached to it (`parent_track_id`, see [`vpipe-track --attach`](../../plugins/vpipe-track/README.md#attaching-parts-to-their-object)): `car #3 0.88 AJ415TR`, where the plate is too small to read its own label. It reads detections in the [protocol's format](#the-message-format-jsonl), so it draws those of any plugin. An entry that doesn't follow it (no `score`, say) isn't drawn: the first one is reported on `stderr`, and the total at the end.
 
+**Lines and polygons, for debugging.** `--draw` draws a shape over every frame, in yellow, after the detections: `line:X,Y:X,Y[:LABEL]` (2 points or more), or `poly:X,Y:X,Y:X,Y[:LABEL]` (3 points or more, closed, not filled). Points are relative to the frame, like `0,1` for its bottom-left corner, so a shape fits any resolution; the label is drawn at the first point. Each shape is a single word, with no spaces, so that a script can print the options:
+
+```bash
+... | vpipe-view --draw line:0,0.95:1,0.8:count --draw poly:0.1,0.1:0.5,0.1:0.3,0.4:gate | vpipe-sink
+```
+
+It is geometry only: `vpipe-view` gives the shapes no meaning, and knows nothing of the file they come from. A script that has a file of lines and zones of its own prints these options for it.
+
 ```mermaid
 flowchart TD
     IN["read a line from stdin"] --> MEM{"has memory?"}
@@ -303,7 +311,7 @@ flowchart TD
     COPY --> OUT["write the line to stdout"]
     OUT --> SEND["put the frame in the arena's mailbox<br/>(replaces a frame still waiting)"]
     SEND --> IN
-    SEND -.-> THREAD["writer thread: draw the boxes, write rgb24 to ffplay,<br/>or to ffmpeg with each frame's time (Matroska)"]
+    SEND -.-> THREAD["writer thread: draw the boxes and the --draw shapes,<br/>write rgb24 to ffplay, or to ffmpeg with each frame's time (Matroska)"]
 ```
 
 **Never slower than the pipeline.** The frame is copied before its line goes on, because once the sink has released the slot the source refills it. A thread per arena then draws and writes it to `ffplay`, through a one-frame mailbox: when the window is behind, the newest frame replaces the one waiting (latest wins), so a slow window never slows the pipeline. At the end, the number of frames skipped this way is printed. `ffplay` gets a frame rate of 1000 with `-sync video -framedrop`, so it shows each frame as soon as it arrives and keeps no backlog.
@@ -311,6 +319,7 @@ flowchart TD
 | Option | Default | Description |
 | :--- | :--- | :--- |
 | `--out OUTPUT` | — | Record to this file or URL with `ffmpeg` instead of showing a window. A recording keeps **every** frame: when the encoder is behind, the pipeline waits for it. One arena only: the lines of other arenas just pass through |
+| `--draw SHAPE` | — | Draw a line (`line:X,Y:X,Y[:LABEL]`) or a polygon (`poly:X,Y:X,Y:X,Y[:LABEL]`) over every frame, with points in `[0, 1]`, relative to the frame. Repeat it for several shapes. A bad shape stops `vpipe-view` before it reads a line |
 | `--fps F` | 25 | Frame rate of the lines without `pts_ns`, in a recording: each of their frames comes 1/F after the previous one. The frames of `vpipe-source` have a `pts_ns`, and keep their time in the video. The last frame of a recording lasts 1/F |
 | `-- OPTIONS…` | — | `ffmpeg` output options, placed before `OUTPUT`: a codec, `-y` to overwrite, … For an MP4 that every player reads, add `-c:v libx264 -pix_fmt yuv420p` |
 

@@ -12,7 +12,7 @@ use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use vpipe_cli::draw::class_color;
+use vpipe_cli::draw::{class_color, SHAPE_COLOR};
 
 /// [height, width, channels]
 const SMALL: [usize; 3] = [48, 64, 3];
@@ -191,6 +191,56 @@ fn the_window_gets_the_newest_frame_with_its_detections_drawn() {
     let last = frames.len() / frame_bytes - 1;
     std::fs::write(dir.0.join("last"), &frames[last * frame_bytes..]).unwrap();
     check_frames(&dir.0.join("last"), &[30]);
+}
+
+#[test]
+fn shapes_are_drawn_over_every_frame() {
+    let (shm, dir) = (ShmGuard::new("view_draw"), TempDir::new("draw"));
+    let _arena = arena(&shm, 2, SMALL);
+    dir.fake_ffplay(r#"cat > "$DIR/frames""#);
+
+    let lines: Vec<Value> = (0..2).map(|i| frame_line(&shm, i, SMALL)).collect();
+    let input = lines_of(&lines);
+    let output = run_view(
+        &[
+            "--draw",
+            "line:0,1:1,1",
+            "--draw",
+            "poly:0.8,0:1,0:1,0.2:zone",
+        ],
+        &dir.path_env(),
+        &input,
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(String::from_utf8_lossy(&output.stdout), input);
+
+    let [height, width, _] = SMALL;
+    let frame_bytes: usize = SMALL.iter().product();
+    let frames = std::fs::read(dir.0.join("frames")).unwrap();
+    assert!(!frames.is_empty());
+    for frame in frames.chunks(frame_bytes) {
+        // The line along the bottom row, under the detection's box
+        assert_eq!(pixel(frame, width, (0, height - 1)), SHAPE_COLOR);
+        assert_eq!(pixel(frame, width, (width / 2, height - 1)), SHAPE_COLOR);
+        // The polygon's right side, and the detection's box still drawn
+        assert_eq!(pixel(frame, width, (width - 1, 5)), SHAPE_COLOR);
+        assert_eq!(pixel(frame, width, (8, 19)), class_color("person"));
+    }
+}
+
+#[test]
+fn a_bad_shape_is_refused_before_any_line() {
+    let output = run_view(
+        &["--draw", "line:0,0:2,1"],
+        &std::env::var("PATH").unwrap(),
+        "",
+    );
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        stderr(&output).contains("must be a point X,Y with X and Y in [0, 1]"),
+        "{}",
+        stderr(&output)
+    );
 }
 
 #[test]

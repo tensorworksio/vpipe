@@ -13,6 +13,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::io::{self, BufRead, ErrorKind, Write};
 use std::process::ExitCode;
+use vpipe_cli::draw::Shape;
 use vpipe_cli::pipe::{exit_for_closed_stdout, watch_stdout};
 use vpipe_cli::protocol::{self, Memory};
 
@@ -33,6 +34,12 @@ struct Args {
     /// lasts 1/FPS. Frames with a pts_ns keep their time in the video
     #[arg(long, default_value = "25", requires = "out", value_parser = parse_fps)]
     fps: f64,
+
+    /// Draw a line or a polygon over every frame, for debugging: `line:X,Y:X,Y[:LABEL]`
+    /// or `poly:X,Y:X,Y:X,Y[:LABEL]`, with points relative to the frame ((0,0) is the
+    /// top-left corner, (1,1) the bottom-right one). Repeat it for several shapes
+    #[arg(long, value_name = "SHAPE")]
+    draw: Vec<Shape>,
 
     /// Options of ffmpeg's output, placed before OUTPUT, e.g.
     /// `-- -c:v libx264 -pix_fmt yuv420p`
@@ -82,7 +89,13 @@ impl Invalid {
     }
 }
 
-fn start(name: &str, shape: [usize; 3], mode: &Mode, views: &Views) -> Result<View> {
+fn start(
+    name: &str,
+    shape: [usize; 3],
+    mode: &Mode,
+    shapes: &[Shape],
+    views: &Views,
+) -> Result<View> {
     if matches!(mode, Mode::Record { .. }) && views.values().any(Option::is_some) {
         bail!("--out records one arena only");
     }
@@ -96,7 +109,7 @@ fn start(name: &str, shape: [usize; 3], mode: &Mode, views: &Views) -> Result<Vi
         "memory.shape {shape:?} doesn't match the {} bytes of each slot",
         arena.frame_bytes()
     );
-    let output = Output::start(name, width, height, mode)?;
+    let output = Output::start(name, width, height, mode, shapes)?;
     Ok(View {
         arena,
         shape,
@@ -110,6 +123,7 @@ fn start(name: &str, shape: [usize; 3], mode: &Mode, views: &Views) -> Result<Vi
 fn capture(
     views: &mut Views,
     mode: &Mode,
+    shapes: &[Shape],
     invalid: &mut Invalid,
     line_no: usize,
     line: &[u8],
@@ -126,7 +140,7 @@ fn capture(
     let name = slot.shm_name.as_str();
 
     if !views.contains_key(name) {
-        let view = match start(name, shape, mode, views) {
+        let view = match start(name, shape, mode, shapes, views) {
             Ok(view) => Some(view),
             Err(e) => {
                 log(&format!("{name}: {e:#}; its lines only pass through"));
@@ -178,7 +192,12 @@ fn capture(
 }
 
 /// Copies stdin to stdout line by line, and sends each frame to its output
-fn pass_through(views: &mut Views, mode: &Mode, invalid: &mut Invalid) -> io::Result<()> {
+fn pass_through(
+    views: &mut Views,
+    mode: &Mode,
+    shapes: &[Shape],
+    invalid: &mut Invalid,
+) -> io::Result<()> {
     let stdin = io::stdin();
     let mut stdout = io::stdout().lock();
     for (index, line) in stdin.lock().split(b'\n').enumerate() {
@@ -186,7 +205,7 @@ fn pass_through(views: &mut Views, mode: &Mode, invalid: &mut Invalid) -> io::Re
         let frame = if line.iter().all(u8::is_ascii_whitespace) {
             None
         } else {
-            capture(views, mode, invalid, index + 1, &line).unwrap_or_else(|e| {
+            capture(views, mode, shapes, invalid, index + 1, &line).unwrap_or_else(|e| {
                 // The line still goes on: a later stage releases its slot
                 log(&format!("line {}: {e:#}", index + 1));
                 None
@@ -222,7 +241,7 @@ fn run(args: Args) -> Result<ExitCode> {
     watch_stdout(|| closed_stdout());
     let mut views = Views::new();
     let mut invalid = Invalid::default();
-    let result = pass_through(&mut views, &mode, &mut invalid);
+    let result = pass_through(&mut views, &mode, &args.draw, &mut invalid);
     if matches!(&result, Err(e) if e.kind() == ErrorKind::BrokenPipe) {
         closed_stdout();
     }
