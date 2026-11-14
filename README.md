@@ -159,7 +159,7 @@ A network camera works the same way with `--rtsp rtsp://HOST/STREAM`. Tinygrad p
 
 **5. Count the cars that cross a line:** [`examples/car-counting`](./examples/car-counting/README.md) tracks the vehicles with `vpipe-detect` and `vpipe-track`, and draws its line with `vpipe-view --draw`. After `vpipe-sink`, its script `events.py` turns the lines into events (a vehicle crossed the line, entered a zone), and `jq` counts them.
 
-**6. Report the vehicles that cross a stop line on red:** [`examples/red-light`](./examples/red-light/README.md) reads a traffic light from a fixed region of the frame with `vpipe-classify --roi`, and adds its state to each vehicle's crossing of the stop line.
+**6. Report the vehicles that cross a stop line on red:** [`examples/red-light`](./examples/red-light/README.md) reads a traffic light from a fixed region of the frame with `vpipe-classify --roi`, and reports each vehicle that crosses the stop line with the light's state and its plate, read as in the ALPR example.
 
 ---
 
@@ -235,7 +235,7 @@ Read [`AGENTS.md`](./AGENTS.md) before changing code: it covers dependencies, fo
 | [`plugins`](./plugins/README.md) | The official plugins (`vpipe-detect`, `vpipe-track`, `vpipe-ocr`, `vpipe-classify`), each a project like a plugin of yours, and their models |
 | [`examples/alpr`](./examples/alpr/README.md) | Reading license plates with downloaded models: the pipeline, how its stages are set, one plate per vehicle, and a watchlist |
 | [`examples/car-counting`](./examples/car-counting/README.md) | Counting the vehicles that cross a line: the places file, the event lines that `events.py` writes after `vpipe-sink`, and `jq` recipes |
-| [`examples/red-light`](./examples/red-light/README.md) | Reporting the vehicles that cross a stop line on red: a traffic light read from a fixed region, its state in each event, and `jq` recipes |
+| [`examples/red-light`](./examples/red-light/README.md) | Reporting the vehicles that cross a stop line on red: a traffic light read from a fixed region, its state in each event, each vehicle's plate, and `jq` recipes |
 | [`crates/libvpipe-shm`](./crates/libvpipe-shm/README.md) | The ring buffer in shared memory: memory layout, `ref_count` lifecycle, Linux and macOS |
 | [`crates/vpipe-py`](./crates/vpipe-py/README.md) | The Rust → Python binding (`vpipe._core`) |
 
