@@ -12,13 +12,11 @@ import argparse
 import sys
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
-from typing import Literal
 
 import numpy as np
 import numpy.typing as npt
 from tinygrad.device import Device
-from tinygrad.dtype import DType, dtypes
+from tinygrad.dtype import dtypes
 from tinygrad.engine.jit import TinyJit
 from tinygrad.helpers import DEBUG, Context
 from tinygrad.nn.onnx import OnnxRunner
@@ -33,57 +31,12 @@ from vpipe import (
     model_arg,
     models_dir,
 )
-from vpipe.tensor_bridge import crop_batch
+from vpipe.tensor_bridge import InputSpec, batch_sizes, crop_batch
 
 from .decode import decode, probabilities
 
 # BT.601 luma, as OpenCV's RGB to gray conversion, for models that read gray images
 GRAY = (0.299, 0.587, 0.114)
-
-
-@dataclass(frozen=True)
-class InputSpec:
-    """What a model's image input looks like."""
-
-    layout: Literal["NHWC", "NCHW"]
-    size: tuple[int, int]  # (height, width)
-    channels: int  # 1 (gray) or 3 (RGB)
-    dtype: DType  # uint8: the model normalizes; float: in [0, 1]
-    batch: int | None  # a fixed batch size, or None when the model takes any
-
-    @classmethod
-    def read(
-        cls, model_path: str, shape: tuple[str | int, ...], dtype: DType
-    ) -> "InputSpec":
-        """The spec of an (N, H, W, C) or (N, C, H, W) input, or ValueError."""
-        if len(shape) == 4 and shape[3] in (1, 3):
-            layout: Literal["NHWC", "NCHW"] = "NHWC"
-            batch, height, width, channels = shape
-        elif len(shape) == 4 and shape[1] in (1, 3):
-            layout = "NCHW"
-            batch, channels, height, width = shape
-        else:
-            raise ValueError(
-                f"{model_path}: expected an (N, H, W, C) or (N, C, H, W) image input "
-                f"with 1 or 3 channels, found {shape}"
-            )
-        if not (isinstance(height, int) and isinstance(width, int)):
-            raise ValueError(
-                f"{model_path}: the input size isn't fixed ({shape}): export the "
-                "model with a fixed height and width"
-            )
-        assert isinstance(channels, int)
-        if not (dtype == dtypes.uint8 or dtypes.is_float(dtype)):
-            raise ValueError(
-                f"{model_path}: expected a uint8 or float input, found {dtype}"
-            )
-        return cls(
-            layout,
-            (height, width),
-            channels,
-            dtype,
-            batch if isinstance(batch, int) else None,
-        )
 
 
 class OcrModel:
@@ -110,12 +63,7 @@ class OcrModel:
         # TinyJit replays fixed shapes only, and Tinygrad's ONNX runner keeps the
         # batch size of its first call: one runner per batch size. A frame's crops
         # go to the smallest batch they fit in, so that one plate doesn't pay for 4
-        if self.input.batch is not None:
-            sizes = [self.input.batch]
-        else:
-            sizes = [1 << i for i in range(batch.bit_length()) if 1 << i <= batch]
-            if sizes[-1] != batch:
-                sizes.append(batch)
+        sizes = batch_sizes(self.input.batch, batch)
         self.batch = sizes[-1]
         self.batch_sizes = sizes
         self._runners = {

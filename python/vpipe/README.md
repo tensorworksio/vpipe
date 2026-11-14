@@ -9,7 +9,7 @@ This package is what plugin authors import. It provides **`VPipePlugin`**, a bas
 | `plugin.py` | `VPipePlugin`: stdio loop, `stdout` protection, zero-copy frame view, `process_meta`, `emit`, `finish` |
 | `models.py` | `models_dir()`, `find_model()`, `model_arg()`: where plugins find their models. `class_names()`, `read_labels()`, `onnx_metadata()`: their class names |
 | `protocol.py` | `check_line()`: checks that a JSONL line points at a frame the SDK can read. `Detection` and `check_detection()`: one entry of `detections` |
-| `tensor_bridge.py` | `frame_tensor()`, `crop()`, `to_nchw()`, `letterbox()`, `crop_batch()`: frames → `tinygrad.Tensor` model inputs |
+| `tensor_bridge.py` | `frame_tensor()`, `crop()`, `to_nchw()`, `letterbox()`, `crop_batch()`: frames → `tinygrad.Tensor` model inputs. `InputSpec`, `batch_sizes()`: the input of a model that reads crops, and the batches to compile it for |
 | `_core.pyi` | Type stub for the compiled Rust module |
 | `_core.*.so` | Compiled Rust module (build output, not committed) |
 
@@ -393,8 +393,10 @@ Model-specific normalization (mean, std) goes after the division. Every crop has
 | `to_nchw(image, size=None)` | The `(1, C, H, W)` float32 batch most models take, scaled to `[0, 1]`, and resized to `size = (height, width)` with bilinear interpolation when given |
 | `letterbox(image, size, fill=114)` | The same batch, resized to fit `size` **without stretching**: the image is centered and the rest is filled with gray `fill`, as YOLO models expect. Also returns a `Letterbox`, whose `to_frame(boxes)` maps `[x1, y1, x2, y2]` boxes from the model input back to the image's pixels |
 | `crop_batch(frame, boxes, size, batch=None)` | The parts of the **frame** (not a tensor) inside `boxes`, each stretched to `size = (height, width)` with bilinear interpolation, as an `(N, height, width, C)` uint8 tensor in host memory, like `frame_tensor`'s. The crops are made on the host (about 0.3 ms for a 64×128 crop), so that only they are copied: a few KB per box instead of the whole frame. A box that spills over the border repeats the border pixels. With `batch`, the crops are padded with black ones up to that many, for a model compiled for a fixed batch |
+| `InputSpec.read(path, shape, dtype)` | What the image input of a model that reads crops looks like, from its shape and dtype in `OnnxRunner(path).graph_inputs`: its `layout` (`NHWC` or `NCHW`), `size`, `channels` (1 or 3), `dtype` (uint8 when the model normalizes the pixels itself, float otherwise) and fixed `batch` (or `None`). Any other input is a `ValueError` that names the model |
+| `batch_sizes(fixed, most)` | The batch sizes to compile such a model for: its `fixed` batch, or 1, 2, 4, … up to `most`. Give each size its own `OnnxRunner` and `TinyJit`, which replay fixed shapes only, and send a frame's crops to the smallest batch they fit in |
 
-Use `letterbox` for detectors, which look at the whole frame, and `crop_batch` for models that look at small parts of it (OCR, Re-ID). A detector's boxes come out in model-input pixels: map them back with `to_frame` before writing them to `meta`, since every `bbox` in the protocol is in pixels of the frame in shared memory.
+Use `letterbox` for detectors, which look at the whole frame, and `crop_batch` for models that look at small parts of it (OCR, Re-ID, classifiers). A detector's boxes come out in model-input pixels: map them back with `to_frame` before writing them to `meta`, since every `bbox` in the protocol is in pixels of the frame in shared memory.
 
 ```python
 @TinyJit
