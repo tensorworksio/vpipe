@@ -1,5 +1,5 @@
-"""vpipe-classify: gives detections a label, such as a traffic light's state, with
-an ONNX image classifier run by Tinygrad.
+"""vpipe-classify: gives detections a label, such as a vehicle's kind, with an ONNX
+image classifier run by Tinygrad.
 
 The boxes come from a detector, or from fixed regions of the frame (--roi), which
 are added as detections. They are cropped on the host and stretched to the model's input size
@@ -56,7 +56,7 @@ def probabilities(scores: npt.NDArray[np.float32]) -> npt.NDArray[np.float32]:
 
 
 class ClassifierModel:
-    """An image classifier in ONNX: MobileNet, ResNet, Ultralytics' YOLO-cls, ...
+    """An image classifier in ONNX: Ultralytics' YOLO26-cls, MobileNet, ResNet, ...
 
     It takes a batch of RGB images of a fixed size, (N, H, W, 3) or (N, 3, H, W):
     uint8 when the model normalizes them itself, float otherwise, given
@@ -269,8 +269,8 @@ def _attribute(text: str) -> str:
 
 
 class ClassifyPlugin(VPipePlugin):
-    """Gives detections a label, such as a traffic light's state, with an ONNX
-    image classifier.
+    """Gives detections a label, such as a vehicle's kind, with an ONNX image
+    classifier (yolo26n-cls, ...).
 
     Put it after a detector, or give it fixed regions of the frame with --roi,
     for a camera that doesn't move: each one is added as a detection on every

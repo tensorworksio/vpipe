@@ -1,23 +1,21 @@
 # `vpipe-classify` — Image classification of detections
 
-Gives the boxes of a detector a label, such as the state of a traffic light or the color of a car, with an ONNX image classifier, and adds it to each detection's `attributes`. For a camera that doesn't move, it can classify [fixed regions](#fixed-regions) of the frame instead, with no detector:
+Gives the boxes of a detector a label, such as the kind of a vehicle or the state of a traffic light, with an ONNX image classifier, and adds it to each detection's `attributes`. For a camera that doesn't move, it can classify [fixed regions](#fixed-regions) of the frame instead, with no detector:
 
 ```bash
 vpipe-source --video street.mp4 \
-  | vpipe-detect --onnx yolo26n.onnx --classes "traffic light" \
-  | vpipe-classify --onnx traffic_light_classifier_mobilenetv2_batch_4.onnx --labels lamp_labels.txt \
-      --on "traffic light" --attribute state \
-      --mean 123.675,116.28,103.53 --std 58.395,57.12,57.375 \
-  | vpipe-sink | jq -c '[.detections[] | .attributes | {state, state_score}]'
+  | vpipe-detect --onnx yolo26n.onnx --classes car,truck,bus \
+  | vpipe-classify --onnx yolo26n-cls.onnx --on car,truck,bus --attribute kind \
+  | vpipe-sink | jq -c '[.detections[] | {class, kind: .attributes.kind, score: .attributes.kind_score}]'
 ```
 
 ```json
-[{"state":"red","state_score":0.9998},{"state":"red","state_score":0.9971}]
+[{"class":"car","kind":"minivan","score":0.8366},{"class":"car","kind":"jeep","score":0.4825}]
 ```
 
 | Field | Content |
 | :--- | :--- |
-| `attributes.<attribute>` | The class the model finds most likely for the box: its name (`red`), or its number when the model has no names. `<attribute>` is `--attribute`, `label` by default |
+| `attributes.<attribute>` | The class the model finds most likely for the box: its name (`minivan`), or its number when the model has no names. `<attribute>` is `--attribute`, `label` by default |
 | `attributes.<attribute>_score` | Its probability, in `[0, 1]`, rounded to 4 decimals |
 
 Other attributes of the detection are kept. These keys are free-form for the protocol: the next stages, `jq` or a script after `vpipe-sink`, read them by the name given with `--attribute`. A single frame can be misread: put a tracker after it, so that the labels of one object can be compared across frames.
@@ -28,7 +26,7 @@ Other attributes of the detection are kept. These keys are free-form for the pro
 | :--- | :--- | :--- |
 | `--onnx PATH` | required | The model: a path, or a file name in the models folder (`~/.local/share/vpipe/models`, or `$VPIPE_MODELS`) |
 | `--labels FILE` | the model's | Class names, one per line, in the order of the model's classes: a path, or a file name in the models folder. For a model that has none in its file, or to rename its classes. Their number must be the model's |
-| `--on A,B` | all, without `--roi` | Classes of the detections to classify (`traffic light`). With `--roi` and no `--on`, only the regions are classified |
+| `--on A,B` | all, without `--roi` | Classes of the detections to classify (`car,truck`). With `--roi` and no `--on`, only the regions are classified |
 | `--roi X1,Y1,X2,Y2:CLASS` | none | A fixed region of the frame, added as a detection of `CLASS` (score 1) on every frame, then classified. Its corners are relative to the frame's width and height, in `[0, 1]`, like the points of [`vpipe-view --draw`](../../crates/vpipe-cli/README.md#vpipe-view). The class may contain spaces, but not `:`. Repeatable. See [Fixed regions](#fixed-regions) |
 | `--attribute NAME` | `label` | The attribute that receives the class, next to `NAME_score` |
 | `--mean R,G,B` | `0` | Subtracted from the pixels, in `[0, 255]`, of a float input. One value applies to the three channels |
@@ -40,51 +38,43 @@ Other attributes of the detection are kept. These keys are free-form for the pro
 
 `vpipe-classify` runs models with:
 
-- one RGB image input of a fixed size, `(N, H, W, 3)` or `(N, 3, H, W)`. A **uint8** input is given the pixels as they are, and the model normalizes them itself. A **float** input is given `(pixel - mean) / std`, per channel: pixels in `[0, 1]` by default, as Ultralytics' classifiers (`yolo11n-cls`, …) take them, or ImageNet's normalization (`--mean 123.675,116.28,103.53 --std 58.395,57.12,57.375`) for most models trained with PyTorch tools (torchvision, mmpretrain, timm). The batch size `N` can be fixed, in which case each batch is padded with black crops up to it, or left free,
+- one RGB image input of a fixed size, `(N, H, W, 3)` or `(N, 3, H, W)`. A **uint8** input is given the pixels as they are, and the model normalizes them itself. A **float** input is given `(pixel - mean) / std`, per channel: pixels in `[0, 1]` by default, as Ultralytics' classifiers take them, or ImageNet's normalization (`--mean 123.675,116.28,103.53 --std 58.395,57.12,57.375`) for most models trained with other PyTorch tools (torchvision, mmpretrain, timm). The batch size `N` can be fixed, in which case each batch is padded with black crops up to it, or left free,
 - an output of rank 2, `(N, C)`: the score of each of the C classes. The first such output is used. Probabilities are used as they are, and logits go through a softmax,
 - their class names in the file's metadata (`names`), as Ultralytics writes them, or in a labels file given with `--labels`.
 
-Each box is stretched to the model's input size, without keeping its aspect ratio, as most classifiers of small objects are trained. The box should be tight around the object: a classifier reads what fills the crop.
+Each box is stretched to the model's input size, without keeping its aspect ratio. The box should be tight around the object: a classifier reads what fills the crop.
 
-**Traffic lights: [Autoware's classifier](https://huggingface.co/AutowareFoundation/traffic_light_classifier).** A MobileNetV2 (Apache-2.0) that reads the state of a car traffic light in a `224×224` crop: `green`, `yellow`, `red`, a red light with arrows (`left,red`, `red,right`, …), or `unknown`. It was trained on Japanese traffic lights, and reads European and American ones too, if their box is tight. It is published for fixed batches of 1, 4 and 6, with its class names in `lamp_labels.txt`, and takes ImageNet's normalization:
+**Getting a model: YOLO26 classifiers.** vpipe downloads no model itself. Export one with [Ultralytics](https://docs.ultralytics.com/tasks/classify/) into the models folder, with a fixed batch of 4 (Ultralytics' default, 1, runs the model once per box):
 
 ```bash
 cd ~/.local/share/vpipe/models
-model=https://huggingface.co/AutowareFoundation/traffic_light_classifier/resolve/v4.0
-curl -LO "$model/traffic_light_classifier_mobilenetv2_batch_4.onnx"
-curl -LO "$model/lamp_labels.txt"
+uvx --from ultralytics yolo export model=yolo26n-cls.pt format=onnx batch=4
+# downloads yolo26n-cls.pt, writes yolo26n-cls.onnx (224x224 input, 1000 classes) next to it
 ```
 
-What it read, measured on two videos with `vpipe-detect --onnx yolo26n.onnx` in front:
+`yolo26n-cls` knows the 1,000 classes of ImageNet, with their names in its file: a dozen of them are vehicles (`minivan`, `jeep`, `sports_car`, `cab`, `pickup`, `moving_van`, …), the others are animals and objects. On the cars of a 1080p street video, the closest ones get a plausible kind (`minivan` with a score of 0.84), but a crop of a few dozen pixels often gets an unrelated object (`cassette_player`): keep the labels with a high score, or the boxes large enough. For classes of your own (a vehicle's color, a parking space free or taken), train a classifier on your crops with Ultralytics (`yolo classify train data=crops/ model=yolo26n-cls.pt`) and export it the same way: its class names come with it.
 
-| Video | Result |
-| :--- | :--- |
-| American traffic lights, close (1080p, a red light that turns green after 12 s) | `red` on every box until the change, then `green` within a second. The signal head next to the lights reads `unknown` |
-| A Paris avenue (1080p), a red light 10×18 pixels far away, from a fixed [`--roi`](#fixed-regions) | `red` on 302 frames of 302. A region of 120×120 pixels around it reads `unknown` |
-| Autoware's sample crops (1,045 Japanese traffic lights) | 82 to 85 % right. Almost every miss is `unknown`, about 1 % a wrong color |
-
-A traffic light far from the camera, 10 pixels wide, is barely seen by a COCO detector such as `yolo26n` (a score of 0.03 to 0.05 on the Paris avenue). The classifier still reads it from a tight box: give it as a fixed region.
+Models from other tools work too, with `--labels` for their class names and `--mean` and `--std` for their normalization, such as [Autoware's traffic light classifier](https://huggingface.co/AutowareFoundation/traffic_light_classifier), a MobileNetV2 that reads the state of a traffic light (`--labels lamp_labels.txt --mean 123.675,116.28,103.53 --std 58.395,57.12,57.375`).
 
 ## Fixed regions
 
-A camera that doesn't move sees its traffic lights, parking spaces or doors at the same place in every frame. Instead of detecting them, give their boxes with `--roi`: each one is added to the line's `detections` on every frame, as a detection of its class with a score of 1, and classified. The next stages see it like any other detection: `vpipe-track` gives it a `track_id`, and `vpipe-view` draws it.
+A camera that doesn't move sees its parking spaces, doors or traffic lights at the same place in every frame. Instead of detecting them, give their boxes with `--roi`: each one is added to the line's `detections` on every frame, as a detection of its class with a score of 1, and classified. The next stages see it like any other detection: `vpipe-track` gives it a `track_id`, and `vpipe-view` draws it. It also reads objects too small for a detector: a traffic light 10 pixels wide, far from the camera, is barely seen by `yolo26n` (a score of 0.03 to 0.05), but a classifier reads it from a tight region.
 
 ```bash
 vpipe-source --rtsp rtsp://camera/stream \
-  | vpipe-classify --onnx traffic_light_classifier_mobilenetv2_batch_4.onnx --labels lamp_labels.txt \
-      --roi "0.5063,0.6213,0.5109,0.6380:traffic light" --attribute state \
-      --mean 123.675,116.28,103.53 --std 58.395,57.12,57.375 \
-  | vpipe-sink | jq -c '.detections[] | select(.class == "traffic light") | .attributes.state'
+  | vpipe-classify --onnx parking.onnx --attribute state \
+      --roi "0.10,0.62,0.18,0.80:space 1" --roi "0.19,0.62,0.27,0.80:space 2" \
+  | vpipe-sink | jq -c '[.detections[] | {space: .class, state: .attributes.state}]'
 ```
 
 The corners are relative to the frame, so the same region works at any resolution. To measure one, save a frame of the camera and read the pixels of the object's corners in an image viewer, then divide them by the frame's width and height:
 
 ```bash
 ffmpeg -i rtsp://camera/stream -frames:v 1 frame.png   # 1920x1080
-# the light spans x 972..981, y 671..689: 972/1920, 671/1080, 981/1920, 689/1080
+# the object spans x 192..346, y 670..864: 192/1920, 670/1080, 346/1920, 864/1080
 ```
 
-Check the region by drawing it with `vpipe-view --draw poly:0.5063,0.6213:0.5109,0.6213:0.5109,0.6380:0.5063,0.6380`. Keep it **tight around the object**: the classifier reads the whole crop, and a light in the middle of its surroundings reads `unknown`. With `--on`, the regions and the detections of those classes are classified together.
+Check the region by drawing it with `vpipe-view --draw poly:0.10,0.62:0.18,0.62:0.18,0.80:0.10,0.80`. Keep it **tight around the object**: the classifier reads the whole crop, and an object in the middle of its surroundings is misread (a traffic light in a region ten times its size reads `unknown`). With `--on`, the regions and the detections of those classes are classified together.
 
 ## How a frame is processed
 
@@ -105,7 +95,7 @@ The crops are made on the host, from the frame in shared memory, with [`crop_bat
 
 ## Speed
 
-On an RTX 2070 (CUDA), `vpipe-detect` (`yolo26n`) and `vpipe-classify` (Autoware's classifier, batches of 4) read a 1080p video at 47 fps, three traffic lights per frame. The warm-up, before the first frame, takes 5 s.
+On an RTX 2070 (CUDA), `vpipe-detect` (`yolo26n`) and `vpipe-classify` (`yolo26n-cls`, exported with `batch=4`) read a 1080p street video at 27 fps, with 9 cars per frame. Exported with a batch of 1, the classifier runs once per car: 16 fps. The warm-up, before the first frame, takes 8 s.
 
 ## Testing
 

@@ -1,7 +1,7 @@
 [project]
 name = "vpipe-classify"
 version = "0.1.0"
-description = "A vpipe plugin that gives detections a label, such as a traffic light's state, with an ONNX image classifier"
+description = "A vpipe plugin that gives detections a label, such as a vehicle's kind, with an ONNX image classifier"
 requires-python = ">=3.12"
 dependencies = ["vpipe"]
 

@@ -34,7 +34,7 @@ The frames stay in shared memory, and only one small JSON line per frame goes th
 | [`vpipe-detect`](./plugins/vpipe-detect/README.md) | Detects objects with a YOLO model in ONNX, such as YOLO26 or YOLO11, on the GPU |
 | [`vpipe-track`](./plugins/vpipe-track/README.md) | Follows each detected object across frames (ByteTrack), with the same `track_id` on every frame |
 | [`vpipe-ocr`](./plugins/vpipe-ocr/README.md) | Reads the text inside detections, such as license plates, with an ONNX model |
-| [`vpipe-classify`](./plugins/vpipe-classify/README.md) | Gives detections a label with an image classifier in ONNX, such as a traffic light's state |
+| [`vpipe-classify`](./plugins/vpipe-classify/README.md) | Gives detections a label with an image classifier in ONNX, such as a vehicle's kind |
 | [`vpipe-view`](./crates/vpipe-cli/README.md#vpipe-view) | Shows the frames with their detections drawn (`ffplay`), or records them (`--out`) |
 | [`vpipe-tee`](./crates/vpipe-cli/README.md#vpipe-tee) | Splits a pipeline into branches that work on the same frames, each ending with its own `vpipe-sink` |
 | [`vpipe-probe`](./crates/vpipe-cli/README.md#vpipe-probe) | Reports frame rate, latency, dropped frames and busy slots on `stderr` |
