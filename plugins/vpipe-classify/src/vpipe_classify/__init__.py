@@ -1,7 +1,8 @@
 """vpipe-classify: gives detections a label, such as a traffic light's state, with
 an ONNX image classifier run by Tinygrad.
 
-The boxes are cropped on the host and stretched to the model's input size
+The boxes come from a detector, or from fixed regions of the frame (--roi), which
+are added as detections. They are cropped on the host and stretched to the model's input size
 (`crop_batch`): only the crops are copied to the device, where they are normalized
 and read in batches of a fixed size, compiled with TinyJit. The model outputs one
 score per class for each crop: the best class becomes an attribute of the
@@ -12,6 +13,7 @@ import argparse
 import sys
 import time
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 
 import numpy as np
 import numpy.typing as npt
@@ -23,6 +25,7 @@ from tinygrad.nn.onnx import OnnxRunner
 from tinygrad.tensor import Tensor
 
 from vpipe import (
+    Detection,
     Frame,
     Meta,
     ProtocolError,
@@ -189,6 +192,56 @@ class ClassifierModel:
         return results
 
 
+@dataclass(frozen=True)
+class Region:
+    """A fixed part of the frame to classify, as a detection of class `cls`: its
+    corners relative to the frame's width and height, in [0, 1]."""
+
+    x1: float
+    y1: float
+    x2: float
+    y2: float
+    cls: str
+
+    @classmethod
+    def parse(cls, text: str) -> "Region":
+        """`x1,y1,x2,y2:CLASS`, like vpipe-view's --draw points, or ValueError. The
+        class may contain spaces and commas, but not `:`."""
+        corners, sep, name = text.partition(":")
+        if not sep or not name.strip():
+            raise ValueError(f"{text!r}: expected x1,y1,x2,y2:CLASS")
+        if ":" in name:
+            raise ValueError(f"{text!r}: a class can't contain ':'")
+        try:
+            x1, y1, x2, y2 = (float(v) for v in corners.split(","))
+        except ValueError:
+            raise ValueError(f"{text!r}: expected 4 numbers before the class") from None
+        if not all(0 <= v <= 1 for v in (x1, y1, x2, y2)):
+            raise ValueError(f"{text!r}: corners are relative to the frame, in [0, 1]")
+        if not (x1 < x2 and y1 < y2):
+            raise ValueError(f"{text!r}: expected x1 < x2 and y1 < y2")
+        return cls(x1, y1, x2, y2, name.strip())
+
+    def detection(self, frame_size: tuple[int, int], index: int) -> Detection:
+        """The region as a detection of a frame of `frame_size` = (height, width),
+        with the id `det_<index>`."""
+        height, width = frame_size
+        bbox = [self.x1 * width, self.y1 * height, self.x2 * width, self.y2 * height]
+        return {
+            "id": f"det_{index}",
+            "class": self.cls,
+            "score": 1.0,
+            "bbox": [round(v, 1) for v in bbox],
+        }
+
+
+def _region(text: str) -> Region:
+    try:
+        return Region.parse(text)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(str(error)) from None
+
+
 def _positive(text: str) -> int:
     value = int(text)
     if value < 1:
@@ -219,8 +272,10 @@ class ClassifyPlugin(VPipePlugin):
     """Gives detections a label, such as a traffic light's state, with an ONNX
     image classifier.
 
-    Put it after a detector. The boxes of the classes of --on (default: all) are
-    cropped, stretched to the model's input size and classified, in batches: the
+    Put it after a detector, or give it fixed regions of the frame with --roi,
+    for a camera that doesn't move: each one is added as a detection on every
+    frame. The regions and the boxes of the classes of --on (default: all boxes,
+    when there are no regions) are cropped, stretched to the model's input size and classified, in batches: the
     best class goes to the detection's attributes as --attribute (`label` by
     default), with its probability as `<attribute>_score`. Class names come from
     the model's file (Ultralytics) or from --labels. A float input gets
@@ -237,6 +292,7 @@ class ClassifyPlugin(VPipePlugin):
         mean: Sequence[float] = MEAN,
         std: Sequence[float] = STD,
         batch: int = 4,
+        regions: Sequence[Region] = (),
     ) -> None:
         super().__init__()
         if not attribute:
@@ -244,6 +300,7 @@ class ClassifyPlugin(VPipePlugin):
         self.model = ClassifierModel(model_path, labels, mean, std, batch)
         self.on = None if on is None else set(on)
         self.attribute = attribute
+        self.regions = list(regions)
         start = time.monotonic()
         with Context(DEBUG=self._warmup_debug()):  # type: ignore[no-untyped-call]
             self.model.warmup()
@@ -285,6 +342,16 @@ class ClassifyPlugin(VPipePlugin):
             "(default: all)",
         )
         parser.add_argument(
+            "--roi",
+            type=_region,
+            action="append",
+            default=[],
+            metavar="X1,Y1,X2,Y2:CLASS",
+            help="a fixed region of the frame to classify, added as a detection of "
+            "CLASS on every frame: its corners relative to the frame, in [0, 1] "
+            "(repeatable)",
+        )
+        parser.add_argument(
             "--attribute",
             type=_attribute,
             default="label",
@@ -324,17 +391,26 @@ class ClassifyPlugin(VPipePlugin):
             args.mean,
             args.std,
             args.batch,
+            args.roi,
         )
 
     def process_frame(self, frame: Frame, meta: Meta) -> Meta:
-        raw = meta.get("detections", [])
+        if self.regions:  # they are added to the line's detections
+            raw = meta.setdefault("detections", [])
+        else:
+            raw = meta.get("detections", [])
         if not isinstance(raw, list):
             raise ProtocolError("detections is not a list")
-        targets = [
-            detection
-            for detection in map(check_detection, raw)
-            if self.on is None or detection["class"] in self.on
-        ]
+        detections = [check_detection(d) for d in raw]
+        if self.on is not None:
+            targets = [d for d in detections if d["class"] in self.on]
+        else:  # all the boxes, unless the plugin was given regions only
+            targets = [] if self.regions else detections
+        frame_size = (int(frame.shape[0]), int(frame.shape[1]))
+        for region in self.regions:
+            detection = region.detection(frame_size, len(raw))
+            raw.append(detection)
+            targets.append(detection)
         if not targets:
             return meta
         results = self.model.classify(frame, [d["bbox"] for d in targets])

@@ -1,6 +1,6 @@
 # `vpipe-classify` — Image classification of detections
 
-Gives the boxes of a detector a label, such as the state of a traffic light or the color of a car, with an ONNX image classifier, and adds it to each detection's `attributes`:
+Gives the boxes of a detector a label, such as the state of a traffic light or the color of a car, with an ONNX image classifier, and adds it to each detection's `attributes`. For a camera that doesn't move, it can classify [fixed regions](#fixed-regions) of the frame instead, with no detector:
 
 ```bash
 vpipe-source --video street.mp4 \
@@ -28,7 +28,8 @@ Other attributes of the detection are kept. These keys are free-form for the pro
 | :--- | :--- | :--- |
 | `--onnx PATH` | required | The model: a path, or a file name in the models folder (`~/.local/share/vpipe/models`, or `$VPIPE_MODELS`) |
 | `--labels FILE` | the model's | Class names, one per line, in the order of the model's classes: a path, or a file name in the models folder. For a model that has none in its file, or to rename its classes. Their number must be the model's |
-| `--on A,B` | all | Classes of the detections to classify (`traffic light`) |
+| `--on A,B` | all, without `--roi` | Classes of the detections to classify (`traffic light`). With `--roi` and no `--on`, only the regions are classified |
+| `--roi X1,Y1,X2,Y2:CLASS` | none | A fixed region of the frame, added as a detection of `CLASS` (score 1) on every frame, then classified. Its corners are relative to the frame's width and height, in `[0, 1]`, like the points of [`vpipe-view --draw`](../../crates/vpipe-cli/README.md#vpipe-view). The class may contain spaces, but not `:`. Repeatable. See [Fixed regions](#fixed-regions) |
 | `--attribute NAME` | `label` | The attribute that receives the class, next to `NAME_score` |
 | `--mean R,G,B` | `0` | Subtracted from the pixels, in `[0, 255]`, of a float input. One value applies to the three channels |
 | `--std R,G,B` | `255` | Then divides them. With the defaults, the model gets pixels in `[0, 1]` |
@@ -59,15 +60,37 @@ What it read, measured on two videos with `vpipe-detect --onnx yolo26n.onnx` in 
 | Video | Result |
 | :--- | :--- |
 | American traffic lights, close (1080p, a red light that turns green after 12 s) | `red` on every box until the change, then `green` within a second. The signal head next to the lights reads `unknown` |
+| A Paris avenue (1080p), a red light 10×18 pixels far away, from a fixed [`--roi`](#fixed-regions) | `red` on 302 frames of 302. A region of 120×120 pixels around it reads `unknown` |
 | Autoware's sample crops (1,045 Japanese traffic lights) | 82 to 85 % right. Almost every miss is `unknown`, about 1 % a wrong color |
 
-A traffic light far from the camera, 10 pixels wide, is barely seen by a COCO detector such as `yolo26n` (a score of 0.03 to 0.05). The classifier still reads it from a tight box, but a box around its surroundings reads `unknown`.
+A traffic light far from the camera, 10 pixels wide, is barely seen by a COCO detector such as `yolo26n` (a score of 0.03 to 0.05 on the Paris avenue). The classifier still reads it from a tight box: give it as a fixed region.
+
+## Fixed regions
+
+A camera that doesn't move sees its traffic lights, parking spaces or doors at the same place in every frame. Instead of detecting them, give their boxes with `--roi`: each one is added to the line's `detections` on every frame, as a detection of its class with a score of 1, and classified. The next stages see it like any other detection: `vpipe-track` gives it a `track_id`, and `vpipe-view` draws it.
+
+```bash
+vpipe-source --rtsp rtsp://camera/stream \
+  | vpipe-classify --onnx traffic_light_classifier_mobilenetv2_batch_4.onnx --labels lamp_labels.txt \
+      --roi "0.5063,0.6213,0.5109,0.6380:traffic light" --attribute state \
+      --mean 123.675,116.28,103.53 --std 58.395,57.12,57.375 \
+  | vpipe-sink | jq -c '.detections[] | select(.class == "traffic light") | .attributes.state'
+```
+
+The corners are relative to the frame, so the same region works at any resolution. To measure one, save a frame of the camera and read the pixels of the object's corners in an image viewer, then divide them by the frame's width and height:
+
+```bash
+ffmpeg -i rtsp://camera/stream -frames:v 1 frame.png   # 1920x1080
+# the light spans x 972..981, y 671..689: 972/1920, 671/1080, 981/1920, 689/1080
+```
+
+Check the region by drawing it with `vpipe-view --draw poly:0.5063,0.6213:0.5109,0.6213:0.5109,0.6380:0.5063,0.6380`. Keep it **tight around the object**: the classifier reads the whole crop, and a light in the middle of its surroundings reads `unknown`. With `--on`, the regions and the detections of those classes are classified together.
 
 ## How a frame is processed
 
 ```mermaid
 flowchart LR
-    SHM[("Frame in shared memory")] -->|"crop_batch, on the host:<br/>the boxes of --on,<br/>stretched to 224×224"| GPU
+    SHM[("Frame in shared memory")] -->|"crop_batch, on the host:<br/>the boxes of --on and --roi,<br/>stretched to 224×224"| GPU
     subgraph GPU ["On the device"]
         NORM["(pixel - mean) / std"] --> MODEL["model (TinyJit, one per batch size):<br/>(N, C) scores"]
     end

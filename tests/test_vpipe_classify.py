@@ -34,3 +34,32 @@ def test_the_label_of_each_box_flows_from_source_to_sink(
     log = pipeline.stderr(2)
     assert "8x8 NCHW float input, 3 classes, 3 class names, batches of 4" in log
     assert not shm_path(shm_name).exists()
+
+
+def test_fixed_regions_are_classified_without_a_detector(
+    tmp_path: Path, shm_name: str
+) -> None:
+    classifier = tiny_classifier_onnx(tmp_path / "classifier.onnx")
+    # A red frame, with its right half blue
+    frames = "color=c=red:size=64x48:rate=25,drawbox=x=32:w=32:color=blue:t=fill"
+    src = source(shm_name, "--lavfi", frames, "--frames", "10", "--pool-size", "4")
+    classify = [
+        CLASSIFY,
+        "--onnx",
+        classifier,
+        "--roi",
+        "0,0,0.5,1:left",
+        "--roi",
+        "0.5,0,1,1:right",
+    ]
+    lines, codes, pipeline = run_pipeline(tmp_path, [src], [classify, [SINK]])
+
+    assert codes == [0, 0, 0], [pipeline.stderr(i) for i in range(3)]
+    assert len(lines) == 10
+    for line in lines:
+        left, right = line["detections"]
+        assert (left["class"], left["bbox"]) == ("left", [0, 0, 32, 48])
+        assert (right["class"], right["bbox"]) == ("right", [32, 0, 64, 48])
+        assert left["attributes"]["label"] == "red"
+        assert right["attributes"]["label"] == "blue"
+    assert not shm_path(shm_name).exists()
