@@ -1,0 +1,10 @@
+# The stop line of hongkong.mp4, for events.py: across the road, low in the frame,
+# from the sign's pole to the right edge. Its points are relative to the frame, so it
+# fits any resolution of the video.
+#
+# Drawn from left to right, its "in" side is below it: the vehicles that come toward
+# the camera cross it "in".
+
+[[line]]
+name = "stop"
+points = [[0.25, 0.8], [1, 0.8]]

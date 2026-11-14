@@ -5,7 +5,8 @@ from pathlib import Path
 from invoke.context import Context
 from invoke.tasks import task
 
-PY_PATHS = "python tests tasks plugins examples"
+CODE_PATHS = "python tests tasks plugins"
+PY_PATHS = f"{CODE_PATHS} examples"
 
 
 @task(help={"check": "Only check the formatting, don't modify any file."})
@@ -33,8 +34,13 @@ def lint(c: Context) -> None:
 
 @task
 def typecheck(c: Context) -> None:
-    """Type-check Python code with mypy (strict mode, see pyproject.toml)."""
-    c.run(f"mypy {PY_PATHS}", echo=True)
+    """Type-check Python code with mypy (strict mode, see pyproject.toml). Each
+    example is checked on its own, since examples stand alone and may hold scripts
+    of the same name (events.py)."""
+    c.run(f"mypy {CODE_PATHS}", echo=True)
+    for example in sorted(Path("examples").iterdir()):
+        if example.is_dir() and any(example.glob("**/*.py")):
+            c.run(f"mypy {example}", echo=True)
 
 
 @task(help={"debug": "Build in debug mode instead of release."})
