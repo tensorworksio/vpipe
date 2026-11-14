@@ -7,7 +7,7 @@ Pipeline stages built on the [Python SDK](../python/vpipe/README.md). Each one i
 | `vpipe-detect` | [`vpipe-detect/`](./vpipe-detect/README.md) | ✅ Available | Frames | `detections[]` from a YOLO model in ONNX: end-to-end, such as YOLO26, or a raw head, through NMS |
 | `vpipe-track` | [`vpipe-track/`](./vpipe-track/README.md) | ✅ Available | JSON only | A `track_id` per detection, the same for one object on every frame (ByteTrack) |
 | `vpipe-ocr` | [`vpipe-ocr/`](./vpipe-ocr/README.md) | ✅ Available | Frames | The text read inside detections (`attributes.text`), such as license plates |
-| `vpipe-classify` | [`vpipe-classify/`](./vpipe-classify/README.md) | ✅ Available | Frames | A label for detections from an image classifier (`attributes.<name>`), such as a traffic light's state |
+| `vpipe-classify` | [`vpipe-classify/`](./vpipe-classify/README.md) | ✅ Available | Frames | A label for detections, or for fixed regions of the frame, from an image classifier (`attributes.<name>`), such as a traffic light's state |
 | `vpipe-reid` | — | 🚧 Planned | Frames | A Re-ID embedding per detection |
 
 A plugin that reads frames (`process_frame`) goes before `vpipe-sink`, while the slots are held. One that reads only the JSON (`process_meta`), like `vpipe-track`, maps no arena: it works during the frame lifecycle too, without the pixels. What consumes the stream after `vpipe-sink` is `jq` or a script, not a plugin. See [Plugins that read only the JSON](../python/vpipe/README.md#plugins-that-read-only-the-json-process_meta).

@@ -11,7 +11,7 @@ from typing import Any
 import numpy as np
 import pytest
 from tinygrad.helpers import Context
-from vpipe_classify import ClassifyPlugin, probabilities
+from vpipe_classify import ClassifyPlugin, Region, probabilities
 
 from vpipe import Frame, check_detection
 
@@ -186,6 +186,75 @@ def test_other_models_are_rejected(tmp_path: Path) -> None:
         ClassifyPlugin(tiny_classifier_onnx(tmp_path / "ok2.onnx"), attribute="")
 
 
+def test_a_region_is_parsed_from_relative_corners_and_a_class() -> None:
+    assert Region.parse("0.5,0.25,0.75,1:traffic light") == Region(
+        0.5, 0.25, 0.75, 1.0, "traffic light"
+    )
+    assert Region.parse("0,0,1,1: a, b ").cls == "a, b"
+
+
+@pytest.mark.parametrize(
+    "text, error",
+    [
+        ("0,0,1,1", "expected x1,y1,x2,y2:CLASS"),
+        ("0,0,1,1: ", "expected x1,y1,x2,y2:CLASS"),
+        ("0,0,1,1:a:b", "a class can't contain ':'"),
+        ("0,0,1:light", "expected 4 numbers"),
+        ("0,0,x,1:light", "expected 4 numbers"),
+        ("0,0,1.5,1:light", "relative to the frame, in \\[0, 1\\]"),
+        ("0.5,0,0.5,1:light", "expected x1 < x2 and y1 < y2"),
+        ("0,1,1,0:light", "expected x1 < x2 and y1 < y2"),
+    ],
+)
+def test_a_bad_region_is_rejected(text: str, error: str) -> None:
+    with pytest.raises(ValueError, match=error):
+        Region.parse(text)
+
+
+def test_regions_are_added_as_detections_and_classified(model_path: str) -> None:
+    left = Region(0, 0, 0.5, 1, "light")
+    right = Region(0.5, 0, 1, 1, "light")
+    plugin = ClassifyPlugin(model_path, regions=[left, right])
+    # The detections of the line are kept, not classified: only the regions are
+    meta = plugin.process_frame(_frame(), _meta(RIGHT, cls="car"))
+
+    car, *regions = (check_detection(d) for d in meta["detections"])
+    assert "attributes" not in car
+    assert regions == [
+        {
+            "id": "det_1",
+            "class": "light",
+            "score": 1.0,
+            "bbox": [0.0, 0.0, 32.0, 16.0],
+            "attributes": RED,
+        },
+        {
+            "id": "det_2",
+            "class": "light",
+            "score": 1.0,
+            "bbox": [32.0, 0.0, 64.0, 16.0],
+            "attributes": BLUE,
+        },
+    ]
+    # A line without detections gets the regions
+    meta = plugin.process_frame(_frame(red_left=False), {"memory": {}})
+    assert [d["attributes"] for d in meta["detections"]] == [BLUE, RED]
+
+
+def test_regions_and_on_are_classified_together(model_path: str) -> None:
+    region = Region(0, 0, 0.5, 1, "light")
+    plugin = ClassifyPlugin(model_path, on=["car"], regions=[region])
+    meta = _meta(RIGHT, LEFT, cls="car")
+    meta["detections"][1]["class"] = "person"
+
+    assert _attributes(plugin, _frame(), meta) == [BLUE, None, RED]
+
+
+def test_without_regions_a_line_is_left_as_it_is(model_path: str) -> None:
+    meta = ClassifyPlugin(model_path).process_frame(_frame(), {"memory": {}})
+    assert meta == {"memory": {}}
+
+
 def test_help_lists_the_options() -> None:
     result = subprocess.run(
         [sys.executable, "-m", "vpipe_classify", "--help"],
@@ -193,7 +262,7 @@ def test_help_lists_the_options() -> None:
         text=True,
         check=True,
     )
-    for option in ("--onnx", "--labels", "--on", "--attribute", "--mean", "--std"):
+    for option in ("--onnx", "--labels", "--on", "--roi", "--attribute", "--mean"):
         assert option in result.stdout
 
 
@@ -203,6 +272,7 @@ def test_help_lists_the_options() -> None:
         (["--onnx", "missing.onnx"], "model missing.onnx not found"),
         (["--onnx", "m.onnx", "--labels", "missing.txt"], "missing.txt not found"),
         (["--onnx", "m.onnx", "--mean", "1,2"], "'1,2' is not R,G,B or one number"),
+        (["--onnx", "m.onnx", "--roi", "0,0,1,1"], "expected x1,y1,x2,y2:CLASS"),
     ],
 )
 def test_bad_options_are_usage_errors(
