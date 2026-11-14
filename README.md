@@ -156,6 +156,8 @@ A network camera works the same way with `--rtsp rtsp://HOST/STREAM`. Tinygrad p
 
 **4. Read license plates:** [`examples/alpr`](./examples/alpr/README.md) downloads a plate detector and a plate OCR, then reads the plates of the vehicles of a video or a webcam with `vpipe-detect`, `vpipe-track` and `vpipe-ocr`. `vpipe-track --attach` gives each plate the track of its vehicle, so the example prints each vehicle with its plate.
 
+**5. Count the cars that cross a line:** [`examples/car-counting`](./examples/car-counting/README.md) tracks the vehicles with `vpipe-detect` and `vpipe-track`, and draws its line with `vpipe-view --draw`. After `vpipe-sink`, its script `events.py` turns the lines into events (a vehicle crossed the line, entered a zone), and `jq` counts them.
+
 ---
 
 ## Monitoring
@@ -229,6 +231,7 @@ Read [`AGENTS.md`](./AGENTS.md) before changing code: it covers dependencies, fo
 | [`python/vpipe`](./python/vpipe/README.md) | The Python SDK: [writing a plugin](./python/vpipe/README.md#writing-a-plugin) as a project of its own, `VPipePlugin`'s execution loop, options, models and the Tinygrad tensor bridge |
 | [`plugins`](./plugins/README.md) | The official plugins (`vpipe-detect`, `vpipe-track`, `vpipe-ocr`), each a project like a plugin of yours, and their models |
 | [`examples/alpr`](./examples/alpr/README.md) | Reading license plates with downloaded models: the pipeline, how its stages are set, one plate per vehicle, and a watchlist |
+| [`examples/car-counting`](./examples/car-counting/README.md) | Counting the vehicles that cross a line: the places file, the event lines that `events.py` writes after `vpipe-sink`, and `jq` recipes |
 | [`crates/libvpipe-shm`](./crates/libvpipe-shm/README.md) | The ring buffer in shared memory: memory layout, `ref_count` lifecycle, Linux and macOS |
 | [`crates/vpipe-py`](./crates/vpipe-py/README.md) | The Rust → Python binding (`vpipe._core`) |
 
