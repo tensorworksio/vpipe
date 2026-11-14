@@ -26,6 +26,7 @@ dev = [
     "shellcheck-py>=0.11.0.1",
     "onnx>=1.23.2",
     # The official plugins, editable: uv run vpipe-detect ...
+    "vpipe-classify",
     "vpipe-detect",
     "vpipe-ocr",
     "vpipe-track",
@@ -36,6 +37,7 @@ dev = [
 members = ["plugins/*"]
 
 [tool.uv.sources]
+vpipe-classify = { workspace = true }
 vpipe-detect = { workspace = true }
 vpipe-ocr = { workspace = true }
 vpipe-track = { workspace = true }

@@ -11,6 +11,7 @@ resolution-markers = [
 [manifest]
 members = [
     "vpipe",
+    "vpipe-classify",
     "vpipe-detect",
     "vpipe-ocr",
     "vpipe-track",
@@ -786,6 +787,7 @@ dev = [
     { name = "onnx" },
     { name = "pytest" },
     { name = "shellcheck-py" },
+    { name = "vpipe-classify" },
     { name = "vpipe-detect" },
     { name = "vpipe-ocr" },
     { name = "vpipe-track" },
@@ -808,10 +810,30 @@ dev = [
     { name = "onnx", specifier = ">=1.23.2" },
     { name = "pytest", specifier = ">=8.0" },
     { name = "shellcheck-py", specifier = ">=0.11.0.1" },
+    { name = "vpipe-classify", editable = "plugins/vpipe-classify" },
     { name = "vpipe-detect", editable = "plugins/vpipe-detect" },
     { name = "vpipe-ocr", editable = "plugins/vpipe-ocr" },
     { name = "vpipe-track", editable = "plugins/vpipe-track" },
 ]
+
+[[package]]
+name = "vpipe-classify"
+version = "0.1.0"
+source = { editable = "plugins/vpipe-classify" }
+dependencies = [
+    { name = "vpipe" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "vpipe", editable = "." }]
+
+[package.metadata.requires-dev]
+dev = [{ name = "pytest", specifier = ">=8.0" }]
 
 [[package]]
 name = "vpipe-detect"

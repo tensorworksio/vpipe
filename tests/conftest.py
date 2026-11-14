@@ -85,6 +85,7 @@ TEE = str(BIN_DIR / "vpipe-tee")
 DETECT = str(Path(sys.executable).parent / "vpipe-detect")
 TRACK = str(Path(sys.executable).parent / "vpipe-track")
 OCR = str(Path(sys.executable).parent / "vpipe-ocr")
+CLASSIFY = str(Path(sys.executable).parent / "vpipe-classify")
 
 # Every pixel of frame N has the value N % 256: plugins can check what they read
 GRAY_RAMP = "nullsrc=size=64x48:rate=25,format=gbrp,geq=r=N:g=N:b=N"
