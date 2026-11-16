@@ -170,6 +170,31 @@ def test_a_closed_stdout_exits_without_a_traceback(arena: Arena) -> None:
     assert b"Exception ignored" not in result.stderr, result.stderr.decode()
 
 
+# A plugin that takes its time to exit after run(), like Tinygrad's teardown
+LINGERING_SCRIPT = """
+import time
+from vpipe import VPipePlugin
+
+VPipePlugin().run()
+time.sleep(0.3)
+"""
+
+
+def test_the_watch_stops_when_run_closes_the_pipe(arena: Arena) -> None:
+    # On macOS, a watch still running checked the closed pipe and failed with EBADF
+    line = orjson.dumps({"memory": arena.memory(acquire(arena, 0))}) + b"\n"
+    result = subprocess.run(
+        [sys.executable, "-c", LINGERING_SCRIPT],
+        input=line,
+        capture_output=True,
+        timeout=30,
+    )
+
+    assert result.returncode == 0, result.stderr.decode()
+    assert result.stdout == line
+    assert result.stderr == b""
+
+
 def _run_with_closed_stdout(script: str) -> tuple[int, bytes]:
     """Runs `script` as a stage whose next stage exits while no line comes: its stdin
     stays open without a line, and the read end of its stdout is closed at once.
