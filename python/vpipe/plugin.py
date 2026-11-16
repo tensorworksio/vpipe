@@ -29,6 +29,10 @@ _pipe_fd: int | None = None
 _WATCH_EVERY = 0.05
 # Taken by the first thread to find the next stage gone: the watch, or a failed write
 _exiting = threading.Lock()
+# Held by the watch while it checks the pipe, and by _close_pipe() to stop it: once
+# closed, the pipe's descriptor fails os.fstat, or may be reused by another file
+_watch_lock = threading.Lock()
+_watch_stopped = False
 
 
 def _protect_stdout(name: str) -> int:
@@ -79,10 +83,23 @@ def _watch_stdout(fd: int, name: str) -> None:
     or waits for a line, rather than at its next write: the slots that the next stage
     held are lost with it, and the source may be waiting for them, so no line would
     come to write. Checks every 50 ms, and never stops a plugin whose stdout isn't a
-    pipe or a FIFO."""
-    while not _reader_closed(fd):
+    pipe or a FIFO. Ends without a word once `_close_pipe()` has stopped it."""
+    while True:
+        with _watch_lock:
+            if _watch_stopped:
+                return
+            if _reader_closed(fd):
+                break
         time.sleep(_WATCH_EVERY)
     _exit_for_closed_stdout(name)
+
+
+def _close_pipe(pipe_out: BinaryIO) -> None:
+    """Stops the watch, then closes the pipe: the next stage gets its EOF."""
+    global _watch_stopped
+    with _watch_lock:
+        _watch_stopped = True
+    pipe_out.close()
 
 
 def _exit_for_closed_stdout(name: str) -> NoReturn:
@@ -286,7 +303,7 @@ class VPipePlugin:
 
         try:
             self._process_lines(pipe_out)
-            pipe_out.close()
+            _close_pipe(pipe_out)
             if self._skipped_lines:
                 self._log(
                     f"{self._skipped_lines} frame(s) skipped for newer ones "
