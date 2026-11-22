@@ -1,6 +1,6 @@
-# `vpipe-track` — Multi-object tracking with ByteTrack
+# `vpipe-track` — Multi-object tracking with ByteTrack, or on the floor across cameras
 
-Follows each object across frames with [ByteTrack](https://arxiv.org/abs/2110.06864), and gives its detections the same `track_id` on every frame. Put it after a detector:
+Follows each object across frames with [ByteTrack](https://arxiv.org/abs/2110.06864), and gives its detections the same `track_id` on every frame. With a calibration of the cameras, it follows each object **on the floor**, across all the cameras of a pipeline, instead: see [Tracking on the floor](#tracking-on-the-floor). Put it after a detector:
 
 ```bash
 vpipe-source --video street.mp4 \
@@ -18,6 +18,7 @@ It reads the boxes and scores of `detections`, never the pixels, and runs no mod
 | Field | Content |
 | :--- | :--- |
 | `track_id` | Added to each detection of a tracked object: an integer, the same on every frame of that object, counting from 1. A detection without a confirmed track has none (a new object on its first frame, a doubtful detection), and loses any `track_id` it came with |
+| `world` | With `--calibration` only: the object's place on the floor, `[x, y]` in meters (see [Tracking on the floor](#tracking-on-the-floor)) |
 | `parent_track_id` | With `--attach` only: added to a detection that is part of a tracked object, such as a plate in a car, with the object's `track_id`. Any other detection loses the `parent_track_id` it came with |
 
 ## How a frame is processed
@@ -68,6 +69,47 @@ vpipe-source --video street.mp4 \
 
 `--attach` can be repeated, and its parents add up: `--attach License_Plate:car --attach License_Plate:truck` is `--attach License_Plate:car,truck`. `vpipe-view` ends a parent's label with the text read in its children.
 
+## Tracking on the floor
+
+Overlapping cameras of one scene see one object several times, and each camera alone loses it where it can't see. With `--calibration`, `vpipe-track` places each detection **on the floor**, in meters, from the calibration of its camera, and tracks the objects there, over all the cameras at once: an object gets one `track_id`, the same in every camera, and keeps it while it crosses from one camera to another, or where none sees it.
+
+```bash
+(
+  vpipe-source --video cam0.mp4 --shm /Camera_0000 &
+  vpipe-source --video cam1.mp4 --shm /Camera_0001 &
+  exec vpipe-source --video cam2.mp4 --shm /Camera_0002
+) | vpipe-detect --onnx yolo26n.onnx --classes person \
+  | vpipe-track --calibration calibration.json --height person=1.8 \
+  | vpipe-sink | jq -c '[.memory.shm_name, [.detections[] | {track_id, world}]]'
+```
+
+```json
+["/Camera_0001",[{"track_id":1,"world":[2.41,-12.37]}]]
+["/Camera_0000",[{"track_id":1,"world":[2.43,-12.35]}]]
+```
+
+**The calibration.** `calibration.json` is in the format of NVIDIA Metropolis, that NVIDIA's multi-camera tools and datasets use ([PhysicalAI-SmartSpaces](https://huggingface.co/datasets/nvidia/PhysicalAI-SmartSpaces), the AI City Challenge): a list of `sensors`, each a camera with its `id`. Making one is done before vpipe runs, with NVIDIA's tools, OpenCV or by hand. Of each camera, `vpipe-track` reads:
+
+| Key | Content |
+| :--- | :--- |
+| `intrinsicMatrix`, `extrinsicMatrix` | Its matrices, 3x3 and 3x4 (world to camera), in one world frame in meters, with z up and the floor at z = 0. Lens distortion isn't part of the format: the frames must be undistorted |
+| `homography` | Instead of the matrices: from the floor (x, y) to the image, as NVIDIA's calibration tool writes it. It only knows the floor, so the bottom of a box is placed, rather than its center: less precisely, for an object seen from the side |
+| `attributes` | `frameWidth` and `frameHeight`: the size of the frames it was calibrated on. Smaller frames (`vpipe-source --width`) are scaled to it |
+| `rois` | Optional: the parts of the floor where its detections can be trusted, polygons in meters (`roiCoordinates`) |
+
+**One arena per camera, named after it.** The source of the camera `Camera_0000` writes to the arena `/Camera_0000`: that's how `vpipe-track` knows which camera a frame comes from, with no option to map them. A source without a camera in the file passes on untracked, and says so once.
+
+**Where a detection is.** The cameras of a room look down at an angle, so a box shows its object from the side, and its bottom is the object's nearest edge, not its middle. `vpipe-track` casts the center of the box on the plane at half the height of its class (`--height person=1.8`): the line of sight through a box's center crosses the object near its middle. On the forklift example's synthetic warehouse, this lands 0.09 m from a person's true place on average, and 0.39 m from a forklift's, against 0.73 m for the bottom of its box. Only the classes of `--height` are tracked; the other detections pass on as they are.
+
+**One track per object, for all the cameras.** Each object has a Kalman filter on the floor (position and speed, in meters), which the frames of every camera update, in the order of their times. Each class has its own tracks, and its own standard deviation (`--sigma`): how far from the object a camera places it, 0.3 m for a person, but 0.8 m for a forklift, whose box holds its forks or not. A detection matches a track within 3.7 standard deviations of where the track was predicted, or within 1.5 m; the assignment is optimal, by likelihood. A track gets its `track_id` on its 3rd detection.
+
+- **The order of the frames.** The sources send their frames in any order: one runs ahead of another. A line waits until every source that is sending has a frame waiting too, then the frames go in the order of their times: `pts_ns`, their time in their video, for files that start together, or `timestamp_ns` (`--time timestamp_ns`), when they were read, for live cameras, whose own times start when each one does. A source that sent nothing for 1 s, because it ended or stalled, no longer holds the others back. The lines that wait hold their slots: the sources need a few more slots than the frames they run ahead.
+- **Boxes cut by a frame's edge.** The center of a box cut by the edge is pulled into the frame: such a detection counts three times less (`--cut-noise`). It keeps its track alive, but barely moves it.
+- **Two cameras that disagree.** When two cameras place an object apart, the second one's first detections can start a track of their own, which that camera then keeps feeding. Two tracks of a class that stay within 2.5 standard deviations of each other for 0.5 s (`--join`) become one: the older one is kept. Two people who walk side by side for that long lose one id.
+- **Where no camera detects.** A track ends after 2 s (`--max-age`) during which a camera should have detected it, but didn't. A camera should when all of the floor where the track may be (2 standard deviations around it, plus its class's) is in its frame, away from its edges (`--margin`, 5%), on its `rois`, and on the `--floor` rectangles. Elsewhere, the track keeps moving at its last speed, its uncertainty grows, and it waits up to 30 s (`--blind-age`) for a camera to find it again: a forklift that drives into a dark loading bay comes out with its id. Two objects of a class that both come out of one blind zone can swap their ids: nothing in the boxes tells them apart.
+
+The [forklift example](../../examples/forklift-tracking/README.md) tracks a forklift and a person across three cameras of a public synthetic warehouse, with a video of the cameras beside the floor's map.
+
 ## Options
 
 | Option | Default | Effect |
@@ -80,8 +122,23 @@ vpipe-source --video street.mp4 \
 | `--attach CHILD:PARENT[,PARENT...]` | — | Gives each `CHILD` detection the `track_id` of the tracked `PARENT` around it, as its `parent_track_id` (see [Attaching parts to their object](#attaching-parts-to-their-object)). Repeatable |
 | `--on-error` | `pass` | See [When a line fails](../../python/vpipe/README.md#when-a-line-fails). A line whose `detections` aren't valid fails, and leaves the tracks as they were |
 
+With `--calibration` (see [Tracking on the floor](#tracking-on-the-floor)), the ByteTrack options and `--track-buffer` don't apply, and these do:
+
+| Option | Default | Effect |
+| :--- | :--- | :--- |
+| `--calibration FILE` | — | The cameras' `calibration.json`: tracks on the floor, over all the sources, each arena named after its camera |
+| `--height CLASS=M[,CLASS=M...]` | required | The classes to track, and their height in meters: a box's center is placed at half of it |
+| `--sigma CLASS=M[,CLASS=M...]` | 0.5 for each | How far from the object a camera places it, in meters (a standard deviation) |
+| `--floor X1,Y1,X2,Y2` | everywhere | A rectangle of the floor, in meters, where the cameras detect objects. Repeatable |
+| `--margin F` | 0.05 | Part of each frame's width and height, along its edges, where objects may be missed |
+| `--cut-noise F` | 3 | How many times less a box cut by its frame's edge counts |
+| `--join S` | 0.5 | Seconds two close tracks of a class take to become one |
+| `--max-age S` | 2 | Seconds a track lasts where a camera should detect it, but doesn't |
+| `--blind-age S` | 30 | Seconds a track lasts where no camera detects objects |
+| `--time FIELD` | `pts_ns` | The time of a frame: `pts_ns` for files that start together, `timestamp_ns` for live cameras |
+
 The defaults are those of the [reference implementation](https://github.com/ifzhang/ByteTrack) (MIT), which [`bytetrack.py`](./src/vpipe_track/bytetrack.py) ports to NumPy and SciPy.
 
 ## Testing
 
-[`tests/test_bytetrack.py`](./tests/test_bytetrack.py) runs the tracker on synthetic boxes: objects that move, cross, get occluded, blurred (low scores) or seen only every third frame. [`tests/test_track.py`](./tests/test_track.py) runs the plugin on JSON lines: one source or several, `frame_id` gaps, a source that restarts, bad detections, lines without `memory`, children attached to their parent. The port was also checked against [supervision](https://github.com/roboflow/supervision)'s ByteTrack, another port of the reference: on 20 random scenes of 6 moving objects, with missed detections, low scores and false positives, both gave the same tracks to all 24,086 detections. The repository's [`tests/test_vpipe_track.py`](../../tests/test_vpipe_track.py) runs the `vpipe-track` command after `vpipe-detect`, on one source and on two, and checks that each source's object keeps one id of its own.
+[`tests/test_bytetrack.py`](./tests/test_bytetrack.py) runs the tracker on synthetic boxes: objects that move, cross, get occluded, blurred (low scores) or seen only every third frame. [`tests/test_track.py`](./tests/test_track.py) runs the plugin on JSON lines: one source or several, `frame_id` gaps, a source that restarts, bad detections, lines without `memory`, children attached to their parent. The port was also checked against [supervision](https://github.com/roboflow/supervision)'s ByteTrack, another port of the reference: on 20 random scenes of 6 moving objects, with missed detections, low scores and false positives, both gave the same tracks to all 24,086 detections. [`tests/test_floor.py`](./tests/test_floor.py) runs the floor mode on two synthetic cameras that look down at a floor: the calibration's cameras, one object that both cameras see, a track that waits where no camera detects, boxes cut by an edge, the order of the sources' frames, and a source that stops. The repository's [`tests/test_vpipe_track.py`](../../tests/test_vpipe_track.py) runs the `vpipe-track` command after `vpipe-detect`, on one source and on two, and checks that each source's object keeps one id of its own, or, with a calibration, that both cameras share it.

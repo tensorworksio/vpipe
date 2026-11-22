@@ -23,9 +23,11 @@ class ProtocolError(ValueError):
 
 # One entry of a line's `detections` list. `bbox` is [x1, y1, x2, y2] in pixels of
 # the frame in shared memory, `score` is in [0, 1], `track_id` is the same for one
-# object across the frames of a source (vpipe-track), `parent_track_id` is the
-# track_id of the object it is part of (vpipe-track --attach), and `attributes` holds
-# per-object results of later stages: `text` and `text_score` (vpipe-ocr), ...
+# object across the frames of a source (vpipe-track), or of every calibrated source
+# (vpipe-track --calibration), `parent_track_id` is the track_id of the object it is
+# part of (vpipe-track --attach), `world` is its place on the floor, [x, y] in
+# meters (vpipe-track --calibration), and `attributes` holds per-object results of
+# later stages: `text` and `text_score` (vpipe-ocr), ...
 # Stages keep the keys they don't know. The functional syntax is needed because
 # `class` is a keyword.
 Detection = TypedDict(
@@ -37,6 +39,7 @@ Detection = TypedDict(
         "bbox": list[float],
         "track_id": NotRequired[int],
         "parent_track_id": NotRequired[int],
+        "world": NotRequired[list[float]],
         "attributes": NotRequired[dict[str, Any]],
     },
 )
