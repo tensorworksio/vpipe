@@ -31,15 +31,15 @@ REVIEW=review.mp4 ./track.sh     # no window: a video to check the ids, see belo
 
 Each detection of a forklift or a person gets `"world": [x, y]`, in meters in the scene's frame, and a `track_id` that every camera shares, which `vpipe-view` shows in its label. `FPS` (default 5) sets the frame rate each camera is read at.
 
-**The first run takes about an hour before it gets going.** `track.sh` sets Tinygrad's `JITBEAM=2`: it searches the fastest GPU kernels of each model, at a batch of 1 and of 3, and caches them for the next runs, which start in about 3 minutes. Without it (`JITBEAM=0 ./track.sh`), the forklift detector runs at about 7 frames per second, a third of what the 3 cameras at 5 fps need.
+**The first run takes about half an hour before it gets going.** `track.sh` sets Tinygrad's `JITBEAM=2`: it searches the fastest GPU kernels of each model, at a batch of 3 (`--batch 3`), and caches them for the next runs, which start in about a minute and a half. Without it (`JITBEAM=0 ./track.sh`), the forklift detector runs at about 7 frames per second, a third of what the 3 cameras at 5 fps need.
 
 ### Checking the ids
 
 `REVIEW=FILE ./track.sh` shows no window, and at the end, [`review.py`](./review.py) writes `FILE`, at the original speed: the three cameras in a column, top to bottom in their order on the map, each box in the color of its id, and beside them the scene's `map.png`, with the cameras (magenta) and the last 5 s of each id. The floor where no camera detects objects is darker. It draws from the video files, since the lines hold no pixels. It also prints on `stderr` when each camera saw each id.
 
 ```text
-forklift #3: /Camera_0000 1.4–64.8 s, /Camera_0001 1.6–64.8 s, /Camera_0002 2.4–64.8 s   # the moving forklift
-person #1: /Camera_0000 0.2–64.8 s, /Camera_0002 0.2–64.8 s, /Camera_0001 20.6–64.0 s     # the person
+forklift #3: /Camera_0000 1.4–64.8 s, /Camera_0001 1.6–64.8 s, /Camera_0002 1.8–64.8 s   # the moving forklift
+person #1: /Camera_0002 0.2–64.8 s, /Camera_0000 0.2–64.8 s, /Camera_0001 20.6–64.0 s     # the person
 ```
 
 An id that no camera has seen for over a second is drawn where it was last seen, hollow, with the time it has been unseen: `forklift #3  unseen 6 s`, while the forklift is in the loading bay.
@@ -50,14 +50,14 @@ The dataset's ground truth gives each object's place and its box in each camera:
 
 | Object | Ids | Place on the floor |
 | :--- | :--- | :--- |
-| The moving forklift | `#3` on 507 of its 541 boxes, from 1.6 s to the end: through the loading bay (19.8 to 36.8 s unseen, but for a second at 34 s), and through the corner where it starts (55.6 to 61.2 s unseen, out of every frame). A second id lives 0.4 s at 2 s, before it's joined to `#3`, another one frame at 47.6 s, and the parked forklift's id takes it for one frame. From 53 s, another id (`#6`) takes 17 of its boxes, in turns with `#3`, and isn't joined to it | 0.69 m from its center, on average |
+| The moving forklift | `#3` on 520 of its 541 boxes, from 1.6 s to the end: through the loading bay (19.8 to 36.8 s unseen, but for a second at 34 s), and through the corner where it starts (55.6 to 61.2 s unseen, out of every frame). A second id lives 0.4 s at 2 s, before it's joined to `#3`, and the parked forklift's id takes it for one frame. From 53 s, a third id (`#5`) takes 6 of its boxes, in turns with `#3`, and isn't joined to it | 0.67 m from its center, on average |
 | The person | `#1` on 663 of their 668 boxes, from 0.2 s to the end, in 3 cameras | 0.17 m |
-| The parked forklift | `#2` on 323 of its 325 boxes, seen by `Camera_0002` only, cut by its frame's edge | 1.56 m |
+| The parked forklift | `#2` on 323 of its 325 boxes, seen by `Camera_0002` only, cut by its frame's edge | 1.55 m |
 | The parked pallet truck | Not detected | — |
 
-The example's own script, `fuse.py`, tracked on the floor before `vpipe-track` did, with the same settings: on the same detections, it gives the same ids.
+The detections vary a little from one run to the next: the moving forklift kept `#3` on 507 to 520 of its boxes over three runs, and the third id took 6 to 17 of them. The example's own script, `fuse.py`, tracked on the floor before `vpipe-track` did, with the same settings: on the same detections, it gives the same ids.
 
-On an RTX 2070 (`DEV=CUDA`), the two detectors handle 3 cameras at 5 fps each in real time: each runs a frame of every camera at once, a batch of 3, about 29 frames per second together, against 27 frame by frame (see [Several sources, one batch](../../plugins/vpipe-detect/README.md#several-sources-one-batch)). With three cameras, the batch is a proof of concept more than a speed-up. The first run takes about an hour more, while Tinygrad searches the kernels of both detectors, for each batch size; the next ones start in about 3 minutes.
+On an RTX 2070 (`DEV=CUDA`), the two detectors handle 3 cameras at 5 fps each in real time: each runs a frame of every camera at once, a batch of 3 (`--batch 3`), about 29 frames per second together, against 27 frame by frame (see [Several sources, one batch](../../plugins/vpipe-detect/README.md#several-sources-one-batch)). With three cameras, the batch is a proof of concept more than a speed-up. The first run takes about half an hour more, while Tinygrad searches the kernels of both detectors; the next ones start in about a minute and a half.
 
 ## How it works
 
