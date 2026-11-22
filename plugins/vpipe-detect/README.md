@@ -71,7 +71,7 @@ The one pre-processing step `vpipe-detect` does is the resize, which can't be in
 
 ## Several sources, one batch
 
-When several sources feed one pipeline, `vpipe-detect` runs one frame of each source at once, as a batch: with three cameras, YOLOv8m on an RTX 2070 handles about 30% more frames per second at a batch of 3 than frame by frame. It takes a model exported with a variable batch:
+When several sources feed one pipeline, `vpipe-detect` runs one frame of each source at once, as a batch. It takes a model exported with a variable batch:
 
 ```bash
 uvx --from ultralytics yolo export model=yolo26n.pt format=onnx nms=False dynamic=True
@@ -80,6 +80,16 @@ uvx --from ultralytics yolo export model=yolo26n.pt format=onnx nms=False dynami
 - **The batch is the number of sources**, counted from the lines read so far. Each batch size is compiled the first time it comes, and logged (`3 source(s): compiling batches of 3`): with `JITBEAM`, that means a new kernel search. `--batch N` compiles one size before the first frame instead.
 - **It never waits for a frame.** A batch takes the frames that already wait, one per source, and is filled up with gray images. When the detector keeps up, a batch holds one frame and runs the gray ones for nothing, but it keeps up. When it falls behind, the frames wait, and the batches fill up.
 - **A model exported with a batch of 1**, the default of Ultralytics, runs the frames one by one, and says so once when a second source shows up. One exported with a fixed batch (`batch=4`) always runs batches of that size.
+
+What it gains, measured on an RTX 2070 with `JITBEAM=2`, on the three 1080p cameras of the [forklift example](../../examples/forklift-tracking/README.md):
+
+| | Batch of 1 | Batch of 3 |
+| :--- | :--- | :--- |
+| YOLOv8m alone, frames per second | 37.8 | 49.1 (+30%) |
+| The example's two detectors, chained, frames per second | 27.0 | 28.8 (+7%) |
+| Kernel search, once | | about 30 min for yolo26n, 25 min for YOLOv8m |
+
+The pipeline gains much less than the model alone: the work around the model (the letterbox of each 1080p frame, NMS, the JSON) is done frame by frame, and isn't faster in a batch. With three cameras, batching is a proof of concept more than a speed-up. It is meant for many cameras, where larger batches may gain more: that isn't measured yet.
 
 ## How a frame is processed
 
