@@ -1,5 +1,9 @@
 # Forklift tracking — One id per object across overlapping warehouse cameras
 
+![The three cameras in a column, each box in the color of its id, beside the warehouse's map with the forklift F2 and the person P1; F2 drives into the dark loading bay, is drawn hollow while no camera detects it, and comes out with its id](demo.gif)
+
+*`REVIEW=review.mp4 ./track.sh`, at 4× speed: the forklift `F2` keeps its id through the loading bay (`F2 unseen`), where no camera detects it.*
+
 Tracks the forklifts and the people that three overlapping cameras of a warehouse see, **on the floor**: each object gets one id, the same in every camera, and its place in meters. The forklift drives out of the room into a dark loading bay, where no camera detects it, turns back and comes out with its id. The scene comes from NVIDIA's public [PhysicalAI-SmartSpaces](https://huggingface.co/datasets/nvidia/PhysicalAI-SmartSpaces) dataset: synthetic warehouse videos, with each camera's calibration and a map of the floor.
 
 ```mermaid
