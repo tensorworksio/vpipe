@@ -32,7 +32,7 @@ The frames stay in shared memory, and only one small JSON line per frame goes th
 | :--- | :--- |
 | [`vpipe-source`](./crates/vpipe-cli/README.md#vpipe-source) | Decodes a webcam, a video file or an RTSP stream (with ffmpeg) into shared memory |
 | [`vpipe-detect`](./plugins/vpipe-detect/README.md) | Detects objects with a YOLO model in ONNX, such as YOLO26 or YOLO11, on the GPU |
-| [`vpipe-track`](./plugins/vpipe-track/README.md) | Follows each detected object across frames (ByteTrack), with the same `track_id` on every frame |
+| [`vpipe-track`](./plugins/vpipe-track/README.md) | Follows each detected object across frames (ByteTrack), with the same `track_id` on every frame, or across calibrated cameras, on the floor (`--calibration`) |
 | [`vpipe-ocr`](./plugins/vpipe-ocr/README.md) | Reads the text inside detections, such as license plates, with an ONNX model |
 | [`vpipe-classify`](./plugins/vpipe-classify/README.md) | Gives detections a label with an image classifier in ONNX, such as a vehicle's kind |
 | [`vpipe-view`](./crates/vpipe-cli/README.md#vpipe-view) | Shows the frames with their detections drawn (`ffplay`), or records them (`--out`) |
@@ -161,7 +161,7 @@ A network camera works the same way with `--rtsp rtsp://HOST/STREAM`. Tinygrad p
 
 **6. Report the vehicles that cross a stop line on red:** [`examples/red-light`](./examples/red-light/README.md) reads a traffic light from a fixed region of the frame with `vpipe-classify --roi`, and reports each vehicle that crosses the stop line with the light's state and its plate, read as in the ALPR example.
 
-**7. Track forklifts across overlapping cameras:** [`examples/forklift-tracking`](./examples/forklift-tracking/README.md) runs three cameras of a public synthetic warehouse into two `vpipe-detect` stages, and its script `fuse.py` places each box on the floor, from the cameras' calibration, and gives each object one id in every camera, kept while the forklift drives where no camera detects it. Its `review.py` draws the cameras beside the warehouse's map.
+**7. Track forklifts across overlapping cameras:** [`examples/forklift-tracking`](./examples/forklift-tracking/README.md) runs three cameras of a public synthetic warehouse into two `vpipe-detect` stages and `vpipe-track --calibration`, which places each box on the floor, from the cameras' calibration, and gives each object one id in every camera, kept while the forklift drives where no camera detects it. Its `review.py` draws the cameras beside the warehouse's map.
 
 ---
 
