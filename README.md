@@ -161,6 +161,8 @@ A network camera works the same way with `--rtsp rtsp://HOST/STREAM`. Tinygrad p
 
 **6. Report the vehicles that cross a stop line on red:** [`examples/red-light`](./examples/red-light/README.md) reads a traffic light from a fixed region of the frame with `vpipe-classify --roi`, and reports each vehicle that crosses the stop line with the light's state and its plate, read as in the ALPR example.
 
+**7. Track forklifts across overlapping cameras:** [`examples/forklift-tracking`](./examples/forklift-tracking/README.md) runs three cameras of a public synthetic warehouse into two `vpipe-detect` stages, and its script `fuse.py` places each box on the floor, from the cameras' calibration, and gives each object one id in every camera, kept while the forklift drives where no camera detects it. Its `review.py` draws the cameras beside the warehouse's map.
+
 ---
 
 ## Monitoring
@@ -236,6 +238,7 @@ Read [`AGENTS.md`](./AGENTS.md) before changing code: it covers dependencies, fo
 | [`examples/alpr`](./examples/alpr/README.md) | Reading license plates with downloaded models: the pipeline, how its stages are set, one plate per vehicle, and a watchlist |
 | [`examples/car-counting`](./examples/car-counting/README.md) | Counting the vehicles that cross a line: the places file, the event lines that `events.py` writes after `vpipe-sink`, and `jq` recipes |
 | [`examples/red-light`](./examples/red-light/README.md) | Reporting the vehicles that cross a stop line on red: a traffic light read from a fixed region, its state in each event, each vehicle's plate, and `jq` recipes |
+| [`examples/forklift-tracking`](./examples/forklift-tracking/README.md) | Tracking forklifts and people across three overlapping cameras, on the floor: a calibration, one id per object in every camera, blind zones, and a video of the cameras beside the map |
 | [`crates/libvpipe-shm`](./crates/libvpipe-shm/README.md) | The ring buffer in shared memory: memory layout, `ref_count` lifecycle, Linux and macOS |
 | [`crates/vpipe-py`](./crates/vpipe-py/README.md) | The Rust → Python binding (`vpipe._core`) |
 
