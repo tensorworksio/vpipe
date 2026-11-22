@@ -1,5 +1,0 @@
-{
-  // tests/ holds conftest.py and helpers.py, which the tests import: pytest.ini
-  // puts it on the path for pytest, mypy_path for mypy, and this for Pylance
-  "python.analysis.extraPaths": ["tests"]
-}
