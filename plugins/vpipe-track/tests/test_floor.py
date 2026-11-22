@@ -252,6 +252,24 @@ def test_a_track_ends_where_a_camera_should_detect_it_but_doesnt(
     assert alive[:4] == [1] * 4 and alive[6:] == [0] * 14
 
 
+def test_accel_sets_how_fast_an_undetected_track_grows_uncertain(
+    cameras: dict[str, Camera],
+) -> None:
+    a = cameras["CamA"]
+    spreads = []
+    for accel in [1.0, 2.0]:
+        tracker = floor_tracker(cameras, accel=accel)
+        tracker.update(0.0, a, SIZE, [person(a, 0.0)])
+        track = tracker.tracks[0]
+        before = track.cov[0, 0]
+        track.predict(2.0, tracker.options.accel)
+        spreads.append(track.cov[0, 0] - before)
+
+    # Over 2 s, an acceleration of a m/s² moves an object by up to a * 2²/2 m: its
+    # variance adds (2 a)², 4 with 1 m/s², and 16 with 2
+    assert spreads[1] - spreads[0] == pytest.approx(16 - 4)
+
+
 def test_a_box_cut_by_the_frame_s_edge_counts_less(cameras: dict[str, Camera]) -> None:
     tracker = floor_tracker(cameras, cut_noise=3.0)
     a = cameras["CamA"]

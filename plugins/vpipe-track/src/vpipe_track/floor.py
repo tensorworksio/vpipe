@@ -31,8 +31,6 @@ GATE = 13.8
 NEAR = 1.5
 # Meters under which two detections of a class in one frame are one object
 MERGE = 0.8
-# Standard deviation of an object's acceleration, in m/s²
-ACCEL = 1.0
 # Detections a track needs before it gets its track_id
 MIN_HITS = 3
 # Seconds after which a track that never got its id ends without a detection
@@ -63,6 +61,9 @@ class FloorOptions:
     max_age: float = 2.0
     # Seconds a track lasts where no camera detects
     blind_age: float = 30.0
+    # The standard deviation of an object's acceleration, in m/s²: how fast the
+    # uncertainty of a track that isn't detected grows
+    accel: float = 1.0
 
     def sigma(self, name: str) -> float:
         return self.sigmas.get(name, self.default_sigma)
@@ -89,7 +90,7 @@ class Track:
         r: Array = z - self.state[:2]
         return r, s
 
-    def predict(self, time: float) -> None:
+    def predict(self, time: float, accel: float) -> None:
         dt = max(0.0, time - self.time)
         if dt == 0:
             return
@@ -97,7 +98,7 @@ class Track:
         f[0, 2] = f[1, 3] = dt
         g = np.array([[dt * dt / 2, 0], [0, dt * dt / 2], [dt, 0], [0, dt]])
         self.state = f @ self.state
-        self.cov = f @ self.cov @ f.T + g @ g.T * ACCEL**2
+        self.cov = f @ self.cov @ f.T + g @ g.T * accel**2
         self.time = time
 
     def update(self, z: Array, noise: float = 1.0) -> None:
@@ -153,7 +154,7 @@ class FloorTracker:
         as they are."""
         placed = self._place(camera, frame_size, detections)
         for track in self.tracks:
-            track.predict(time)
+            track.predict(time, self.options.accel)
         names = {p.name for p in placed}
         for name in names:
             dets, duplicates = self._merge([p for p in placed if p.name == name])
