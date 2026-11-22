@@ -10,8 +10,8 @@ Tracks the forklifts and the people that three overlapping cameras of a warehous
 flowchart LR
     S0["vpipe-source<br/>Camera_0000"] --> D1
     S1["vpipe-source<br/>Camera_0001"] --> D1
-    S2["vpipe-source<br/>Camera_0002"] --> D1["vpipe-detect<br/>yolo26n.onnx:<br/>people"]
-    D1 --> D2["vpipe-detect<br/>forklift_yolov8m.onnx:<br/>forklifts"]
+    S2["vpipe-source<br/>Camera_0002"] --> D1["vpipe-detect<br/>yolo26n_dynamic.onnx:<br/>people, a batch of 3"]
+    D1 --> D2["vpipe-detect<br/>forklift_yolov8m_dynamic.onnx:<br/>forklifts, a batch of 3"]
     D2 --> TRACK["vpipe-track --calibration<br/>calibration.json: each box on the floor,<br/>one floor tracker for all cameras"]
     TRACK --> VIEW["vpipe-view<br/>labels end with the track_id"]
     VIEW --> SINK["vpipe-sink"]
@@ -31,14 +31,14 @@ REVIEW=review.mp4 ./track.sh     # no window: a video to check the ids, see belo
 
 Each detection of a forklift or a person gets `"world": [x, y]`, in meters in the scene's frame, and a `track_id` that every camera shares, which `vpipe-view` shows in its label. `FPS` (default 5) sets the frame rate each camera is read at.
 
-**The first run takes about 25 minutes before its first frame.** `track.sh` sets Tinygrad's `JITBEAM=2`: it searches the fastest GPU kernels of each model, and caches them for the next runs, which start in about a minute. Without it (`JITBEAM=0 ./track.sh`), the forklift detector runs at about 7 frames per second, a third of what the 3 cameras at 5 fps need.
+**The first run takes about an hour before it gets going.** `track.sh` sets Tinygrad's `JITBEAM=2`: it searches the fastest GPU kernels of each model, at a batch of 1 and of 3, and caches them for the next runs, which start in about 3 minutes. Without it (`JITBEAM=0 ./track.sh`), the forklift detector runs at about 7 frames per second, a third of what the 3 cameras at 5 fps need.
 
 ### Checking the ids
 
 `REVIEW=FILE ./track.sh` shows no window, and at the end, [`review.py`](./review.py) writes `FILE`, at the original speed: the three cameras in a column, top to bottom in their order on the map, each box in the color of its id, and beside them the scene's `map.png`, with the cameras (magenta) and the last 5 s of each id. The floor where no camera detects objects is darker. It draws from the video files, since the lines hold no pixels. It also prints on `stderr` when each camera saw each id.
 
 ```text
-forklift #3: /Camera_0001 1.4–64.8 s, /Camera_0000 1.6–64.8 s, /Camera_0002 2.4–64.8 s   # the moving forklift
+forklift #3: /Camera_0000 1.4–64.8 s, /Camera_0001 1.6–64.8 s, /Camera_0002 2.4–64.8 s   # the moving forklift
 person #1: /Camera_0000 0.2–64.8 s, /Camera_0002 0.2–64.8 s, /Camera_0001 20.6–64.0 s     # the person
 ```
 
@@ -50,14 +50,14 @@ The dataset's ground truth gives each object's place and its box in each camera:
 
 | Object | Ids | Place on the floor |
 | :--- | :--- | :--- |
-| The moving forklift | `#3` on 510 of its 541 boxes, from 1.6 s to the end: through the loading bay (19.8 to 36.8 s unseen, but for a second at 34 s), and through the corner where it starts (55.6 to 61.2 s unseen, out of every frame). A second id lives 0.4 s at 2 s, before it's joined to `#3`, and the parked forklift's id takes it for one frame. From 53 s, a third id (`#5`) takes 17 of its boxes, in turns with `#3`, and isn't joined to it | 0.68 m from its center, on average |
+| The moving forklift | `#3` on 507 of its 541 boxes, from 1.6 s to the end: through the loading bay (19.8 to 36.8 s unseen, but for a second at 34 s), and through the corner where it starts (55.6 to 61.2 s unseen, out of every frame). A second id lives 0.4 s at 2 s, before it's joined to `#3`, another one frame at 47.6 s, and the parked forklift's id takes it for one frame. From 53 s, another id (`#6`) takes 17 of its boxes, in turns with `#3`, and isn't joined to it | 0.69 m from its center, on average |
 | The person | `#1` on 663 of their 668 boxes, from 0.2 s to the end, in 3 cameras | 0.17 m |
 | The parked forklift | `#2` on 323 of its 325 boxes, seen by `Camera_0002` only, cut by its frame's edge | 1.56 m |
 | The parked pallet truck | Not detected | — |
 
 The example's own script, `fuse.py`, tracked on the floor before `vpipe-track` did, with the same settings: on the same detections, it gives the same ids.
 
-On an RTX 2070 (`DEV=CUDA`), the two detectors handle 3 cameras at 5 fps each in real time: about 21 frames per second together. The first run takes about 25 minutes more, while Tinygrad searches the forklift detector's kernels; the next ones start in about a minute.
+On an RTX 2070 (`DEV=CUDA`), the two detectors handle 3 cameras at 5 fps each in real time: each runs a frame of every camera at once, a batch of 3, about 29 frames per second together, against 27 frame by frame (see [Several sources, one batch](../../plugins/vpipe-detect/README.md#several-sources-one-batch)). With three cameras, the batch is a proof of concept more than a speed-up. The first run takes about an hour more, while Tinygrad searches the kernels of both detectors, for each batch size; the next ones start in about 3 minutes.
 
 ## How it works
 
@@ -81,21 +81,14 @@ On an RTX 2070 (`DEV=CUDA`), the two detectors handle 3 cameras at 5 fps each in
 - **Joining tracks.** Two objects of one class that stay within 2.5 standard deviations of each other for 0.5 s (0.75 m for people) become one track: two people walking side by side would lose one id.
 - **`vpipe-view --out`** records one arena, and exits with status 1 when lines of the other two pass through. `REVIEW=FILE` is the way to record the three cameras.
 
-## What may become generic
-
-This example was made to reproduce a private two-camera project, and to find what vpipe needed for it. Its floor tracking is now `vpipe-track --calibration`: floor coordinates from a calibration in NVIDIA's format, Kalman filters in meters, a standard deviation per class, boxes cut by a frame's edge, tracks joined across cameras, blind zones, and the cameras' lines taken in time order. What's left:
-
-1. **Joining a track that a camera keeps feeding.** From 53 s, two tracks share the moving forklift, each fed by its own cameras, and stay apart for longer than `--join` allows them to merge.
-2. **`vpipe-view` with several arenas.** `--out` records one arena, and exits with status 1 when lines of the other two pass through.
-
 ## Models and data
 
 `get-models.sh` downloads them from their authors. None is part of vpipe, and each keeps its own license:
 
 | File | What it is | Source | License |
 | :--- | :--- | :--- | :--- |
-| `yolo26n.onnx` | YOLO26n trained on COCO's 80 classes, end-to-end `(1, 300, 6)`. Exported by you: `get-models.sh` prints the command | [Ultralytics](https://docs.ultralytics.com/models/yolo26/) | AGPL-3.0 |
-| `forklift_yolov8m.onnx` | YOLOv8m trained on photos of forklifts, classes `forklift` and `person`, a raw head `(1, 6, 8400)`. Exported by you from `forklift_yolov8m.pt`, which `get-models.sh` downloads | [keremberke/yolov8m-forklift-detection](https://huggingface.co/keremberke/yolov8m-forklift-detection), trained on [forklift-object-detection](https://huggingface.co/datasets/keremberke/forklift-object-detection) | None stated for the weights; the dataset is CC BY 4.0, and Ultralytics is AGPL-3.0 |
+| `yolo26n_dynamic.onnx` | YOLO26n trained on COCO's 80 classes, end-to-end `(B, 300, 6)`, with a variable batch. Exported by you: `get-models.sh` prints the command | [Ultralytics](https://docs.ultralytics.com/models/yolo26/) | AGPL-3.0 |
+| `forklift_yolov8m_dynamic.onnx` | YOLOv8m trained on photos of forklifts, classes `forklift` and `person`, a raw head `(B, 6, 8400)`, with a variable batch. Exported by you from `forklift_yolov8m.pt`, which `get-models.sh` downloads | [keremberke/yolov8m-forklift-detection](https://huggingface.co/keremberke/yolov8m-forklift-detection), trained on [forklift-object-detection](https://huggingface.co/datasets/keremberke/forklift-object-detection) | None stated for the weights; the dataset is CC BY 4.0, and Ultralytics is AGPL-3.0 |
 | `data/Camera_000{0,1,2}.mp4` | The first 65 s of the three cameras of `MTMC_Tracking_2026/train/Warehouse_018`, 1920×1080 at 30 fps | [nvidia/PhysicalAI-SmartSpaces](https://huggingface.co/datasets/nvidia/PhysicalAI-SmartSpaces) | CC BY 4.0 |
 | `data/calibration.json`, `data/map.png` | The scene's calibration and map | The same | CC BY 4.0 |
 

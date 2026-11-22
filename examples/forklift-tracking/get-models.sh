@@ -49,20 +49,22 @@ done
 fetch "$forklift/best.pt" "$models/forklift_yolov8m.pt"
 
 # Both detectors are exported by Ultralytics (AGPL-3.0), whose export downloads
-# PyTorch, so it isn't done here
+# PyTorch, so it isn't done here. They are exported with a variable batch
+# (dynamic=True), so that vpipe-detect runs a frame of each camera at once, under
+# names of their own: other examples use yolo26n.onnx with a batch of 1
 missing=0
-if [ -s "$models/yolo26n.onnx" ]; then
-  echo "$models/yolo26n.onnx: already there"
+if [ -s "$models/yolo26n_dynamic.onnx" ]; then
+  echo "$models/yolo26n_dynamic.onnx: already there"
 else
-  echo "$models/yolo26n.onnx is missing. Export it with Ultralytics:" >&2
-  echo "  cd $models && uvx --from ultralytics yolo export model=yolo26n.pt format=onnx nms=False" >&2
+  echo "$models/yolo26n_dynamic.onnx is missing. Export it with Ultralytics:" >&2
+  echo "  (cd \"\$(mktemp -d)\" && uvx --from ultralytics yolo export model=yolo26n.pt format=onnx nms=False dynamic=True && mv yolo26n.onnx \"$models/yolo26n_dynamic.onnx\")" >&2
   missing=1
 fi
-if [ -s "$models/forklift_yolov8m.onnx" ]; then
-  echo "$models/forklift_yolov8m.onnx: already there"
+if [ -s "$models/forklift_yolov8m_dynamic.onnx" ]; then
+  echo "$models/forklift_yolov8m_dynamic.onnx: already there"
 else
-  echo "$models/forklift_yolov8m.onnx is missing. Export it with Ultralytics:" >&2
-  echo "  cd $models && uvx --from ultralytics yolo export model=forklift_yolov8m.pt format=onnx" >&2
+  echo "$models/forklift_yolov8m_dynamic.onnx is missing. Export it with Ultralytics:" >&2
+  echo "  (cd \"\$(mktemp -d)\" && cp \"$models/forklift_yolov8m.pt\" . && uvx --from ultralytics yolo export model=forklift_yolov8m.pt format=onnx dynamic=True && mv forklift_yolov8m.onnx \"$models/forklift_yolov8m_dynamic.onnx\")" >&2
   missing=1
 fi
 exit "$missing"
