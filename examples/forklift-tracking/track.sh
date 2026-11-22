@@ -22,9 +22,10 @@ fps=${FPS:-5}
 # Where the cameras detect objects: the room, and the lit entrance of the loading
 # bay. Deeper in the bay, the forklift is too dark to detect
 floor=-10,-21,15.5,0
-# Tinygrad searches the fastest GPU kernels of each model, once (about 25 minutes
-# for the forklift detector), and caches them: the two detectors then keep up with
-# 3 cameras at 5 fps, where they would run at a third of it. JITBEAM=0 turns it off
+# Tinygrad searches the fastest GPU kernels of each model, for each batch size,
+# once, and caches them: the two detectors then keep up with 3 cameras at 5 fps,
+# where they would run at a third of it. The first run takes about an hour, the next
+# ones start in a few minutes. JITBEAM=0 turns it off
 export JITBEAM=${JITBEAM:-2}
 
 if [ -n "${REVIEW:-}" ]; then
@@ -45,13 +46,14 @@ fi
 # it must not hold the pipe open itself, since vpipe-track keeps its last lines
 # until the end of its input, and a source waits for its slots before exiting.
 # People come from yolo26n (COCO), and forklifts from a forklift detector: its own
-# person class finds fewer of them
+# person class finds fewer of them. Both are exported with a variable batch, so each
+# runs a frame of every camera at once: a batch of 3
 (
   vpipe-source --video "$data/Camera_0000.mp4" --shm /Camera_0000 --fps "$fps" &
   vpipe-source --video "$data/Camera_0001.mp4" --shm /Camera_0001 --fps "$fps" &
   exec vpipe-source --video "$data/Camera_0002.mp4" --shm /Camera_0002 --fps "$fps"
-) | vpipe-detect --onnx yolo26n.onnx --classes person \
-  | vpipe-detect --onnx forklift_yolov8m.onnx --classes forklift \
+) | vpipe-detect --onnx yolo26n_dynamic.onnx --classes person \
+  | vpipe-detect --onnx forklift_yolov8m_dynamic.onnx --classes forklift \
   | vpipe-track --calibration "$data/calibration.json" \
       --height forklift=2.0,person=1.8 --sigma forklift=0.8,person=0.3 \
       --floor "$floor" \
