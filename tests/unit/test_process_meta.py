@@ -25,6 +25,7 @@ class CounterPlugin(VPipePlugin):
     def __init__(self):
         super().__init__()
         self.count = 0
+        self.held = []
 
     def process_meta(self, meta):
         print("this log must not reach stdout")
@@ -32,6 +33,11 @@ class CounterPlugin(VPipePlugin):
             raise RuntimeError("failed on purpose")
         if meta.get("none"):
             return None
+        if meta.get("hold"):
+            self.held.append(meta)
+            return []
+        if meta.get("bad_list"):
+            return [meta, 1]
         if meta.get("slow"):
             time.sleep(0.3)  # the next lines arrive meanwhile
         self.count += 1
@@ -41,9 +47,14 @@ class CounterPlugin(VPipePlugin):
             thread.start()
             thread.join()
         meta["count"] = self.count
+        if meta.get("pass_held"):
+            held, self.held = self.held, []
+            return held + [meta]
         return meta
 
     def finish(self):
+        for meta in self.held:
+            self.emit(meta)
         self.emit({"total": self.count})
 
 CounterPlugin().run()
@@ -135,14 +146,45 @@ def test_returning_none_is_an_error_not_a_drop() -> None:
 
     assert result.returncode == 1
     error = (
-        "TypeError: process_meta must return the line, a dict, not NoneType: "
-        "a plugin that reads only the JSON can't drop a line"
+        "TypeError: process_meta must return the line, a dict, or a list of lines "
+        "to pass on, not NoneType: a plugin that reads only the JSON can't drop a "
+        "line"
     )
     assert _out(result) == [
         {"n": 0, "none": True, "errors": [{"stage": "CounterPlugin", "error": error}]},
         {"n": 1, "count": 1},
         {"total": 1},
     ]
+
+
+def test_held_lines_are_passed_on_later() -> None:
+    result = _run(
+        _json(
+            {"n": 0, "hold": True},
+            {"n": 1, "hold": True},
+            {"n": 2, "pass_held": True},
+            {"n": 3, "hold": True},
+        )
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert _out(result) == [
+        {"n": 0, "hold": True},
+        {"n": 1, "hold": True},
+        {"n": 2, "pass_held": True, "count": 1},
+        # Still held at the end of the input: finish() passes it on
+        {"n": 3, "hold": True},
+        {"total": 1},
+    ]
+
+
+def test_a_list_must_hold_only_lines() -> None:
+    result = _run(_json({"n": 0, "bad_list": True}))
+
+    assert result.returncode == 1
+    assert _out(result)[0]["errors"][0]["error"].startswith(
+        "TypeError: process_meta must return the line, a dict, or a list of lines"
+    )
 
 
 def test_a_failing_line_is_passed_on_with_its_error() -> None:

@@ -129,7 +129,8 @@ class VPipePlugin:
     - `process_meta(meta)` to read only the JSON. The SDK maps nothing and
       releases nothing, so the plugin goes anywhere, after vpipe-sink too, and
       takes any line, with or without `memory`. It can't drop a line: before the
-      sink, its slot would never be released.
+      sink, its slot would never be released. It can hold lines and pass them on
+      later, by returning a list of lines.
 
     A plugin that reads the pixels can override `process_frames(frames, metas)`
     instead of `process_frame`, to process one frame of each source at once (a
@@ -288,13 +289,20 @@ class VPipePlugin:
         """The number of sources (arenas) of the lines read so far."""
         return len(self._sources)
 
-    def process_meta(self, meta: Meta) -> Meta:
+    def process_meta(self, meta: Meta) -> Meta | list[Meta]:
         """Override instead of `process_frame` in your plugins that read only the
         JSON (a tracker, a counter, an LLM).
 
         `meta` is any JSON object, with or without `memory`. Returns it, enriched:
         the line can't be dropped, since the SDK doesn't know whether vpipe-sink
         released its slot yet. Filter after vpipe-sink with jq instead.
+
+        A plugin that needs the next lines before it can finish this one (one
+        frame of every source, in the order of their times) returns the list of
+        the lines to pass on now instead: [] holds `meta`, and a later call
+        returns it, in a list of its own. Every line it holds must be passed on
+        in the end, by `finish()` at the latest, with `emit`: before vpipe-sink, a
+        held line also holds its slot, which its source waits for.
         """
         return meta
 
@@ -386,8 +394,7 @@ class VPipePlugin:
                         self._write_line(orjson.dumps(meta) + b"\n")
                 continue
             line = waiting.popleft()
-            updated_meta = self._process_line(line.line_no, line.raw)
-            if updated_meta is not None:
+            for updated_meta in self._process_line(line.line_no, line.raw):
                 self._write_line(orjson.dumps(updated_meta) + b"\n")
 
     def _write_line(self, data: bytes) -> None:
@@ -439,14 +446,15 @@ class VPipePlugin:
         waiting.clear()
         waiting.extend(kept)
 
-    def _process_line(self, line_no: int, raw_line: bytes) -> Meta | None:
-        """Returns the line to pass on, or None when it is dropped."""
+    def _process_line(self, line_no: int, raw_line: bytes) -> list[Meta]:
+        """Returns the lines to pass on: none when the line is dropped, or held
+        by process_meta."""
         try:
             meta = orjson.loads(raw_line)
             if not isinstance(meta, dict):
                 raise ProtocolError("not a JSON object")
             if _reads_meta(type(self)):
-                return _checked_meta(self.process_meta(meta))
+                return _checked_metas(self.process_meta(meta))
             check_line(meta)
             frame_view = self._get_zero_copy_array(meta["memory"])
 
@@ -458,11 +466,13 @@ class VPipePlugin:
         except Exception as error:
             if self.on_error == "raise":
                 raise
-            return self._on_failure(line_no, raw_line, error)
+            failed = self._on_failure(line_no, raw_line, error)
+            return [] if failed is None else [failed]
 
         if updated_meta is None:
             self._release(line_no, meta["memory"])
-        return updated_meta
+            return []
+        return [updated_meta]
 
     def _process_batch(self, lines: list["_Waiting"]) -> list[Meta | None]:
         """The lines to pass on, in order, with None for the dropped ones: the
@@ -569,15 +579,18 @@ def _batches(cls: type[VPipePlugin]) -> bool:
     return cls.process_frames is not VPipePlugin.process_frames
 
 
-def _checked_meta(meta: object) -> Meta:
-    """What process_meta returned, if it is a line to pass on."""
-    if not isinstance(meta, dict):
-        raise TypeError(
-            "process_meta must return the line, a dict, not "
-            f"{type(meta).__name__}: a plugin that reads only the JSON can't drop "
-            "a line"
-        )
-    return meta
+def _checked_metas(meta: object) -> list[Meta]:
+    """What process_meta returned, as the lines to pass on: the line, or a list
+    of lines."""
+    if isinstance(meta, dict):
+        return [meta]
+    if isinstance(meta, list) and all(isinstance(line, dict) for line in meta):
+        return meta
+    raise TypeError(
+        "process_meta must return the line, a dict, or a list of lines to pass "
+        f"on, not {type(meta).__name__}: a plugin that reads only the JSON can't "
+        "drop a line"
+    )
 
 
 class _Waiting(NamedTuple):
