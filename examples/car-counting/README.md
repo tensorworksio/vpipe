@@ -1,5 +1,9 @@
 # Car counting — Counting the vehicles that cross a line
 
+![The avenue toward La Grande Arche: each vehicle boxed with its track id, crossing the yellow counting line](demo.gif)
+
+*`./count.sh paris.mp4`, cropped to the road: each vehicle keeps its track id while it crosses the yellow line, and `events.py` counts it after `vpipe-sink`.*
+
 Counts the vehicles of a video file or a webcam that cross a line, in each direction, with vpipe's generic stages and one pretrained ONNX model. A detector boxes the vehicles and a tracker follows each one across frames: that is the work done on the frames. After `vpipe-sink`, the frames are gone but their lines stay, with every field: [`events.py`](./events.py), a script of this example, turns them into **event lines** (a vehicle crossed the line of [`cars.toml`](./cars.toml)), and `jq` turns the events into **answers** (the counts).
 
 ```mermaid

@@ -1,5 +1,9 @@
 # Red light — Reporting the vehicles that cross a stop line on red
 
+![A street in Hong Kong at night: the vehicles and their plates boxed, the traffic light's state in the top-right corner, and the stop line; car #38 crosses it on red with its plate YB6433](demo.gif)
+
+*`./red-light.sh hongkong.mp4`, from 7.5 s to 13.5 s: car `#38` crosses the stop line on red, plate `YB6433`. Footage: Videvo, through Kaggle.*
+
 Reports the vehicles of a video file or a camera whose license plate crosses a stop line, with the state of the traffic light when it does and the plate's text, using vpipe's generic stages and five pretrained ONNX models. Two detectors box the vehicles and their plates, a classifier reads the traffic light in a **fixed region** of the frame (`vpipe-classify --roi`), a tracker follows each vehicle across frames and attaches its plate to it, and an OCR model reads the plates: that is the work done on the frames. After `vpipe-sink`, [`events.py`](./events.py) turns the lines into **event lines** (a vehicle's plate crossed the line of [`stop.toml`](./stop.toml)), each with the light's state on that frame, and [`crossings.jq`](./crossings.jq) writes each crossing with a `red` flag and the vehicle's plate.
 
 ```mermaid

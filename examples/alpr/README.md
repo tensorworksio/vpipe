@@ -1,5 +1,9 @@
 # ALPR — Reading license plates
 
+![The avenue toward La Grande Arche: each vehicle boxed with its track id, and each plate boxed with the text read on it, like License_Plate #15 AJ415TR](demo.gif)
+
+*`./alpr.sh paris.mp4`, cropped to the road: each plate is boxed, attached to its vehicle, and read.*
+
 Reads the license plates of the vehicles of a video file or a webcam, with vpipe's generic stages and three pretrained ONNX models. None of it is specific to plates: two detectors box the vehicles and the plates, a tracker follows each one across frames and attaches each plate to its vehicle, and an OCR model reads the text inside the plates.
 
 ```mermaid
