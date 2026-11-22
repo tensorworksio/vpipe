@@ -5,7 +5,7 @@ Pipeline stages built on the [Python SDK](../python/vpipe/README.md). Each one i
 | Command | Project | Status | Reads | What it adds |
 | :--- | :--- | :--- | :--- | :--- |
 | `vpipe-detect` | [`vpipe-detect/`](./vpipe-detect/README.md) | ✅ Available | Frames | `detections[]` from a YOLO model in ONNX: end-to-end, such as YOLO26, or a raw head, through NMS |
-| `vpipe-track` | [`vpipe-track/`](./vpipe-track/README.md) | ✅ Available | JSON only | A `track_id` per detection, the same for one object on every frame (ByteTrack) |
+| `vpipe-track` | [`vpipe-track/`](./vpipe-track/README.md) | ✅ Available | JSON only | A `track_id` per detection, the same for one object on every frame (ByteTrack), or, with a calibration, in every camera, with its place on the floor |
 | `vpipe-ocr` | [`vpipe-ocr/`](./vpipe-ocr/README.md) | ✅ Available | Frames | The text read inside detections (`attributes.text`), such as license plates |
 | `vpipe-classify` | [`vpipe-classify/`](./vpipe-classify/README.md) | ✅ Available | Frames | A label for detections, or for fixed regions of the frame, from an image classifier (`attributes.<name>`), such as a vehicle's kind |
 | `vpipe-reid` | — | 🚧 Planned | Frames | A Re-ID embedding per detection |

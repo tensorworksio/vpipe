@@ -2,10 +2,9 @@
 # Tracks the forklifts and the people that three overlapping cameras of a warehouse
 # see, on its floor: one id per object, the same in every camera, kept while the
 # forklift drives where no camera detects it. Each detection of a tracked class
-# gets "world": [x, y], in meters, and the attribute "gid" (F1 for a forklift, P1
-# for a person), which vpipe-view shows in its labels. The videos, calibration and
-# map come from NVIDIA's PhysicalAI-SmartSpaces (Warehouse_018): get-models.sh
-# downloads them.
+# gets "world": [x, y], in meters, and a track_id shared by every camera, which
+# vpipe-view shows in its labels. The videos, calibration and map come from
+# NVIDIA's PhysicalAI-SmartSpaces (Warehouse_018): get-models.sh downloads them.
 #
 #   ./track.sh                                                   # a window per camera
 #   ./track.sh --out cam0.mp4 -- -c:v libx264 -pix_fmt yuv420p    # records the first one
@@ -34,28 +33,27 @@ if [ -n "${REVIEW:-}" ]; then
     "$data/calibration.json" "$data/map.png" --fps "$fps" --floor "$floor")
   # Top to bottom, like on the map
   for cam in 2 0 1; do
-    review+=(--camera "/forklift_cam$cam=Camera_000$cam=$data/Camera_000$cam.mp4")
+    review+=(--camera "Camera_000$cam=$data/Camera_000$cam.mp4")
   done
 else
   view=(vpipe-view ${1+"$@"})
   review=(cat)
 fi
 
-# The three cameras feed one pipeline. The subshell becomes the last source (exec):
-# it must not hold the pipe open itself, since fuse.py keeps its last lines until
-# the end of its input, and a source waits for its slots before exiting. People
-# come from yolo26n (COCO), and forklifts from a forklift detector: its own person
-# class finds fewer of them
+# The three cameras feed one pipeline, each in an arena named after its camera in
+# calibration.json, for vpipe-track. The subshell becomes the last source (exec):
+# it must not hold the pipe open itself, since vpipe-track keeps its last lines
+# until the end of its input, and a source waits for its slots before exiting.
+# People come from yolo26n (COCO), and forklifts from a forklift detector: its own
+# person class finds fewer of them
 (
-  vpipe-source --video "$data/Camera_0000.mp4" --shm /forklift_cam0 --fps "$fps" &
-  vpipe-source --video "$data/Camera_0001.mp4" --shm /forklift_cam1 --fps "$fps" &
-  exec vpipe-source --video "$data/Camera_0002.mp4" --shm /forklift_cam2 --fps "$fps"
+  vpipe-source --video "$data/Camera_0000.mp4" --shm /Camera_0000 --fps "$fps" &
+  vpipe-source --video "$data/Camera_0001.mp4" --shm /Camera_0001 --fps "$fps" &
+  exec vpipe-source --video "$data/Camera_0002.mp4" --shm /Camera_0002 --fps "$fps"
 ) | vpipe-detect --onnx yolo26n.onnx --classes person \
   | vpipe-detect --onnx forklift_yolov8m.onnx --classes forklift \
-  | uv run --quiet --script "$here/fuse.py" "$data/calibration.json" \
-      --camera /forklift_cam0:Camera_0000 \
-      --camera /forklift_cam1:Camera_0001 \
-      --camera /forklift_cam2:Camera_0002 \
+  | vpipe-track --calibration "$data/calibration.json" \
+      --height forklift=2.0,person=1.8 --sigma forklift=0.8,person=0.3 \
       --floor "$floor" \
   | "${view[@]}" \
   | vpipe-sink \

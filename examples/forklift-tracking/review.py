@@ -3,15 +3,17 @@
 # requires-python = ">=3.11"
 # dependencies = ["numpy", "pillow"]
 # ///
-"""Makes a video to check the ids that fuse.py gives: the cameras in a column, each
-box in the color of its id, and the scene's map beside them, with each id's trail.
+"""Makes a video to check the ids that vpipe-track --calibration gives: the cameras
+in a column, each box in the color of its id, and the scene's map beside them, with
+each id's trail.
 
     ./track.sh ... | review.py review.mp4 data/calibration.json data/map.png \\
-        --camera /cam2=Camera_0002=data/Camera_0002.mp4 ...
+        --camera Camera_0002=data/Camera_0002.mp4 ...
 
 It passes the lines of vpipe-sink on, and draws the video at the end of its input,
 from the video files (vpipe-sink's lines hold no pixels), at the original speed.
-The cameras are drawn in the order of --camera, top to bottom. The map is the
+The cameras are drawn in the order of --camera, top to bottom: each one's arena is
+named after it (/Camera_0002), as vpipe-track --calibration wants. The map is the
 scene's map.png, placed with the calibration's scaleFactor and
 translationToGlobalCoordinates: the floor outside the --floor areas, where no
 camera detects objects, is darker. At the end, it prints on stderr, for each id, the
@@ -43,7 +45,7 @@ PALETTE = [
 ]
 GRAY = (150, 150, 150)
 TRAIL_S = 5.0
-UNSEEN_S = 30.0  # fuse.py's --blind-age
+UNSEEN_S = 30.0  # vpipe-track's --blind-age
 TILE_W, TILE_H = 640, 360
 
 
@@ -51,12 +53,12 @@ class Colors:
     def __init__(self) -> None:
         self.of: dict[str, tuple[int, int, int]] = {}
 
-    def __call__(self, gid: str | None) -> tuple[int, int, int]:
-        if gid is None:
+    def __call__(self, name: str | None) -> tuple[int, int, int]:
+        if name is None:
             return GRAY
-        if gid not in self.of:
-            self.of[gid] = PALETTE[len(self.of) % len(PALETTE)]
-        return self.of[gid]
+        if name not in self.of:
+            self.of[name] = PALETTE[len(self.of) % len(PALETTE)]
+        return self.of[name]
 
 
 def decoder(video: str, fps: float) -> IO[bytes]:
@@ -129,15 +131,16 @@ def main() -> None:
         "--camera",
         action="append",
         required=True,
-        metavar="SHM=ID=VIDEO",
-        help="an arena, its camera's id, and its video file (repeat, top to bottom)",
+        metavar="ID=VIDEO",
+        help="a camera's id, the name of its arena, and its video file (repeat, top "
+        "to bottom)",
     )
     parser.add_argument(
         "--floor",
         action="append",
         default=[],
         metavar="X1,Y1,X2,Y2",
-        help="an area where the cameras detect objects, as given to fuse.py",
+        help="an area where the cameras detect objects, as given to vpipe-track",
     )
     parser.add_argument(
         "--area",
@@ -148,7 +151,9 @@ def main() -> None:
     parser.add_argument("--fps", type=float, default=10.0, help="of the inputs")
     args = parser.parse_args()
 
-    cameras = [spec.split("=", 2) for spec in args.camera]
+    cameras = [
+        ("/" + cam_id, cam_id, video) for cam_id, video in map(_pair, args.camera)
+    ]
     lines: dict[tuple[str, int], dict[str, Any]] = {}
     for raw in sys.stdin:
         sys.stdout.write(raw)
@@ -160,22 +165,22 @@ def main() -> None:
 
     # Where and when each id was seen, by camera
     seen: dict[str, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
-    places: list[tuple[float, str | None, float, float]] = []  # time, gid, x, y
+    places: list[tuple[float, str | None, float, float]] = []  # time, id, x, y
     for (shm, _), line in lines.items():
         time = line["pts_ns"] / 1e9
         for det in line.get("detections", []):
             if "world" not in det:
                 continue
-            gid = det.get("attributes", {}).get("gid")
-            places.append((time, gid, *det["world"]))
-            if gid is not None:
-                seen[gid][shm].append(time)
-    for gid in sorted(seen, key=lambda g: (g[0], int(g[1:]))):
+            name = label(det)
+            places.append((time, name, *det["world"]))
+            if name is not None:
+                seen[name][shm].append(time)
+    for name in sorted(seen, key=lambda g: min(min(t) for t in seen[g].values())):
         spans = ", ".join(
             f"{shm} {min(times):.1f}–{max(times):.1f} s"
-            for shm, times in sorted(seen[gid].items(), key=lambda kv: min(kv[1]))
+            for shm, times in sorted(seen[name].items(), key=lambda kv: min(kv[1]))
         )
-        print(f"{gid}: {spans}", file=sys.stderr)
+        print(f"{name}: {spans}", file=sys.stderr)
     places.sort(key=lambda p: p[0])
     if not places:
         print("review.py: no detection on the floor, no video", file=sys.stderr)
@@ -239,14 +244,14 @@ def main() -> None:
             for det in line.get("detections", []):
                 if "world" not in det:
                     continue
-                gid = det.get("attributes", {}).get("gid")
+                name = label(det)
                 bx1, by1, bx2, by2 = det["bbox"]
                 box = (bx1 * sx, by1 * sy + top, bx2 * sx, by2 * sy + top)
-                draw.rectangle(box, outline=colors(gid), width=3)
+                draw.rectangle(box, outline=colors(name), width=3)
                 draw.text(
                     (box[0] + 2, max(top, box[1] - 20)),
-                    gid or "?",
-                    fill=colors(gid),
+                    name or "?",
+                    fill=colors(name),
                     font=font,
                     stroke_width=2,
                     stroke_fill=(0, 0, 0),
@@ -285,41 +290,41 @@ def main() -> None:
         # The trails of the last seconds, and each id where it was last seen
         trails: dict[str | None, list[tuple[float, float]]] = defaultdict(list)
         last: dict[str, tuple[float, float, float]] = {}
-        for t, gid, x, y in places:
+        for t, name, x, y in places:
             if t > time + 0.5 / args.fps:
                 break
-            if gid is not None:
-                last[gid] = (t, x, y)
+            if name is not None:
+                last[name] = (t, x, y)
             if time - TRAIL_S <= t:
                 mx, my = floor_map.on_map(x, y)
-                trails[gid].append((mx + TILE_W, my))
-        for gid, (t, x, y) in last.items():
+                trails[name].append((mx + TILE_W, my))
+        for name, (t, x, y) in last.items():
             # An id unseen for a while: hollow, where it was last seen
-            if 1.0 < time - t < UNSEEN_S and later(places, gid, time):
+            if 1.0 < time - t < UNSEEN_S and later(places, name, time):
                 mx, my = floor_map.on_map(x, y)
                 mx += TILE_W
                 draw.ellipse(
-                    (mx - 9, my - 9, mx + 9, my + 9), outline=colors(gid), width=3
+                    (mx - 9, my - 9, mx + 9, my + 9), outline=colors(name), width=3
                 )
                 draw.text(
                     (mx + 12, my - 10),
-                    f"{gid}  unseen {time - t:.0f} s",
-                    fill=colors(gid),
+                    f"{name}  unseen {time - t:.0f} s",
+                    fill=colors(name),
                     font=font,
                     stroke_width=2,
                     stroke_fill=(0, 0, 0),
                 )
-        for gid, points in trails.items():
-            r = 2 if gid is None else 3
+        for name, points in trails.items():
+            r = 2 if name is None else 3
             for mx, my in points:
-                draw.ellipse((mx - r, my - r, mx + r, my + r), fill=colors(gid))
-            if gid is not None:
+                draw.ellipse((mx - r, my - r, mx + r, my + r), fill=colors(name))
+            if name is not None:
                 mx, my = points[-1]
-                draw.ellipse((mx - 7, my - 7, mx + 7, my + 7), outline=colors(gid))
+                draw.ellipse((mx - 7, my - 7, mx + 7, my + 7), outline=colors(name))
                 draw.text(
                     (mx + 9, my - 10),
-                    gid,
-                    fill=colors(gid),
+                    name,
+                    fill=colors(name),
                     font=font,
                     stroke_width=2,
                     stroke_fill=(0, 0, 0),
@@ -337,11 +342,23 @@ def main() -> None:
     print(f"review.py: wrote {args.output}", file=sys.stderr)
 
 
+def _pair(spec: str) -> tuple[str, str]:
+    cam_id, _, video = spec.partition("=")
+    return cam_id, video
+
+
+def label(det: dict[str, Any]) -> str | None:
+    """A tracked detection's class and id, like vpipe-view's: forklift #2."""
+    if "track_id" not in det:
+        return None
+    return f"{det['class']} #{det['track_id']}"
+
+
 def later(
-    places: list[tuple[float, str | None, float, float]], gid: str, time: float
+    places: list[tuple[float, str | None, float, float]], name: str, time: float
 ) -> bool:
     """Whether an id is seen again after a time: it is unseen, not gone."""
-    return any(g == gid and t > time for t, g, _, _ in places)
+    return any(g == name and t > time for t, g, _, _ in places)
 
 
 if __name__ == "__main__":
