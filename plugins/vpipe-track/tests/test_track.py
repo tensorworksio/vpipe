@@ -33,6 +33,14 @@ def detection(x: float, score: float = 0.9, **extra: Any) -> dict[str, Any]:
     return {"class": "car", "score": score, "bbox": box(x), **extra}
 
 
+def track(plugin: TrackPlugin, meta: dict[str, Any]) -> dict[str, Any]:
+    """The line out of plugin.process_meta, which passes each line on at once
+    without a calibration."""
+    out = plugin.process_meta(meta)
+    assert isinstance(out, dict)
+    return out
+
+
 def track_ids(meta: dict[str, Any]) -> list[int | None]:
     # What the plugin writes follows the protocol
     return [check_detection(d).get("track_id") for d in meta["detections"]]
@@ -45,7 +53,7 @@ def plugin() -> Iterator[TrackPlugin]:
 
 def test_the_plugin_adds_track_ids_and_keeps_the_rest(plugin: TrackPlugin) -> None:
     for n in range(3):
-        meta = plugin.process_meta(line(n, [detection(10 + 5 * n, id="d")]))
+        meta = track(plugin, line(n, [detection(10 + 5 * n, id="d")]))
         assert track_ids(meta) == [1]
         assert meta["detections"][0]["id"] == "d"
         assert meta["detections"][0]["bbox"] == box(
@@ -55,23 +63,23 @@ def test_the_plugin_adds_track_ids_and_keeps_the_rest(plugin: TrackPlugin) -> No
 
 
 def test_a_line_without_detections_is_an_empty_frame(plugin: TrackPlugin) -> None:
-    plugin.process_meta(line(0, [detection(10)]))
+    track(plugin, line(0, [detection(10)]))
     meta = line(1, [])
     del meta["detections"]
-    assert "detections" not in plugin.process_meta(meta)
-    assert track_ids(plugin.process_meta(line(2, [detection(12)]))) == [1]
+    assert "detections" not in track(plugin, meta)
+    assert track_ids(track(plugin, line(2, [detection(12)]))) == [1]
 
 
 def test_an_untracked_detection_loses_an_older_track_id(plugin: TrackPlugin) -> None:
-    meta = plugin.process_meta(line(0, [detection(10, score=0.3, track_id=9)]))
+    meta = track(plugin, line(0, [detection(10, score=0.3, track_id=9)]))
     assert "track_id" not in meta["detections"][0]
 
 
 def test_each_source_has_its_own_tracks_and_unique_ids(plugin: TrackPlugin) -> None:
     for n in range(3):
-        cam1 = plugin.process_meta(line(n, [detection(10)], "/cam1"))
+        cam1 = track(plugin, line(n, [detection(10)], "/cam1"))
         # The same box in another camera is another object
-        cam2 = plugin.process_meta(line(n, [detection(10)], "/cam2"))
+        cam2 = track(plugin, line(n, [detection(10)], "/cam2"))
         assert (track_ids(cam1), track_ids(cam2)) == ([1], [2])
 
 
@@ -79,12 +87,12 @@ def test_frame_ids_count_the_frames_the_source_skipped(plugin: TrackPlugin) -> N
     for n in [0, 1, 2, 3, 6, 9, 12]:
         # 20 px boxes moving 10 px per frame: see test_skipped_frames_are_predicted
         d = {"class": "car", "score": 0.9, "bbox": box(10 * n, size=20)}
-        assert track_ids(plugin.process_meta(line(n, [d]))) == [1]
+        assert track_ids(track(plugin, line(n, [d]))) == [1]
 
 
 def test_lines_without_frame_id_are_counted(plugin: TrackPlugin) -> None:
     for n in range(3):
-        meta = plugin.process_meta(line(None, [detection(10 + 5 * n)]))
+        meta = track(plugin, line(None, [detection(10 + 5 * n)]))
         assert track_ids(meta) == [1]
 
 
@@ -92,9 +100,9 @@ def test_a_source_that_starts_over_starts_new_tracks(
     plugin: TrackPlugin, capsys: pytest.CaptureFixture[str]
 ) -> None:
     for n in range(3):
-        plugin.process_meta(line(100 + n, [detection(10)]))
+        track(plugin, line(100 + n, [detection(10)]))
     # A new source with the same arena name: its frame ids start from 0 again
-    assert track_ids(plugin.process_meta(line(0, [detection(10)]))) == [2]
+    assert track_ids(track(plugin, line(0, [detection(10)]))) == [2]
     assert "/cam1: frame 0 after frame 102, its tracks start over" in (
         capsys.readouterr().err
     )
@@ -103,20 +111,20 @@ def test_a_source_that_starts_over_starts_new_tracks(
 def test_a_bad_detection_fails_the_line_and_leaves_the_tracks(
     plugin: TrackPlugin,
 ) -> None:
-    plugin.process_meta(line(0, [detection(10)]))
+    track(plugin, line(0, [detection(10)]))
     with pytest.raises(ProtocolError, match="score is missing"):
-        plugin.process_meta(line(1, [detection(12), {"class": "car"}]))
+        track(plugin, line(1, [detection(12), {"class": "car"}]))
     with pytest.raises(ProtocolError, match="detections is not a list"):
         meta = line(1, [])
         meta["detections"] = {}
-        plugin.process_meta(meta)
+        track(plugin, meta)
     # The failed lines didn't move frame 1 forward
-    assert track_ids(plugin.process_meta(line(1, [detection(12)]))) == [1]
+    assert track_ids(track(plugin, line(1, [detection(12)]))) == [1]
 
 
 def test_a_line_without_memory_passes_on_unchanged(plugin: TrackPlugin) -> None:
     alert = {"alert": "a car", "detections": [detection(10)]}
-    assert plugin.process_meta(dict(alert)) == alert
+    assert track(plugin, dict(alert)) == alert
     # It started no source's tracks
     assert plugin._trackers == {}
 
@@ -134,13 +142,13 @@ def test_a_bad_memory_fails_the_line(
     meta = line(0, [detection(10)])
     meta["memory"] = memory
     with pytest.raises(ProtocolError, match=error):
-        plugin.process_meta(meta)
+        track(plugin, meta)
 
 
 def test_the_plugin_reads_only_the_json() -> None:
     # Before the sink or after it: no arena, no slot
     plugin = TrackPlugin.from_argv([])
-    meta = plugin.process_meta(line(0, [detection(10)], "/vpipe_test_gone"))
+    meta = track(plugin, line(0, [detection(10)], "/vpipe_test_gone"))
     assert meta["detections"][0]["bbox"] == box(10)
     assert plugin._arenas == {}
 
@@ -153,7 +161,7 @@ def test_a_child_gets_the_track_id_of_the_parent_that_holds_its_center() -> None
     plate = {"class": "plate", "score": 0.9, "bbox": [80, 40, 110, 50]}
     person = {"class": "person", "score": 0.9, "bbox": [10, 10, 20, 50]}
     for n in range(2):
-        meta = plugin.process_meta(line(n, [car, bus, plate, person]))
+        meta = track(plugin, line(n, [car, bus, plate, person]))
     detections = [check_detection(d) for d in meta["detections"]]
     assert [d.get("track_id") for d in detections] == [1, 2, 3, 4]
     assert [d.get("parent_track_id") for d in detections] == [None, None, 1, None]
