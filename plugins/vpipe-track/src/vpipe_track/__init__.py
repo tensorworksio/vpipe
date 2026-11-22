@@ -315,6 +315,14 @@ class TrackPlugin(VPipePlugin):
             "(default: %(default)s)",
         )
         floor.add_argument(
+            "--accel",
+            type=_non_negative,
+            default=1.0,
+            help="the standard deviation of an object's acceleration, in m/s²: how "
+            "fast the place of a track that isn't detected grows uncertain "
+            "(default: %(default)s)",
+        )
+        floor.add_argument(
             "--time",
             choices=["pts_ns", "timestamp_ns"],
             default="pts_ns",
@@ -343,6 +351,7 @@ class TrackPlugin(VPipePlugin):
                 join=args.join,
                 max_age=args.max_age,
                 blind_age=args.blind_age,
+                accel=args.accel,
             )
         elif args.height is not None or args.floor:
             raise SystemExit("vpipe-track: --height and --floor need --calibration")
