@@ -20,9 +20,10 @@ The frames stay in shared memory, and only one small JSON line per frame goes th
 3. [Install](#install)
 4. [Build from source](#build-from-source)
 5. [Run a pipeline](#run-a-pipeline)
-6. [Monitoring](#monitoring)
-7. [Testing](#testing)
-8. [Documentation](#documentation)
+6. [What it can do](#what-it-can-do)
+7. [Monitoring](#monitoring)
+8. [Testing](#testing)
+9. [Documentation](#documentation)
 
 ---
 
@@ -134,11 +135,6 @@ vpipe-source --device /dev/video0 | vpipe-detect --onnx yolo26n.onnx \
   | vpipe-sink | jq -c --unbuffered 'select(.detections | length > 0) | {frame_id, detections}' \
   | mosquitto_pub -h localhost -t vpipe/detections -l
 
-# Follow each object: its detections get the same track_id on every frame, which
-# vpipe-view shows in their labels (car #7 0.91)
-vpipe-source --device /dev/video0 | vpipe-detect --onnx yolo26n.onnx --conf 0.1 | vpipe-track \
-  | vpipe-view | vpipe-sink | jq -c '[.detections[] | {class, track_id}]'
-
 # Record the boxes to a video file instead of showing them
 vpipe-source --video clip.mp4 | vpipe-detect --onnx yolo26n.onnx \
   | vpipe-view --out boxes.mp4 -- -c:v libx264 -pix_fmt yuv420p | vpipe-sink > /dev/null
@@ -155,13 +151,75 @@ A network camera works the same way with `--rtsp rtsp://HOST/STREAM`. Tinygrad p
 > [!WARNING]
 > Filters that drop lines (`jq select`, `grep`) go **after** `vpipe-sink`: a line dropped before it never frees its slot.
 
-**4. Read license plates:** [`examples/alpr`](./examples/alpr/README.md) downloads a plate detector and a plate OCR, then reads the plates of the vehicles of a video or a webcam with `vpipe-detect`, `vpipe-track` and `vpipe-ocr`. `vpipe-track --attach` gives each plate the track of its vehicle, so the example prints each vehicle with its plate.
+## What it can do
 
-**5. Count the cars that cross a line:** [`examples/car-counting`](./examples/car-counting/README.md) tracks the vehicles with `vpipe-detect` and `vpipe-track`, and draws its line with `vpipe-view --draw`. After `vpipe-sink`, its script `events.py` turns the lines into events (a vehicle crossed the line, entered a zone), and `jq` counts them.
+Each capability is a stage, or a few, in the same chain. The commands below show the chain; each links to an example that runs it on real data, with its models, its settings and what it prints.
 
-**6. Report the vehicles that cross a stop line on red:** [`examples/red-light`](./examples/red-light/README.md) reads a traffic light from a fixed region of the frame with `vpipe-classify --roi`, and reports each vehicle that crosses the stop line with the light's state and its plate, read as in the ALPR example.
+### Detect objects
 
-**7. Track forklifts across overlapping cameras:** [`examples/forklift-tracking`](./examples/forklift-tracking/README.md) runs three cameras of a public synthetic warehouse into two `vpipe-detect` stages and `vpipe-track --calibration`, which places each box on the floor, from the cameras' calibration, and gives each object one id in every camera, kept while the forklift drives where no camera detects it. Its `review.py` draws the cameras beside the warehouse's map.
+Any YOLO model in ONNX, on the GPU, with the classes you keep (see [Run a pipeline](#run-a-pipeline)):
+
+```bash
+vpipe-source --video street.mp4 | vpipe-detect --onnx yolo26n.onnx --classes person,car \
+  | vpipe-sink | jq -c '[.detections[] | {class, score, bbox}]'
+```
+
+### Track objects across frames
+
+`vpipe-track` gives the detections of one object the same `track_id` on every frame (ByteTrack). After `vpipe-sink`, a script or `jq` turns the tracks into events: a vehicle crossed a line, entered a zone.
+
+```bash
+vpipe-source --video traffic.mp4 | vpipe-detect --onnx yolo26n.onnx --conf 0.1 --classes car,truck,bus \
+  | vpipe-track | vpipe-view | vpipe-sink | jq -c '[.detections[] | {class, track_id}]'
+```
+
+Example: [`examples/car-counting`](./examples/car-counting/README.md) counts the vehicles that cross a line, with `vpipe-view --draw` showing the line, and `events.py` and `jq` after the sink.
+
+### Read text (OCR)
+
+`vpipe-ocr` reads the text inside detections, such as license plates, in a batch of crops per frame. `vpipe-track --attach` gives each plate the track of its vehicle, so a plate read on any frame belongs to its vehicle.
+
+```bash
+vpipe-source --video traffic.mp4 \
+  | vpipe-detect --onnx yolo26n.onnx --conf 0.1 --classes car,truck,bus \
+  | vpipe-detect --onnx alpr_26n.onnx --conf 0.1 \
+  | vpipe-track --attach License_Plate:car,truck,bus \
+  | vpipe-ocr --onnx cct_s_v2_global.onnx --classes License_Plate \
+      --alphabet 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_ --pad _ \
+  | vpipe-sink | jq -c '[.detections[] | select(.attributes.text) | {parent_track_id, text: .attributes.text}]'
+```
+
+Example: [`examples/alpr`](./examples/alpr/README.md) downloads the plate detector and the OCR model, and prints each vehicle with its plate.
+
+### Classify
+
+`vpipe-classify` gives detections a label with an image classifier (`--on car`: a vehicle's kind), or a fixed region of the frame (`--roi`: a traffic light's state).
+
+```bash
+vpipe-source --video crossing.mp4 \
+  | vpipe-classify --onnx traffic_light_classifier_mobilenetv2_batch_1.onnx --labels lamp_labels.txt \
+      --mean 123.675,116.28,103.53 --std 58.395,57.12,57.375 \
+      --roi "0.91,0.03,0.97,0.30:traffic light" --attribute state \
+  | vpipe-sink | jq -c '[.detections[] | {class, state: .attributes.state}]'
+```
+
+Example: [`examples/red-light`](./examples/red-light/README.md) reports each vehicle that crosses the stop line on red, with the light's state and the vehicle's plate.
+
+### Several cameras, one pipeline
+
+Several sources feed one pipeline, each in its own arena. `vpipe-detect` runs a frame of each camera at once, in one batch, with a model exported with a variable batch (`dynamic=True`). With a calibration of the cameras (NVIDIA's format), `vpipe-track` places each box on the floor, in meters, and tracks the objects there: one `track_id` per object, the same in every camera, kept where no camera sees it. Each arena is named after its camera in the calibration.
+
+```bash
+(
+  vpipe-source --video cam0.mp4 --shm /Camera_0000 &
+  vpipe-source --video cam1.mp4 --shm /Camera_0001 &
+  exec vpipe-source --video cam2.mp4 --shm /Camera_0002
+) | vpipe-detect --onnx yolo26n_dynamic.onnx --classes person \
+  | vpipe-track --calibration calibration.json --height person=1.8 \
+  | vpipe-sink | jq -c '[.memory.shm_name, [.detections[] | {track_id, world}]]'
+```
+
+Without `--calibration`, `vpipe-track` tracks each camera on its own. Example: [`examples/forklift-tracking`](./examples/forklift-tracking/README.md) tracks a forklift and a person across the three cameras of a public synthetic warehouse, through a loading bay that no camera sees into, and draws the cameras beside the warehouse's map.
 
 ---
 
