@@ -131,6 +131,10 @@ class VPipePlugin:
       takes any line, with or without `memory`. It can't drop a line: before the
       sink, its slot would never be released.
 
+    A plugin that reads the pixels can override `process_frames(frames, metas)`
+    instead of `process_frame`, to process one frame of each source at once (a
+    model's batch): see its docstring. `sources` is the number of sources seen.
+
     `emit(meta)` writes a line of the plugin's own at any time, from any thread,
     and `finish()` runs at the end of the input.
     """
@@ -145,17 +149,21 @@ class VPipePlugin:
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
-        if cls.process_frame is not VPipePlugin.process_frame and _reads_meta(cls):
+        reads_frames = cls.process_frame is not VPipePlugin.process_frame
+        if (reads_frames or _batches(cls)) and _reads_meta(cls):
+            method = "process_frames" if _batches(cls) else "process_frame"
             raise TypeError(
-                f"{cls.__name__} overrides both process_frame and process_meta: "
-                "override process_frame to read the frames, or process_meta to "
-                "read only the JSON"
+                f"{cls.__name__} overrides both {method} and process_meta: "
+                f"override {method} to read the frames, or process_meta to read "
+                "only the JSON"
             )
         if _reads_meta(cls) and cls.on_error == "drop":
             raise TypeError(f"{cls.__name__}: {_NO_DROP}")
 
     def __init__(self) -> None:
         self._arenas: dict[str, PyShmArena] = {}
+        # The arenas of the lines read so far: one per source
+        self._sources: set[str] = set()
         self._failed_lines = 0
         self._skipped_lines = 0
         # The pipe while run() runs, for emit(), and whether a write found it closed
@@ -259,6 +267,27 @@ class VPipePlugin:
         """
         return meta
 
+    def process_frames(
+        self, frames: list[Frame], metas: list[Meta]
+    ) -> list[Meta | None]:
+        """Override instead of `process_frame` to process several frames at once,
+        such as a model's batch.
+
+        The SDK passes the lines that are already waiting, in their order, at most
+        one per source (arena), and never waits for more: when the plugin keeps
+        up, a batch holds one frame. `sources`, the number of sources seen so far,
+        is the most a batch holds. Returns one entry per frame, like
+        `process_frame`: the enriched meta, or None to drop it. If it raises, every
+        line of the batch fails (see `on_error`). The default calls
+        `process_frame` on each frame.
+        """
+        return [self.process_frame(frame, meta) for frame, meta in zip(frames, metas)]
+
+    @property
+    def sources(self) -> int:
+        """The number of sources (arenas) of the lines read so far."""
+        return len(self._sources)
+
     def process_meta(self, meta: Meta) -> Meta:
         """Override instead of `process_frame` in your plugins that read only the
         JSON (a tracker, a counter, an LLM).
@@ -329,6 +358,7 @@ class VPipePlugin:
 
     def _read_lines(self) -> None:
         reads_frames = not _reads_meta(type(self))
+        batches = _batches(type(self))
         reader = _LineReader(sys.stdin.fileno())
         waiting: deque[_Waiting] = deque()
         line_no = 0
@@ -338,7 +368,10 @@ class VPipePlugin:
             for raw_line in reader.waiting() if waiting else reader.wait():
                 line_no += 1
                 if raw_line.strip():
-                    waiting.append(_Waiting(line_no, raw_line, _leaky_arena(raw_line)))
+                    arena, leaky = _arena_of(raw_line)
+                    if arena is not None:
+                        self._sources.add(arena)
+                    waiting.append(_Waiting(line_no, raw_line, arena, leaky))
             if not waiting:
                 if reader.ended:
                     return
@@ -347,6 +380,11 @@ class VPipePlugin:
                 # Without the frames, a stale line costs nothing to pass on
                 self._skip_stale(waiting)
 
+            if batches:
+                for meta in self._process_batch(_one_per_arena(waiting)):
+                    if meta is not None:
+                        self._write_line(orjson.dumps(meta) + b"\n")
+                continue
             line = waiting.popleft()
             updated_meta = self._process_line(line.line_no, line.raw)
             if updated_meta is not None:
@@ -426,6 +464,49 @@ class VPipePlugin:
             self._release(line_no, meta["memory"])
         return updated_meta
 
+    def _process_batch(self, lines: list["_Waiting"]) -> list[Meta | None]:
+        """The lines to pass on, in order, with None for the dropped ones: the
+        lines that fail alone (bad JSON, a ProtocolError) are handled each on its
+        own, and the others go through process_frames together."""
+        results: list[Meta | None] = [None] * len(lines)
+        ready: list[tuple[int, Frame, Meta]] = []
+        for index, line in enumerate(lines):
+            try:
+                meta = orjson.loads(line.raw)
+                if not isinstance(meta, dict):
+                    raise ProtocolError("not a JSON object")
+                check_line(meta)
+                ready.append((index, self._get_zero_copy_array(meta["memory"]), meta))
+            except Exception as error:
+                if self.on_error == "raise":
+                    raise
+                results[index] = self._on_failure(line.line_no, line.raw, error)
+        if not ready:
+            return results
+        try:
+            updated = self.process_frames(
+                [frame for _, frame, _ in ready], [meta for _, _, meta in ready]
+            )
+            if len(updated) != len(ready):
+                raise TypeError(
+                    f"process_frames returned {len(updated)} entries for "
+                    f"{len(ready)} frames"
+                )
+        except BrokenPipeError:
+            raise
+        except Exception as error:
+            if self.on_error == "raise":
+                raise
+            for index, _, _ in ready:
+                line = lines[index]
+                results[index] = self._on_failure(line.line_no, line.raw, error)
+            return results
+        for (index, _, meta), updated_meta in zip(ready, updated):
+            if updated_meta is None:
+                self._release(lines[index].line_no, meta["memory"])
+            results[index] = updated_meta
+        return results
+
     def _on_failure(
         self, line_no: int, raw_line: bytes, error: Exception
     ) -> Meta | None:
@@ -435,7 +516,12 @@ class VPipePlugin:
             # A bad input line: the traceback would only point at the SDK
             self._log(f"line {line_no}: {message}")
         else:
-            method = "process_meta" if _reads_meta(type(self)) else "process_frame"
+            if _reads_meta(type(self)):
+                method = "process_meta"
+            elif _batches(type(self)):
+                method = "process_frames"
+            else:
+                method = "process_frame"
             self._log(f"line {line_no}: {method} failed")
             traceback.print_exception(error, file=sys.stderr)
 
@@ -477,6 +563,12 @@ def _reads_meta(cls: type[VPipePlugin]) -> bool:
     return cls.process_meta is not VPipePlugin.process_meta
 
 
+def _batches(cls: type[VPipePlugin]) -> bool:
+    """Whether a plugin processes several frames at once: it overrides
+    process_frames."""
+    return cls.process_frames is not VPipePlugin.process_frames
+
+
 def _checked_meta(meta: object) -> Meta:
     """What process_meta returned, if it is a line to pass on."""
     if not isinstance(meta, dict):
@@ -493,27 +585,51 @@ class _Waiting(NamedTuple):
 
     line_no: int
     raw: bytes
+    # Its arena, when it has one: the source it comes from
+    arena: str | None
     # Its arena, when its source is leaky downstream: the line may then be
     # skipped for a newer one of the same arena
     leaky_arena: str | None
 
 
-def _leaky_arena(raw_line: bytes) -> str | None:
-    """The arena of a line whose source is leaky downstream, or None."""
+def _arena_of(raw_line: bytes) -> tuple[str | None, str | None]:
+    """The arena of a line (or None), and that arena again when its source is
+    leaky downstream (or None)."""
     try:
         meta = orjson.loads(raw_line)
     except orjson.JSONDecodeError:
-        return None
-    if not isinstance(meta, dict) or meta.get("leaky") != "downstream":
-        return None
+        return None, None
+    if not isinstance(meta, dict):
+        return None, None
     memory = meta.get("memory")
     if not isinstance(memory, dict):
-        return None
+        return None, None
     shm_name = memory.get("shm_name")
     slot_id = memory.get("slot_id")
-    if isinstance(shm_name, str) and isinstance(slot_id, int):
-        return shm_name
-    return None
+    if not (isinstance(shm_name, str) and isinstance(slot_id, int)):
+        return None, None
+    return shm_name, shm_name if meta.get("leaky") == "downstream" else None
+
+
+def _one_per_arena(waiting: "deque[_Waiting]") -> list[_Waiting]:
+    """Takes the first waiting line of each arena: at most one frame per source,
+    in the order they came. The lines of a source stay in order, but a line may
+    pass one of another source that waits behind another line of its own. A line
+    without an arena at the front goes alone, so that it fails on its own."""
+    if waiting[0].arena is None:
+        return [waiting.popleft()]
+    batch: list[_Waiting] = []
+    kept: list[_Waiting] = []
+    arenas: set[str] = set()
+    for line in waiting:
+        if line.arena is not None and line.arena not in arenas:
+            arenas.add(line.arena)
+            batch.append(line)
+        else:
+            kept.append(line)
+    waiting.clear()
+    waiting.extend(kept)
+    return batch
 
 
 class _LineReader:

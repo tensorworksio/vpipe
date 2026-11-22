@@ -6,7 +6,7 @@ This package is what plugin authors import. It provides **`VPipePlugin`**, a bas
 | :--- | :--- |
 | `__init__.py` | Public API: `PyShmArena`, `VPipePlugin`, `Frame`, `Meta`, `Detection`, `check_detection`, `ProtocolError`, `find_model`, `model_arg`, `models_dir`, `class_names`, `read_labels`, `onnx_metadata`, `VPIPE_VERSION`, `shm_dir`, `shm_path` |
 | `py.typed` | Tells type checkers that the package has type annotations |
-| `plugin.py` | `VPipePlugin`: stdio loop, `stdout` protection, zero-copy frame view, `process_meta`, `emit`, `finish` |
+| `plugin.py` | `VPipePlugin`: stdio loop, `stdout` protection, zero-copy frame view, `process_frames`, `process_meta`, `emit`, `finish` |
 | `models.py` | `models_dir()`, `find_model()`, `model_arg()`: where plugins find their models. `class_names()`, `read_labels()`, `onnx_metadata()`: their class names |
 | `protocol.py` | `check_line()`: checks that a JSONL line points at a frame the SDK can read. `Detection` and `check_detection()`: one entry of `detections` |
 | `tensor_bridge.py` | `frame_tensor()`, `crop()`, `to_nchw()`, `letterbox()`, `crop_batch()`: frames → `tinygrad.Tensor` model inputs. `InputSpec`, `batch_sizes()`: the input of a model that reads crops, and the batches to compile it for |
@@ -207,6 +207,17 @@ To try an idea in vpipe's development environment (`./install.sh --dev`), a plug
 | **return** | The enriched `meta`. It becomes the next line on `stdout`. Return `None` to drop the frame (a filter): the SDK releases its slot, since no later stage will see the line. |
 | **logging** | `print()` and `logging` are safe. They go to `stderr`. |
 | **slots** | Don't call `release_slot`. The sink releases the frames you pass on, and the SDK the ones you drop. |
+
+### One frame of each source at once (`process_frames`)
+
+A model runs faster on a batch of frames than on each frame alone: about 30% more frames per second for YOLOv8m at a batch of 3, on an RTX 2070. When several sources feed one pipeline, a plugin can override `process_frames(frames, metas)` instead of `process_frame`: it gets the lines that are already waiting, at most **one per source** (arena), and returns one entry per frame, the enriched `meta` or `None`, like `process_frame`.
+
+- The SDK never waits to fill a batch: when the plugin keeps up, a batch holds one frame. It fills up when the plugin falls behind, which is when it helps.
+- `self.sources` is the number of sources seen so far: the most a batch holds, and the batch size to compile a model for.
+- The lines of each source stay in order. A line may pass a line of another source, when that one waits behind another line of its own source.
+- A line that fails on its own (invalid JSON, a `ProtocolError`) is handled alone, and the others still make a batch. If `process_frames` raises, every line of the batch fails (see [When a line fails](#when-a-line-fails)).
+
+The default `process_frames` calls `process_frame` on each frame. Batch the frames of one source with `vpipe.tensor_bridge` instead, as `vpipe-ocr` does with the crops of a frame: that doesn't need several sources.
 
 ### Plugins that read only the JSON (`process_meta`)
 
@@ -427,14 +438,14 @@ flowchart TD
     START["plugin.run()"] --> DUP["Protect stdout:<br/>real_out = os.dup(1)<br/>os.dup2(2, 1), so print() goes to stderr"]
     DUP --> READ["read the lines waiting on stdin<br/>(blocks only when none waits)"]
     READ --> SKIP["leaky downstream: skip the frames that have<br/>a newer one of their arena waiting, release their slots<br/>(not with process_meta)"]
-    SKIP --> NEXT["take the next waiting line (blank lines are ignored)"]
+    SKIP --> NEXT["take the next waiting line (blank lines are ignored),<br/>or with process_frames the first waiting line of each arena"]
     NEXT --> PARSE["orjson.loads(line)"]
     PARSE --> MODE{"overrides<br/>process_meta?"}
     MODE -->|"yes"| META["process_meta(meta)<br/>your code: enrich meta, no frame"]
     META --> WRITE
     MODE -->|"no"| CHECK["check_line(meta)<br/>version, memory fields, pixel format"]
     CHECK --> VIEW["_get_zero_copy_array(meta['memory'])<br/>opens the arena on first use, then wraps the slot as an np.ndarray"]
-    VIEW --> PROC["process_frame(frame, meta)<br/>your code: inference, enrich meta"]
+    VIEW --> PROC["process_frame(frame, meta), or process_frames(frames, metas)<br/>your code: inference, enrich meta"]
     PROC --> DROP{"returned None?"}
     DROP -->|"yes"| REL["release_slot(slot_id)<br/>the frame is dropped"]
     REL --> READ
