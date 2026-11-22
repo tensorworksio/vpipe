@@ -34,6 +34,7 @@ YOLO26n on a 1280×720 photo of two people:
 | `--iou F` | 0.7 | NMS of a raw head: a box that overlaps a better one of its class by more than this intersection over union is dropped. Ultralytics uses the same default |
 | `--max-det N` | 300 | Most detections kept per frame, best first |
 | `--max-candidates N` | 1000 | Best anchors of a raw head that come back from the device for NMS |
+| `--batch N` | the number of sources | Frames per run of a model exported with a variable batch: see [Several sources, one batch](#several-sources-one-batch). A model exported with a fixed batch always runs its own |
 | `--on-error` | `pass` | See [When a line fails](../../python/vpipe/README.md#when-a-line-fails) |
 
 ## Models
@@ -42,12 +43,12 @@ YOLO26n on a 1280×720 photo of two people:
 
 | Output | Kind of model | Post-processing |
 | :--- | :--- | :--- |
-| `(1, N, 6)`: `x1, y1, x2, y2` in input pixels, `score`, `class` | **End-to-end**: YOLO26 exported with `nms=False`, YOLOv10 | None: the rows are the detections |
-| `(1, 4 + C, A)`: for each of the A anchors, `cx, cy, w, h` in input pixels, then the scores of the C classes, in `[0, 1]` | **Raw YOLO head**: YOLOv8, YOLO11, YOLO12, or YOLO26 exported without its end-to-end head. Most detection models published as ONNX, on Hugging Face for instance, are of this kind | The best anchors are picked on the device, then NMS runs on the host |
+| `(B, N, 6)`: `x1, y1, x2, y2` in input pixels, `score`, `class` | **End-to-end**: YOLO26 exported with `nms=False`, YOLOv10 | None: the rows are the detections |
+| `(B, 4 + C, A)`: for each of the A anchors, `cx, cy, w, h` in input pixels, then the scores of the C classes, in `[0, 1]` | **Raw YOLO head**: YOLOv8, YOLO11, YOLO12, or YOLO26 exported without its end-to-end head. Most detection models published as ONNX, on Hugging Face for instance, are of this kind | The best anchors are picked on the device, then NMS runs on the host |
 
 Both kinds of model must have:
 
-- one `(1, 3, H, W)` input, of a fixed size, RGB in `[0, 1]`,
+- one `(B, 3, H, W)` input, RGB in `[0, 1]`, of a fixed size `H, W`, or of a variable one with the size it was exported at in its metadata (`imgsz`), as Ultralytics' `dynamic=True` writes it. `B` is the batch: 1, another fixed size, or variable (see [Several sources, one batch](#several-sources-one-batch)),
 - their class names in the file's metadata (`names`), as Ultralytics writes them, or in a labels file given with `--labels` (one name per line), as models exported by other tools often ship them. Without names, classes are numbers. A raw head must have one score per name.
 
 Any other model is rejected when it loads, with the shape that was found. YOLOv5's `(1, anchors, 5 + C)` output, with its objectness score, and DETR's pair of outputs, for instance, need their own plugin, which takes a few lines with the [SDK](../../python/vpipe/README.md#writing-a-plugin).
@@ -67,6 +68,18 @@ With YOLO26, prefer the end-to-end export: its NMS-free head is what it was trai
 **Raw heads and NMS.** Of the `A` anchors (8400 at 640 px), each one's best class and score are computed on the device, in the same compiled function as the model, then the `--max-candidates` best anchors (1000) come back as rows like an end-to-end model's: 24 KB instead of the whole head. On the host, `--conf` and `--classes` filter them, then a class-aware NMS drops each box that overlaps a better box of its class by more than `--iou`, like Ultralytics' own NMS, and `--max-det` keeps the best ones.
 
 The one pre-processing step `vpipe-detect` does is the resize, which can't be in the model, since it depends on the camera: the frame is letterboxed to the model's input (resized without stretching, padded with gray 114), as YOLO models expect.
+
+## Several sources, one batch
+
+When several sources feed one pipeline, `vpipe-detect` runs one frame of each source at once, as a batch: with three cameras, YOLOv8m on an RTX 2070 handles about 30% more frames per second at a batch of 3 than frame by frame. It takes a model exported with a variable batch:
+
+```bash
+uvx --from ultralytics yolo export model=yolo26n.pt format=onnx nms=False dynamic=True
+```
+
+- **The batch is the number of sources**, counted from the lines read so far. Each batch size is compiled the first time it comes, and logged (`3 source(s): compiling batches of 3`): with `JITBEAM`, that means a new kernel search. `--batch N` compiles one size before the first frame instead.
+- **It never waits for a frame.** A batch takes the frames that already wait, one per source, and is filled up with gray images. When the detector keeps up, a batch holds one frame and runs the gray ones for nothing, but it keeps up. When it falls behind, the frames wait, and the batches fill up.
+- **A model exported with a batch of 1**, the default of Ultralytics, runs the frames one by one, and says so once when a second source shows up. One exported with a fixed batch (`batch=4`) always runs batches of that size.
 
 ## How a frame is processed
 

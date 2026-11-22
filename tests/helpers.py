@@ -101,11 +101,14 @@ def tiny_detector_onnx(
     names: str | None = NAMES,
     output: npt.NDArray[np.float32] | None = None,
     mean_at: tuple[int, ...] | None = None,
+    metadata: dict[str, str] | None = None,
 ) -> str:
     """A model with a (1, 3, 6) output of ROWS, whose row 0 scores the input's mean.
 
     `output` replaces ROWS, with any shape, and `mean_at` is then the index of the
-    output value that the input's mean is added to (none by default).
+    output value that the input's mean is added to (none by default). With a
+    batch of images, the output has one such entry per image, scored with the
+    mean of its own image. `metadata` adds to the file's metadata.
     """
     import onnx  # a dev dependency, only needed by the tests that build models
     from onnx import TensorProto, helper, numpy_helper
@@ -117,34 +120,47 @@ def tiny_detector_onnx(
     if mean_at is not None:
         mask[mean_at] = 1
     nodes = [
-        helper.make_node("ReduceMean", ["images"], ["mean"], keepdims=1),
+        helper.make_node("ReduceMean", ["images"], ["mean"], axes=[1, 2, 3]),
         helper.make_node("Reshape", ["mean", "flat"], ["mean_flat"]),
         helper.make_node("Mul", ["mean_flat", "mask"], ["scaled"]),
         helper.make_node("Add", ["base", "scaled"], ["output0"]),
     ]
+    # One output per image, when the output's batch is 1
+    output_shape: list[int | str] = list(output.shape)
+    if output.shape[0] == 1:
+        output_shape[0] = input_shape[0]
+    flat = np.array([-1] + [1] * (output.ndim - 1), dtype=np.int64)
     graph = helper.make_graph(
         nodes,
         "tiny_detector",
         [helper.make_tensor_value_info("images", TensorProto.FLOAT, input_shape)],
-        [helper.make_tensor_value_info("output0", TensorProto.FLOAT, output.shape)],
+        [helper.make_tensor_value_info("output0", TensorProto.FLOAT, output_shape)],
         [
             numpy_helper.from_array(output, "base"),
             numpy_helper.from_array(mask, "mask"),
-            numpy_helper.from_array(np.ones(output.ndim, dtype=np.int64), "flat"),
+            numpy_helper.from_array(flat, "flat"),
         ],
     )
     model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 17)])
-    if names is not None:
-        helper.set_model_props(model, {"names": names, "task": "detect"})
+    props = {} if names is None else {"names": names, "task": "detect"}
+    props.update(metadata or {})
+    if props:
+        helper.set_model_props(model, props)
     onnx.save(model, path)
     return str(path)
 
 
-def tiny_raw_detector_onnx(path: Path, names: str | None = NAMES) -> str:
+def tiny_raw_detector_onnx(
+    path: Path,
+    names: str | None = NAMES,
+    input_shape: Sequence[int | str] = (1, 3, 32, 32),
+) -> str:
     """A model whose output is the raw YOLO head RAW_ANCHORS, (1, 6, 8): anchor 0
     scores a person with the input's mean."""
     head = np.array(RAW_ANCHORS, dtype=np.float32).T[np.newaxis]
-    return tiny_detector_onnx(path, names=names, output=head, mean_at=(0, 4, 0))
+    return tiny_detector_onnx(
+        path, input_shape, names=names, output=head, mean_at=(0, 4, 0)
+    )
 
 
 # --- A tiny ONNX text recognition model for vpipe-ocr --------------------------

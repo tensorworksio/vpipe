@@ -14,7 +14,7 @@ import numpy.typing as npt
 import pytest
 from tinygrad.helpers import DEBUG, Context
 
-from vpipe import Detection, PyShmArena, VPipePlugin, check_detection
+from vpipe import Detection, Meta, PyShmArena, VPipePlugin, check_detection
 from vpipe.plugin import Frame
 from vpipe_detect import DetectionModel, DetectPlugin
 from vpipe_detect.nms import nms
@@ -201,6 +201,94 @@ def test_a_raw_head_goes_through_nms(
             # is then the person
             person = {"class": "person", "score": 0.6, "bbox": BOX_RIGHT}
             assert detections == [{**person, "id": "det_0"}, car]
+
+
+def _classes(metas: list[Meta | None]) -> list[list[str]]:
+    return [[d["class"] for d in meta["detections"]] for meta in metas if meta]
+
+
+def _batch(frames: Frames, values: list[int]) -> tuple[list[Frame], list[Meta]]:
+    """One frame per value, each in a slot of its own, like a frame of each source."""
+    return [frames.filled(slot, value) for slot, value in enumerate(values)], [
+        {"memory": {}} for _ in values
+    ]
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_a_variable_batch_runs_one_frame_of_each_source_at_once(
+    frames: Frames, tmp_path: Path, device: str
+) -> None:
+    path = tiny_detector_onnx(tmp_path / "batch.onnx", input_shape=["n", 3, 32, 32])
+    with Context(DEV=device):  # type: ignore[no-untyped-call]
+        plugin = DetectPlugin(path)
+        plugin._sources = {"/a", "/b", "/c"}
+        # Enough batches for TinyJit to capture then replay: each frame of a batch
+        # must keep its own pixels
+        results = [
+            _classes(plugin.process_frames(*_batch(frames, values)))
+            for values in ([255, 0, 255], [0, 255, 0]) * 2
+        ]
+        # Two frames: the batch of 3 is filled up, not compiled again
+        two = _classes(plugin.process_frames(*_batch(frames, [0, 255])))
+
+    assert plugin.model.fixed_batch is None
+    assert plugin.model.output_shape == (3, 3, 6)
+    white, black = ["person", "car"], ["car"]
+    assert results == [[white, black, white], [black, white, black]] * 2
+    assert two == [black, white]
+    assert sorted(plugin.model._infers) == [1, 3]
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_a_batch_of_a_raw_head_goes_through_nms_image_by_image(
+    frames: Frames, tmp_path: Path, device: str
+) -> None:
+    path = tiny_raw_detector_onnx(tmp_path / "raw.onnx", input_shape=["n", 3, 32, 32])
+    with Context(DEV=device):  # type: ignore[no-untyped-call]
+        plugin = DetectPlugin(path, batch=2)
+        results = [
+            plugin.process_frames(*_batch(frames, values))
+            for values in ([255, 0], [0, 255]) * 2
+        ]
+
+    assert plugin.model.output_shape == (2, 6, 8)
+    # Each image's person and car: anchor 0 is the white frame's person, which
+    # suppresses anchor 1, a pixel right; the black frame's person is anchor 1
+    white, black = [BOX, BOX], [BOX_RIGHT, BOX]
+    boxes = [
+        [[d["bbox"] for d in meta["detections"]] for meta in metas if meta]
+        for metas in results
+    ]
+    assert boxes == [[white, black], [black, white]] * 2
+
+
+def test_a_model_with_a_batch_of_1_runs_the_sources_one_by_one(
+    frames: Frames, model_path: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    plugin = DetectPlugin(model_path)
+    plugin._sources = {"/a", "/b"}
+
+    for _ in range(2):
+        results = _classes(plugin.process_frames(*_batch(frames, [255, 0])))
+        assert results == [["person", "car"], ["car"]]
+
+    err = capsys.readouterr().err
+    assert err.count("exported with a batch of 1") == 1
+    assert "dynamic=True" in err
+
+
+def test_a_variable_input_size_comes_from_the_metadata(
+    frames: Frames, tmp_path: Path
+) -> None:
+    path = tiny_detector_onnx(
+        tmp_path / "dyn.onnx",
+        input_shape=["n", 3, "h", "w"],
+        metadata={"imgsz": "[32, 32]"},
+    )
+    plugin = DetectPlugin(path)
+
+    assert plugin.model.size == (32, 32)
+    assert [d["bbox"] for d in _detect(plugin, frames.filled(0, 0))] == [BOX]
 
 
 def test_iou_max_det_and_max_candidates_limit_a_raw_head(
