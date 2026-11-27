@@ -222,6 +222,8 @@ Several sources feed one pipeline, each in its own arena. `vpipe-detect` runs a 
 
 Without `--calibration`, `vpipe-track` tracks each camera on its own. Example: [`examples/forklift-tracking`](./examples/forklift-tracking/README.md) tracks a forklift and a person across the three cameras of a public synthetic warehouse, through a loading bay that no camera sees into, and draws the cameras beside the warehouse's map.
 
+`vpipe-reid` gives each person's box a Re-ID embedding, how they look, and `vpipe-track --reid` compares them: two people who cross or walk side by side keep their own ids, and a person whose track ended gets their id back. Example: [`examples/people-tracking`](./examples/people-tracking/README.md) tracks 24 people across four cameras of another synthetic warehouse, where Re-ID cuts the id switches by almost two thirds.
+
 ---
 
 ## Monitoring
@@ -298,6 +300,7 @@ Read [`AGENTS.md`](./AGENTS.md) before changing code: it covers dependencies, fo
 | [`examples/car-counting`](./examples/car-counting/README.md) | Counting the vehicles that cross a line: the places file, the event lines that `events.py` writes after `vpipe-sink`, and `jq` recipes |
 | [`examples/red-light`](./examples/red-light/README.md) | Reporting the vehicles that cross a stop line on red: a traffic light read from a fixed region, its state in each event, each vehicle's plate, and `jq` recipes |
 | [`examples/forklift-tracking`](./examples/forklift-tracking/README.md) | Tracking forklifts and people across three overlapping cameras, on the floor: a calibration, one id per object in every camera, blind zones, and a video of the cameras beside the map |
+| [`examples/people-tracking`](./examples/people-tracking/README.md) | Tracking 24 people across four overlapping cameras, on the floor and by how they look (`vpipe-reid`, `vpipe-track --reid`), measured against the scene's ground truth |
 | [`crates/libvpipe-shm`](./crates/libvpipe-shm/README.md) | The ring buffer in shared memory: memory layout, `ref_count` lifecycle, Linux and macOS |
 | [`crates/vpipe-py`](./crates/vpipe-py/README.md) | The Rust → Python binding (`vpipe._core`) |
 
