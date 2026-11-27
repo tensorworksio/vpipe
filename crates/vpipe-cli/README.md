@@ -444,13 +444,13 @@ sequenceDiagram
 
 ### Linear pipeline (SISO)
 
-One source, a chain of plugins, one sink. `ref_count` stays at 1 from start to end. (`vpipe-reid` and `vpipe-ocr` are planned.)
+One source, a chain of plugins, one sink. `ref_count` stays at 1 from start to end.
 
 ```bash
 vpipe-source --video test.mp4 \
-  | vpipe-detect --onnx yolo26n.onnx \
-  | vpipe-reid --onnx osnet_x0_25.onnx --target person \
-  | vpipe-ocr --onnx ppocr_v4.onnx --target license_plate \
+  | vpipe-detect --onnx yolo26n.onnx --classes person \
+  | vpipe-reid --onnx resnet50_market1501_aicity156.onnx --on person \
+  | vpipe-track \
   | vpipe-sink > events.jsonl
 ```
 
