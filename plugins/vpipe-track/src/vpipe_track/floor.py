@@ -11,6 +11,11 @@ their times. An object that several cameras see is one track, with one track_id.
 Where no camera detects objects (outside the floor areas, or outside every
 camera's frame), a track keeps moving at its last velocity, its uncertainty grows,
 and it waits there for a camera to find it again.
+
+With Re-ID embeddings (`vpipe-reid`), a track also learns how its object looks:
+a detection that looks like a track is matched to it rather than to another one
+as close, two close tracks that look different are two objects, and a new track
+that looks like a track that ended takes back its id.
 """
 
 import itertools
@@ -37,6 +42,9 @@ MIN_HITS = 3
 TENTATIVE_AGE = 0.5
 # Pixels from its frame's edge under which a box is cut by the edge
 CUT_PIXELS = 2.0
+# The weight of a track's appearance, against the embedding of a new detection:
+# the track's embedding moves a tenth of the way towards it
+APPEARANCE_MOMENTUM = 0.9
 
 
 @dataclass
@@ -64,6 +72,18 @@ class FloorOptions:
     # The standard deviation of an object's acceleration, in m/s²: how fast the
     # uncertainty of a track that isn't detected grows
     accel: float = 1.0
+    # The attribute of the detections that holds their Re-ID embedding (None:
+    # tracks don't use how objects look)
+    reid: str | None = None
+    # What a match costs for each unit of cosine distance (1 - similarity) between
+    # a track's appearance and a detection's: one unit of cost is one squared
+    # standard deviation of the gap on the floor
+    reid_weight: float = 10.0
+    # The cosine similarity over which two embeddings show one object: a new track
+    # takes back the id of a track that ended, and two close tracks are joined
+    reid_thresh: float = 0.7
+    # Seconds an ended track can be found again by its appearance
+    reid_age: float = 60.0
 
     def sigma(self, name: str) -> float:
         return self.sigmas.get(name, self.default_sigma)
@@ -82,6 +102,8 @@ class Track:
     track_id: int | None = None
     # Since when a camera should detect it, but doesn't
     missed_since: float | None = None
+    # How its object looks: the average of its detections' embeddings, of length 1
+    appearance: Array | None = None
 
     def innovation(self, z: Array, noise: float = 1.0) -> tuple[Array, Array]:
         """The gap to a detection, and its covariance: `noise` multiplies the
@@ -122,6 +144,7 @@ class _Placed:
     height: float
     score: float
     noise: float  # times its class's standard deviation
+    embedding: Array | None = None  # of length 1
 
 
 class FloorTracker:
@@ -139,6 +162,9 @@ class FloorTracker:
         self._ids = ids if ids is not None else itertools.count(1)
         # Since when two tracks (by their id()) are close
         self._close_since: dict[tuple[int, int], float] = {}
+        # The tracks that ended with an id and an appearance, and when: a new track
+        # that looks like one takes back its id
+        self._ended: list[tuple[Track, float]] = []
 
     def update(
         self,
@@ -163,6 +189,7 @@ class FloorTracker:
             tracked = {id(d): t for t, d in matches}
             for track, det in matches:
                 track.update(det.world, det.noise)
+                self._learn(track, det)
                 self._label(track, det)
             for det in new:
                 sigma = self.options.sigma(name)
@@ -176,12 +203,24 @@ class FloorTracker:
                     time,
                 )
                 self.tracks.append(track)
+                self._learn(track, det)
                 self._label(track, det)
                 tracked[id(det)] = track
             for duplicate, kept in duplicates:
                 self._label(tracked[id(kept)], duplicate)
         self._join(time)
-        self.tracks = [t for t in self.tracks if not self._gone(t, time)]
+        kept_tracks = []
+        for track in self.tracks:
+            if not self._gone(track, time):
+                kept_tracks.append(track)
+            elif track.track_id is not None and track.appearance is not None:
+                self._ended.append((track, time))
+        self.tracks = kept_tracks
+        self._ended = [
+            (t, ended)
+            for t, ended in self._ended
+            if time - ended <= self.options.reid_age
+        ]
 
     def _place(
         self, camera: Camera, frame_size: tuple[int, int], detections: list[Detection]
@@ -209,8 +248,43 @@ class FloorTracker:
             # A box cut by its frame's edge has its center pulled into the frame
             cut = min(x1, y1, frame_w - x2, frame_h - y2) <= CUT_PIXELS
             noise = self.options.cut_noise if cut else 1.0
-            placed.append(_Placed(det, name, world[:2], z, det["score"], noise))
+            embedding = self._embedding(det)
+            placed.append(
+                _Placed(det, name, world[:2], z, det["score"], noise, embedding)
+            )
         return placed
+
+    def _embedding(self, det: Detection) -> Array | None:
+        """The detection's Re-ID embedding, of length 1, when tracks use them and
+        it has one."""
+        if self.options.reid is None:
+            return None
+        value = det.get("attributes", {}).get(self.options.reid)
+        if not isinstance(value, list) or not value:
+            return None
+        try:
+            embedding = np.array(value, dtype=np.float64)
+        except (TypeError, ValueError):
+            return None
+        length = float(np.linalg.norm(embedding))
+        if embedding.ndim != 1 or not np.isfinite(length) or length == 0:
+            return None
+        normalized: Array = embedding / length
+        return normalized
+
+    @staticmethod
+    def _similarity(a: Array | None, b: Array | None) -> float | None:
+        """The cosine similarity of two embeddings of length 1, or None when one
+        is missing, or they don't have the same size (two models)."""
+        if a is None or b is None or a.shape != b.shape:
+            return None
+        return float(a @ b)
+
+    def _look_different(self, a: Array | None, b: Array | None) -> bool:
+        """Whether two embeddings show two objects: their similarity is under
+        --reid-thresh. Without them, nothing tells."""
+        similarity = self._similarity(a, b)
+        return similarity is not None and similarity < self.options.reid_thresh
 
     def _match(
         self, tracks: list[Track], dets: list[_Placed]
@@ -232,6 +306,11 @@ class FloorTracker:
                 gap[i, j] = r @ np.linalg.solve(s, r)
                 cost[i, j] = gap[i, j] + np.log(np.linalg.det(s))
                 near[i, j] = np.linalg.norm(r)
+                # How the track looks weighs in, but doesn't gate: a box half
+                # hidden by another object can look like neither
+                similarity = self._similarity(track.appearance, det.embedding)
+                if similarity is not None:
+                    cost[i, j] += self.options.reid_weight * (1 - similarity)
         allowed = (gap <= GATE) | (near <= NEAR)
         # Gate first: otherwise the assignment trades a close pair for two far ones
         rows, cols = linear_sum_assignment(np.where(allowed, cost, 1e6))
@@ -239,17 +318,22 @@ class FloorTracker:
         matched = {id(d) for _, d in matches}
         return matches, [d for d in dets if id(d) not in matched]
 
-    @staticmethod
     def _merge(
-        dets: list[_Placed],
+        self, dets: list[_Placed]
     ) -> tuple[list[_Placed], list[tuple[_Placed, _Placed]]]:
         """One detection per object: of the detections of a frame closer than
         MERGE on the floor, the best scored one is kept, and the others, as
-        (duplicate, kept) pairs, get its track."""
+        (duplicate, kept) pairs, get its track. Two that look different (Re-ID)
+        are two objects side by side."""
         kept: list[_Placed] = []
         duplicates = []
         for det in sorted(dets, key=lambda d: -d.score):
-            near = [k for k in kept if np.linalg.norm(k.world - det.world) < MERGE]
+            near = [
+                k
+                for k in kept
+                if np.linalg.norm(k.world - det.world) < MERGE
+                and not self._look_different(k.embedding, det.embedding)
+            ]
             if near:
                 duplicates.append((det, near[0]))
             else:
@@ -260,7 +344,8 @@ class FloorTracker:
         """Two tracks of a class that stay closer than 2.5 standard deviations of
         its detections for `join` seconds are one object: each camera can feed a
         track of its own when they place it apart (a box cut by a frame's edge
-        has its center off). The older track is kept."""
+        has its center off). The older track is kept. Two tracks that look
+        different (Re-ID) are two objects side by side, and stay apart."""
         close_since = {}
         dropped = set()
         for i, a in enumerate(self.tracks):
@@ -268,6 +353,8 @@ class FloorTracker:
                 if a.name != b.name or id(a) in dropped or id(b) in dropped:
                     continue
                 if np.linalg.norm(a.state[:2] - b.state[:2]) > 2.5 * a.sigma:
+                    continue
+                if self._look_different(a.appearance, b.appearance):
                     continue
                 key = (id(a), id(b))
                 since = close_since[key] = self._close_since.get(key, time)
@@ -277,9 +364,40 @@ class FloorTracker:
         self._close_since = close_since
         self.tracks = [t for t in self.tracks if id(t) not in dropped]
 
+    def _learn(self, track: Track, det: _Placed) -> None:
+        """Moves the track's appearance towards the detection's embedding. A box
+        cut by its frame's edge shows part of its object: it is left out."""
+        if det.embedding is None or det.noise != 1.0:
+            return
+        if track.appearance is None or track.appearance.shape != det.embedding.shape:
+            track.appearance = det.embedding
+            return
+        mixed = (
+            APPEARANCE_MOMENTUM * track.appearance
+            + (1 - APPEARANCE_MOMENTUM) * det.embedding
+        )
+        track.appearance = mixed / np.linalg.norm(mixed)
+
+    def _found_again(self, track: Track) -> int | None:
+        """The id of the ended track of its class that the new track looks most
+        like, over --reid-thresh, which it then takes back; or None."""
+        best: tuple[float, Track] | None = None
+        for ended, _ in self._ended:
+            if ended.name != track.name:
+                continue
+            similarity = self._similarity(ended.appearance, track.appearance)
+            if similarity is None or similarity < self.options.reid_thresh:
+                continue
+            if best is None or similarity > best[0]:
+                best = (similarity, ended)
+        if best is None:
+            return None
+        self._ended = [(t, when) for t, when in self._ended if t is not best[1]]
+        return best[1].track_id
+
     def _label(self, track: Track, det: _Placed) -> None:
         if track.track_id is None and track.hits >= MIN_HITS:
-            track.track_id = next(self._ids)
+            track.track_id = self._found_again(track) or next(self._ids)
         det.detection["world"] = [round(float(v), 2) for v in track.state[:2]]
         if track.track_id is None:
             # A track_id from an earlier stage would be wrong now

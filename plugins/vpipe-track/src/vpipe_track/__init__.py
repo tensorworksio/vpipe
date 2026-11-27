@@ -45,6 +45,13 @@ def _fraction(text: str) -> float:
     return value
 
 
+def _similarity(text: str) -> float:
+    value = float(text)
+    if not -1 <= value <= 1:
+        raise argparse.ArgumentTypeError(f"{text} is not a similarity in [-1, 1]")
+    return value
+
+
 def _positive(text: str) -> int:
     value = int(text)
     if value < 1:
@@ -158,6 +165,11 @@ class TrackPlugin(VPipePlugin):
     --height gets "world": [x, y], its place on the floor, and a track_id that
     is the same in every camera. The frames of the sources are taken in the order
     of their times (--time): a line waits for a frame of every other source.
+
+    --reid, after vpipe-reid, has the floor tracks learn how their objects look,
+    from the detections' Re-ID embeddings: a detection goes to the track it looks
+    like, two people side by side who look different stay two, and a person whose
+    track ended takes back their id when they are found again.
     """
 
     def __init__(
@@ -323,6 +335,38 @@ class TrackPlugin(VPipePlugin):
             "(default: %(default)s)",
         )
         floor.add_argument(
+            "--reid",
+            nargs="?",
+            const="reid",
+            metavar="ATTRIBUTE",
+            help="have the tracks learn how their objects look, from the detections' "
+            "Re-ID embeddings, in this attribute (vpipe-reid's; default when given "
+            "without a name: reid)",
+        )
+        floor.add_argument(
+            "--reid-weight",
+            type=_non_negative,
+            default=10.0,
+            help="with --reid: what a match costs per unit of cosine distance "
+            "between a track's look and a detection's, against the squared "
+            "standard deviations of their gap on the floor (default: %(default)s)",
+        )
+        floor.add_argument(
+            "--reid-thresh",
+            type=_similarity,
+            default=0.7,
+            help="with --reid: the cosine similarity over which two looks are one "
+            "object: a new track takes back the id of an ended one, close tracks "
+            "or detections become one (default: %(default)s)",
+        )
+        floor.add_argument(
+            "--reid-age",
+            type=_non_negative,
+            default=60.0,
+            help="with --reid: seconds an ended track can be found again by its "
+            "look (default: %(default)s)",
+        )
+        floor.add_argument(
             "--time",
             choices=["pts_ns", "timestamp_ns"],
             default="pts_ns",
@@ -352,9 +396,15 @@ class TrackPlugin(VPipePlugin):
                 max_age=args.max_age,
                 blind_age=args.blind_age,
                 accel=args.accel,
+                reid=args.reid,
+                reid_weight=args.reid_weight,
+                reid_thresh=args.reid_thresh,
+                reid_age=args.reid_age,
             )
-        elif args.height is not None or args.floor:
-            raise SystemExit("vpipe-track: --height and --floor need --calibration")
+        elif args.height is not None or args.floor or args.reid is not None:
+            raise SystemExit(
+                "vpipe-track: --height, --floor and --reid need --calibration"
+            )
         return cls(
             args.track_thresh,
             args.low_thresh,

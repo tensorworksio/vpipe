@@ -10,13 +10,14 @@ from vpipe import shm_path
 from conftest import (
     DETECT,
     GRAY_RAMP,
+    REID,
     SINK,
     TRACK,
     Pipeline,
     run_pipeline,
     source,
 )
-from helpers import tiny_detector_onnx
+from helpers import tiny_classifier_onnx, tiny_detector_onnx
 
 
 def _tracked(
@@ -129,6 +130,42 @@ def test_calibrated_cameras_share_their_tracks_on_the_floor(
                 line["frame_id"] for line in lines if line["memory"]["shm_name"] == name
             ]
             assert ids == sorted(ids)
+        assert not any(shm_path(name).exists() for name in names)
+    finally:
+        for name in names:
+            shm_path(name).unlink(missing_ok=True)
+
+
+def test_floor_tracks_learn_how_objects_look_from_vpipe_reid(
+    tmp_path: Path, shm_name: str
+) -> None:
+    names = [shm_name, shm_name + "_cam2"]
+    calibration = tmp_path / "calibration.json"
+    calibration.write_text(
+        json.dumps({"sensors": [_down_camera(n.lstrip("/")) for n in names]})
+    )
+    try:
+        sources = [
+            source(name, "--lavfi", GRAY_RAMP, "--frames", "10", "--pool-size", "3")
+            for name in names
+        ]
+        detect = [DETECT, "--onnx", tiny_detector_onnx(tmp_path / "tiny.onnx")]
+        model = tiny_classifier_onnx(tmp_path / "reid.onnx", softmax=False)
+        reid = [REID, "--onnx", model, "--on", "car", "--batch", "1"]
+        track = [
+            *[TRACK, "--calibration", str(calibration), "--height", "car=1.5"],
+            "--reid",
+        ]
+        lines, codes, pipeline = run_pipeline(
+            tmp_path, sources, [detect, reid, track, [SINK]]
+        )
+
+        assert codes == [0] * 6, [pipeline.stderr(i) for i in range(6)]
+        assert len(lines) == 20
+        cars = [d for line in lines for d in line["detections"] if d["class"] == "car"]
+        # One object, the same in both cameras, which keeps its embedding
+        assert [car.get("track_id") for car in cars] == [None, None] + [1] * 18
+        assert all(len(car["attributes"]["reid"]) == 3 for car in cars)
         assert not any(shm_path(name).exists() for name in names)
     finally:
         for name in names:
