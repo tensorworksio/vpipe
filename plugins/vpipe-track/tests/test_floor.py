@@ -323,6 +323,153 @@ def test_two_close_tracks_of_a_class_become_one(cameras: dict[str, Camera]) -> N
     assert tracker.tracks == [older, far]
 
 
+# --- Appearance (Re-ID) ----------------------------------------------------------
+
+LOOKS = {"red": [1.0, 0.0, 0.0], "green": [0.0, 1.0, 0.0], "blue": [0.0, 0.0, 1.0]}
+
+
+def looking(det: Detection, look: str) -> Detection:
+    """`det` with the Re-ID embedding of `look`."""
+    return {**det, "attributes": {"reid": LOOKS[look]}}
+
+
+def test_a_detection_goes_to_the_track_it_looks_like(
+    cameras: dict[str, Camera],
+) -> None:
+    a = cameras["CamA"]
+    tracker = floor_tracker(cameras, reid="reid")
+    # Two people 0.6 m apart, standing: two objects, since they look different
+    for n in range(5):
+        frame = [looking(person(a, 0.0), "red"), looking(person(a, 0.6), "blue")]
+        tracker.update(0.2 * n, a, SIZE, frame)
+    assert [d["track_id"] for d in frame] == [1, 2]
+    # Each one at the other's place, which the floor alone can't tell
+    swapped = [looking(person(a, 0.6), "red"), looking(person(a, 0.0), "blue")]
+    tracker.update(1.0, a, SIZE, swapped)
+
+    assert [d["track_id"] for d in swapped] == [1, 2]
+
+
+def test_without_reid_tracks_ignore_the_embeddings(
+    cameras: dict[str, Camera],
+) -> None:
+    a = cameras["CamA"]
+    tracker = floor_tracker(cameras)
+    # 1 m apart: closer, two detections of a frame are one object
+    for n in range(5):
+        frame = [looking(person(a, 0.0), "red"), looking(person(a, 1.0), "blue")]
+        tracker.update(0.2 * n, a, SIZE, frame)
+    swapped = [looking(person(a, 1.0), "red"), looking(person(a, 0.0), "blue")]
+    tracker.update(1.0, a, SIZE, swapped)
+
+    # Each track takes the detection at its place
+    assert [d["track_id"] for d in swapped] == [2, 1]
+    assert all(t.appearance is None for t in tracker.tracks)
+
+
+def test_a_track_learns_its_appearance_from_whole_boxes(
+    cameras: dict[str, Camera],
+) -> None:
+    a = cameras["CamA"]
+    tracker = floor_tracker(cameras, reid="reid")
+    tracker.update(0.0, a, SIZE, [looking(person(a, 0.0), "red")])
+    (track,) = tracker.tracks
+    assert track.appearance == pytest.approx(LOOKS["red"])
+
+    # A box cut by the frame's edge shows part of its object: it is left out
+    whole = person(a, 0.0)
+    cut = looking({**whole, "bbox": [0.0, *whole["bbox"][1:]]}, "blue")
+    tracker.update(0.2, a, SIZE, [cut])
+    assert track.appearance == pytest.approx(LOOKS["red"])
+
+    # A whole one moves it a tenth of the way, and keeps its length at 1
+    tracker.update(0.4, a, SIZE, [looking(person(a, 0.0), "blue")])
+    expected = np.array([0.9, 0.0, 0.1]) / np.linalg.norm([0.9, 0.0, 0.1])
+    assert track.appearance == pytest.approx(expected)
+
+
+@pytest.mark.parametrize(
+    "reid", [None, [], [0.0, 0.0, 0.0], [1.0, "a"], [[1.0], [0.0]], {"x": 1.0}]
+)
+def test_a_missing_or_bad_embedding_is_ignored(
+    cameras: dict[str, Camera], reid: Any
+) -> None:
+    a = cameras["CamA"]
+    tracker = floor_tracker(cameras, reid="reid")
+    det = person(a, 0.0)
+    if reid is not None:
+        det["attributes"] = {"reid": reid}
+
+    (placed,) = tracker._place(a, SIZE, [det])
+
+    assert placed.embedding is None
+
+
+def test_two_close_tracks_that_look_different_stay_apart(
+    cameras: dict[str, Camera],
+) -> None:
+    tracker = floor_tracker(cameras, join=0.5, reid="reid")
+
+    def track(x: float, look: str) -> Track:
+        new = Track("person", 0.3, 0.9, np.array([x, 0, 0, 0.0]), np.eye(4), 0, 0)
+        new.appearance = np.array(LOOKS[look])
+        return new
+
+    red, blue, red_again = track(0.0, "red"), track(0.3, "blue"), track(0.5, "red")
+    tracker.tracks = [red, blue, red_again]
+    tracker._join(0.0)
+    tracker._join(0.5)
+
+    # Side by side, two people who look different are two people
+    assert tracker.tracks == [red, blue]
+
+
+def ended_red_track(tracker: FloorTracker, camera: Camera) -> None:
+    """A person in red, tracked for 2 s, then missed until their track ends."""
+    for n in range(10):
+        tracker.update(0.2 * n, camera, SIZE, [looking(person(camera, 0.0), "red")])
+    for n in range(10, 30):
+        tracker.update(0.2 * n, camera, SIZE, [])
+    assert not tracker.tracks
+
+
+@pytest.fixture
+def wide(tmp_path: Path) -> dict[str, Camera]:
+    """A wide view, 38 m x 22 m: a track stays in the frame while it waits."""
+    return load_calibration(write(tmp_path / "wide.json", sensor("CamA", 250)))
+
+
+def test_a_new_track_that_looks_like_an_ended_one_takes_back_its_id(
+    wide: dict[str, Camera],
+) -> None:
+    camera = wide["CamA"]
+    tracker = floor_tracker(wide, max_age=1.0, reid="reid")
+    ended_red_track(tracker, camera)
+
+    # Back 4 m further, with someone in blue
+    frames = [
+        [looking(person(camera, 4.0), "red"), looking(person(camera, -4.0), "blue")]
+        for _ in range(3)
+    ]
+    for n, frame in enumerate(frames):
+        tracker.update(6.0 + 0.2 * n, camera, SIZE, frame)
+
+    assert [d["track_id"] for d in frames[-1]] == [1, 2]
+
+
+def test_an_ended_track_is_forgotten_after_reid_age(
+    wide: dict[str, Camera],
+) -> None:
+    camera = wide["CamA"]
+    tracker = floor_tracker(wide, max_age=1.0, reid="reid", reid_age=10.0)
+    ended_red_track(tracker, camera)
+    frames = [[looking(person(camera, 4.0), "red")] for _ in range(3)]
+    for n, frame in enumerate(frames):
+        tracker.update(20.0 + 0.2 * n, camera, SIZE, frame)
+
+    assert frames[-1][0]["track_id"] == 2
+
+
 # --- The plugin -------------------------------------------------------------------
 
 
@@ -455,6 +602,19 @@ def test_a_line_without_its_time_fails(plugin: TrackPlugin) -> None:
         plugin.process_meta(meta)
 
 
+def test_reid_reads_the_embeddings_of_vpipe_reid(tmp_path: Path) -> None:
+    path = write(tmp_path / "calibration.json")
+    base = ["--calibration", path, "--height", "person=1.8"]
+
+    plugin = TrackPlugin.from_argv([*base, "--reid"])
+    assert plugin.floor is not None and plugin.floor.options.reid == "reid"
+    plugin = TrackPlugin.from_argv([*base, "--reid", "look", "--reid-thresh", "0.6"])
+    assert plugin.floor is not None and plugin.floor.options.reid == "look"
+    assert plugin.floor.options.reid_thresh == 0.6
+    plugin = TrackPlugin.from_argv(base)
+    assert plugin.floor is not None and plugin.floor.options.reid is None
+
+
 def test_the_time_of_live_cameras_is_when_their_frames_were_read(
     tmp_path: Path,
 ) -> None:
@@ -475,7 +635,8 @@ def test_the_time_of_live_cameras_is_when_their_frames_were_read(
     ("argv", "error"),
     [
         (["--calibration", "{}"], "--calibration needs --height"),
-        (["--height", "person=1.8"], "--height and --floor need --calibration"),
+        (["--height", "person=1.8"], "--height, --floor and --reid need --calib"),
+        (["--reid"], "--height, --floor and --reid need --calibration"),
     ],
 )
 def test_the_floor_options_go_together(
@@ -492,6 +653,7 @@ def test_the_floor_options_go_together(
         (["--height", "person"], "is not CLASS=METERS"),
         (["--height", "person=-1"], "is not CLASS=METERS"),
         (["--floor", "0,0,1"], "is not X1,Y1,X2,Y2"),
+        (["--reid-thresh", "2"], "is not a similarity in [-1, 1]"),
     ],
 )
 def test_floor_options_are_checked(
