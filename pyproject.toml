@@ -29,6 +29,7 @@ dev = [
     "vpipe-classify",
     "vpipe-detect",
     "vpipe-ocr",
+    "vpipe-reid",
     "vpipe-track",
 ]
 
@@ -40,6 +41,7 @@ members = ["plugins/*"]
 vpipe-classify = { workspace = true }
 vpipe-detect = { workspace = true }
 vpipe-ocr = { workspace = true }
+vpipe-reid = { workspace = true }
 vpipe-track = { workspace = true }
 
 [tool.maturin]

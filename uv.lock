@@ -14,6 +14,7 @@ members = [
     "vpipe-classify",
     "vpipe-detect",
     "vpipe-ocr",
+    "vpipe-reid",
     "vpipe-track",
 ]
 
@@ -790,6 +791,7 @@ dev = [
     { name = "vpipe-classify" },
     { name = "vpipe-detect" },
     { name = "vpipe-ocr" },
+    { name = "vpipe-reid" },
     { name = "vpipe-track" },
 ]
 
@@ -813,6 +815,7 @@ dev = [
     { name = "vpipe-classify", editable = "plugins/vpipe-classify" },
     { name = "vpipe-detect", editable = "plugins/vpipe-detect" },
     { name = "vpipe-ocr", editable = "plugins/vpipe-ocr" },
+    { name = "vpipe-reid", editable = "plugins/vpipe-reid" },
     { name = "vpipe-track", editable = "plugins/vpipe-track" },
 ]
 
@@ -862,6 +865,25 @@ dev = [
 name = "vpipe-ocr"
 version = "0.1.0"
 source = { editable = "plugins/vpipe-ocr" }
+dependencies = [
+    { name = "vpipe" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "vpipe", editable = "." }]
+
+[package.metadata.requires-dev]
+dev = [{ name = "pytest", specifier = ">=8.0" }]
+
+[[package]]
+name = "vpipe-reid"
+version = "0.1.0"
+source = { editable = "plugins/vpipe-reid" }
 dependencies = [
     { name = "vpipe" },
 ]
