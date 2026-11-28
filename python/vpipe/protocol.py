@@ -128,6 +128,9 @@ def check_line(meta: dict[str, Any]) -> None:
         raise ProtocolError("memory.shm_name is missing or not a string")
     if not _is_uint(memory.get("slot_id")):
         raise ProtocolError("memory.slot_id is missing or not an unsigned integer")
+    # The frame the slot must hold (PyShmArena.check_frame), counted by the source
+    if "frame_id" in meta and not _is_uint(meta["frame_id"]):
+        raise ProtocolError("frame_id is not an unsigned integer")
     shape = memory.get("shape")
     if not (
         isinstance(shape, list)

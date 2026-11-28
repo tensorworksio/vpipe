@@ -7,9 +7,11 @@ use std::process::ExitCode;
 use vpipe_cli::pipe::{exit_for_closed_stdout, watch_stdout};
 use vpipe_cli::protocol::SlotRef;
 
-/// Releases the slot described by a line's `memory` object
-fn release(arenas: &mut HashMap<String, ShmArena>, mem: &Value) -> Result<()> {
-    let SlotRef { shm_name, slot_id } = SlotRef::from_memory(mem)?;
+/// Releases the slot of a line
+fn release(arenas: &mut HashMap<String, ShmArena>, meta: &Value) -> Result<()> {
+    let SlotRef {
+        shm_name, slot_id, ..
+    } = SlotRef::from_line(meta)?;
 
     // Opens each arena once; a failed open isn't cached, so a later line can retry
     let arena = match arenas.entry(shm_name) {
@@ -29,8 +31,8 @@ fn process_line(arenas: &mut HashMap<String, ShmArena>, line: &[u8]) -> Result<(
     if !meta.is_object() {
         bail!("not a JSON object");
     }
-    if let Some(mem) = meta.get("memory") {
-        release(arenas, mem)?;
+    if meta.get("memory").is_some() {
+        release(arenas, &meta)?;
     }
     Ok(())
 }

@@ -21,13 +21,33 @@ const PIXEL_FORMAT: [(&str, &str); 4] = [
 pub struct SlotRef {
     pub shm_name: String,
     pub slot_id: usize,
+    /// The line's `frame_id`, which the slot header must hold too
+    /// (`ShmArena::check_frame`). A line without one isn't checked.
+    pub frame_id: Option<u64>,
 }
 
 impl SlotRef {
-    /// Reads a line's `memory` object. Only these two fields are read, so the slot of
-    /// a line whose frame can't be read (another version, a bad shape) can still be
-    /// released.
-    pub fn from_memory(memory: &Value) -> Result<Self> {
+    /// Reads a line's slot: `memory.shm_name`, `memory.slot_id` and `frame_id`. Only
+    /// these fields are read, so the slot of a line whose frame can't be read (another
+    /// version, a bad shape) can still be released.
+    pub fn from_line(meta: &Value) -> Result<Self> {
+        let memory = meta
+            .get("memory")
+            .filter(|memory| memory.is_object())
+            .context("memory is missing or not an object")?;
+        let (shm_name, slot_id) = Self::from_memory(memory)?;
+        let frame_id = match meta.get("frame_id") {
+            None => None,
+            Some(id) => Some(id.as_u64().context("frame_id is not an unsigned integer")?),
+        };
+        Ok(Self {
+            shm_name,
+            slot_id,
+            frame_id,
+        })
+    }
+
+    fn from_memory(memory: &Value) -> Result<(String, usize)> {
         let shm_name = memory
             .get("shm_name")
             .and_then(Value::as_str)
@@ -37,10 +57,7 @@ impl SlotRef {
             .and_then(Value::as_u64)
             .and_then(|id| usize::try_from(id).ok())
             .context("memory.slot_id is missing or not an unsigned integer")?;
-        Ok(Self {
-            shm_name: shm_name.to_string(),
-            slot_id,
-        })
+        Ok((shm_name.to_string(), slot_id))
     }
 }
 
@@ -66,11 +83,8 @@ impl Memory {
                 "vpipe_version {version} is not supported (this build speaks {VPIPE_VERSION})"
             );
         }
-        let memory = meta
-            .get("memory")
-            .filter(|memory| memory.is_object())
-            .context("memory is missing or not an object")?;
-        let slot = SlotRef::from_memory(memory)?;
+        let slot = SlotRef::from_line(meta)?;
+        let memory = &meta["memory"];
 
         let shape_value = memory.get("shape").unwrap_or(&Value::Null);
         let shape = shape_value
@@ -240,6 +254,7 @@ mod tests {
             assert_eq!(json!(memory.slot.slot_id), line["memory"]["slot_id"]);
             assert_eq!(json!(memory.shape), line["memory"]["shape"]);
             assert_eq!(memory.pts_ns, line["pts_ns"].as_u64());
+            assert_eq!(memory.slot.frame_id, line["frame_id"].as_u64());
         }
     }
 
@@ -257,21 +272,25 @@ mod tests {
     fn a_slot_is_found_even_when_its_frame_cant_be_read() {
         let line = json!({
             "vpipe_version": "0.9",
+            "frame_id": 7,
             "memory": {"shm_name": "/a", "slot_id": 3, "shape": "?", "dtype": "f16"},
         });
         assert!(Memory::from_line(&line).is_err());
         assert_eq!(
-            SlotRef::from_memory(&line["memory"]).unwrap(),
+            SlotRef::from_line(&line).unwrap(),
             SlotRef {
                 shm_name: "/a".to_string(),
-                slot_id: 3
+                slot_id: 3,
+                frame_id: Some(7),
             }
         );
-        let error = SlotRef::from_memory(&json!({"shm_name": "/a"})).unwrap_err();
+        let error = SlotRef::from_line(&json!({"memory": {"shm_name": "/a"}})).unwrap_err();
         assert_eq!(
             error.to_string(),
             "memory.slot_id is missing or not an unsigned integer"
         );
+        let unchecked = json!({"memory": {"shm_name": "/a", "slot_id": 3}});
+        assert_eq!(SlotRef::from_line(&unchecked).unwrap().frame_id, None);
     }
 
     #[test]
