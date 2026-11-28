@@ -16,7 +16,7 @@ use vpipe_cli::pipe::{exit_for_closed_stdout, watch_stdout};
 #[derive(Parser, Debug)]
 #[command(
     name = "vpipe-probe",
-    version,
+    version = vpipe_cli::long_version(),
     about = "Pass JSONL lines through unchanged and report the frame rate, latency, \
              dropped frames and pool occupancy on stderr"
 )]

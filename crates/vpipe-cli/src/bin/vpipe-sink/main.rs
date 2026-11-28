@@ -1,4 +1,5 @@
 use anyhow::{bail, Context, Result};
+use clap::Parser;
 use libvpipe_shm::ShmArena;
 use serde_json::Value;
 use std::collections::hash_map::{Entry, HashMap};
@@ -76,7 +77,16 @@ fn closed_stdout() -> ! {
     exit_for_closed_stdout(|| eprintln!("vpipe-sink: stdout closed by the next stage, stopping"))
 }
 
+#[derive(Parser, Debug)]
+#[command(
+    name = "vpipe-sink",
+    version = vpipe_cli::long_version(),
+    about = "End a pipeline: release each line's slot, then print the line unchanged"
+)]
+struct Args {}
+
 fn main() -> ExitCode {
+    Args::parse();
     // The next stage exited, found by the watch, even while no line comes (the lines
     // left in stdin hold their slots, and the stages before may be waiting for them),
     // or by a failed write

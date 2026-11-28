@@ -23,7 +23,7 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Image Recognition",
 ]
 dependencies = [
-    "vpipe",
+    "vpipe>=0.1.0,<0.2",
     # linear_sum_assignment (1.11: the first with Python 3.12 wheels)
     "scipy>=1.11",
 ]

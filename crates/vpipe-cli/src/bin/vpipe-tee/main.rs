@@ -21,7 +21,7 @@ const CHECK_EVERY_MS: libc::c_int = 50;
 #[derive(Parser, Debug)]
 #[command(
     name = "vpipe-tee",
-    version,
+    version = vpipe_cli::long_version(),
     about = "Copy each JSONL line to stdout and to every FILE, like tee, and give each \
              copy its own reference to the frame's slot: end each branch with vpipe-sink"
 )]

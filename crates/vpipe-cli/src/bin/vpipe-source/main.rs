@@ -82,7 +82,7 @@ fn interrupted(status: ExitStatus) -> bool {
 #[derive(Parser, Debug)]
 #[command(
     name = "vpipe-source",
-    version,
+    version = vpipe_cli::long_version(),
     about = "Decode a video into shared memory and print one JSON line per frame"
 )]
 struct Args {
