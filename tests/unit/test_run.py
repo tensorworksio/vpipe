@@ -31,7 +31,7 @@ MeanPlugin().run()
 
 
 def test_run_enriches_jsonl_and_keeps_stdout_clean(arena: Arena) -> None:
-    slots = [acquire(arena, 10), acquire(arena, 20)]
+    slots = [acquire(arena, 10, 0), acquire(arena, 20, 1)]
     lines = [
         {"frame_id": i, "memory": arena.memory(slot_id), "custom": {"kept": True}}
         for i, slot_id in enumerate(slots)
@@ -106,7 +106,7 @@ DarkFrameFilter().run()
 
 def test_returning_none_drops_the_frame_and_releases_its_slot(arena: Arena) -> None:
     fills = [200, 10, 255, 0]
-    slots = [acquire(arena, fill) for fill in fills]
+    slots = [acquire(arena, fill, i) for i, fill in enumerate(fills)]
     lines = [{"frame_id": i, "memory": arena.memory(s)} for i, s in enumerate(slots)]
 
     result = subprocess.run(

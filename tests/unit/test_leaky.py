@@ -51,7 +51,10 @@ def _run_with_a_backlog(
 def _frames(arena: Arena, count: int, leaky: str | None) -> list[dict[str, object]]:
     lines: list[dict[str, object]] = []
     for frame_id in range(count):
-        line = {"frame_id": frame_id, "memory": arena.memory(acquire(arena, 0))}
+        line = {
+            "frame_id": frame_id,
+            "memory": arena.memory(acquire(arena, 0, frame_id)),
+        }
         if leaky is not None:
             line["leaky"] = leaky
         lines.append(line)

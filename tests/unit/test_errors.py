@@ -37,7 +37,7 @@ def _run_failing_plugin(
 
 def _bad_lines(arena: Arena) -> tuple[list[int], bytes]:
     """Five lines, of which only the first and the last are valid."""
-    slots = [acquire(arena, 0) for _ in range(4)]
+    slots = [acquire(arena, 0, frame_id) for frame_id in (0, 1, 2, 4)]
     lines = [
         orjson.dumps({"frame_id": 0, "memory": arena.memory(slots[0])}),
         # process_frame raises on frame 1
@@ -86,7 +86,7 @@ def test_on_error_pass_forwards_failed_lines_with_their_error(arena: Arena) -> N
 def test_on_error_pass_appends_to_existing_errors(arena: Arena) -> None:
     line = {
         "frame_id": 1,
-        "memory": arena.memory(acquire(arena, 0)),
+        "memory": arena.memory(acquire(arena, 0, 1)),
         "errors": [{"stage": "Earlier", "error": "ValueError: x"}],
     }
     result = _run_failing_plugin("pass", orjson.dumps(line) + b"\n")

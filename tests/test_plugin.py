@@ -1,4 +1,4 @@
-"""A VPipePlugin between a source and a sink: pixels, several sources, stale frames
+"""A VPipePlugin between a source and a sink: pixels, several sources, older frames
 skipped (leaky downstream), and failures."""
 
 import re
@@ -98,7 +98,7 @@ def test_leaky_downstream_keeps_a_slow_plugin_on_fresh_frames(
     queued_ms, fresh_ms = float(queued.group(3)), float(fresh.group(3))
     assert queued_ms > 500, queued_ms
     assert fresh_ms < 300, fresh_ms
-    # The plugin skipped the stale frames itself: they reached the first
+    # The plugin skipped the older frames itself: they reached the first
     # vpipe-probe, and count as dropped at the second one
     assert int(fresh.group(2)) > int(at_src.group(2))
     assert "frame(s) skipped for newer ones (leaky downstream)" in plugin_stderr

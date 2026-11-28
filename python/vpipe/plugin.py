@@ -15,7 +15,7 @@ import numpy as np
 import numpy.typing as npt
 import orjson
 
-from ._core import PyShmArena
+from ._core import PyShmArena, StaleFrameError
 from .args import UsageError
 from .protocol import ProtocolError, check_line
 
@@ -124,9 +124,11 @@ class VPipePlugin:
 
     Override one of two methods:
     - `process_frame(frame, meta)` to read the pixels. The SDK maps each arena
-      once, gives a read-only view of each frame, skips the stale frames of a leaky
-      downstream source, and releases the slots of the lines it drops. The plugin
-      goes before vpipe-sink, while the slots are held.
+      once, gives a read-only view of each frame, skips the older frames of a leaky
+      downstream source, and releases the slots of the lines it drops. It refuses a
+      line whose slot was released and refilled (`StaleFrameError`), before and
+      after `process_frame`. The plugin goes before vpipe-sink, while the slots are
+      held.
     - `process_meta(meta)` to read only the JSON of the frames being processed,
       before vpipe-sink (a tracker). The SDK maps nothing and releases nothing, and
       the plugin takes any line, with or without `memory`. It can't drop a line:
@@ -256,7 +258,8 @@ class VPipePlugin:
             self._arenas[shm_name] = PyShmArena.open(shm_name)
         return self._arenas[shm_name]
 
-    def _get_zero_copy_array(self, mem_info: dict[str, Any]) -> Frame:
+    def _get_zero_copy_array(self, meta: Meta) -> Frame:
+        mem_info = meta["memory"]
         shm_name = mem_info["shm_name"]
         h, w, c = mem_info["shape"]
         frame_bytes = h * w * c
@@ -267,11 +270,18 @@ class VPipePlugin:
                 f"shape {[h, w, c]} needs {frame_bytes} bytes, "
                 f"but the slots of {shm_name} hold {arena.frame_bytes}"
             )
+        self._check_frame(_slot_of(meta))
         # Read-only view straight on the slot (zero copy). The buffer keeps the arena
         # mapped for as long as the view exists, and NumPy refuses writes to it.
         buf = arena.slot_buffer(mem_info["slot_id"])
         frame: Frame = np.frombuffer(buf, dtype=np.uint8).reshape(h, w, c)
         return frame
+
+    def _check_frame(self, slot: "_Slot") -> None:
+        """Raises StaleFrameError unless the slot still holds the line's frame. A
+        line without `frame_id` isn't checked."""
+        if slot.frame_id is not None:
+            self._arena(slot.shm_name).check_frame(slot.slot_id, slot.frame_id)
 
     def process_frame(self, frame: Frame, meta: Meta) -> Meta | None:
         """Override in your plugins that read the pixels (e.g. YOLO, Re-ID, OCR).
@@ -398,8 +408,8 @@ class VPipePlugin:
                     return
                 continue
             if reads_frames:
-                # Without the frames, a stale line costs nothing to pass on
-                self._skip_stale(waiting)
+                # Without the frames, an older line costs nothing to pass on
+                self._skip_older(waiting)
 
             if batches:
                 for meta in self._process_batch(_one_per_arena(waiting)):
@@ -440,7 +450,7 @@ class VPipePlugin:
             self._log("finish failed")
             traceback.print_exception(error, file=sys.stderr)
 
-    def _skip_stale(self, waiting: "deque[_Waiting]") -> None:
+    def _skip_older(self, waiting: "deque[_Waiting]") -> None:
         """Leaky downstream: skips the waiting frames of an arena that has a newer
         frame waiting too, and releases their slots, so the plugin works on the
         freshest frame. The lines of other arenas, or other modes, stay in order."""
@@ -455,7 +465,7 @@ class VPipePlugin:
                 kept.append(line)
             else:
                 self._skipped_lines += 1
-                self._release(line.line_no, orjson.loads(line.raw)["memory"])
+                self._release(line.line_no, orjson.loads(line.raw))
         waiting.clear()
         waiting.extend(kept)
 
@@ -469,10 +479,14 @@ class VPipePlugin:
             if _reads_meta(type(self)):
                 return _checked_metas(self.process_meta(meta))
             check_line(meta)
-            frame_view = self._get_zero_copy_array(meta["memory"])
+            slot = _slot_of(meta)
+            frame_view = self._get_zero_copy_array(meta)
 
             # Runs the plugin logic (read-only access to frame_view)
             updated_meta = self.process_frame(frame_view, meta)
+            if updated_meta is not None:
+                # The frame may have been refilled while the plugin read it
+                self._check_frame(slot)
         except BrokenPipeError:
             # emit() found the next stage gone
             raise
@@ -483,7 +497,7 @@ class VPipePlugin:
             return [] if failed is None else [failed]
 
         if updated_meta is None:
-            self._release(line_no, meta["memory"])
+            self._release(line_no, meta)
             return []
         return [updated_meta]
 
@@ -493,13 +507,15 @@ class VPipePlugin:
         own, and the others go through process_frames together."""
         results: list[Meta | None] = [None] * len(lines)
         ready: list[tuple[int, Frame, Meta]] = []
+        slots: list[_Slot] = []
         for index, line in enumerate(lines):
             try:
                 meta = orjson.loads(line.raw)
                 if not isinstance(meta, dict):
                     raise ProtocolError("not a JSON object")
                 check_line(meta)
-                ready.append((index, self._get_zero_copy_array(meta["memory"]), meta))
+                ready.append((index, self._get_zero_copy_array(meta), meta))
+                slots.append(_slot_of(meta))
             except Exception as error:
                 if self.on_error == "raise":
                     raise
@@ -524,9 +540,18 @@ class VPipePlugin:
                 line = lines[index]
                 results[index] = self._on_failure(line.line_no, line.raw, error)
             return results
-        for (index, _, meta), updated_meta in zip(ready, updated):
+        for (index, _, meta), slot, updated_meta in zip(ready, slots, updated):
+            line = lines[index]
             if updated_meta is None:
-                self._release(lines[index].line_no, meta["memory"])
+                self._release(line.line_no, meta)
+                continue
+            try:
+                # The frame may have been refilled while the plugin read it
+                self._check_frame(slot)
+            except StaleFrameError as error:
+                if self.on_error == "raise":
+                    raise
+                updated_meta = self._on_failure(line.line_no, line.raw, error)
             results[index] = updated_meta
         return results
 
@@ -535,7 +560,7 @@ class VPipePlugin:
     ) -> Meta | None:
         self._failed_lines += 1
         message = f"{type(error).__name__}: {error}"
-        if isinstance(error, (orjson.JSONDecodeError, ProtocolError)):
+        if isinstance(error, (orjson.JSONDecodeError, ProtocolError, StaleFrameError)):
             # A bad input line: the traceback would only point at the SDK
             self._log(f"line {line_no}: {message}")
         else:
@@ -559,7 +584,9 @@ class VPipePlugin:
             return None
 
         if self.on_error == "drop":
-            self._release(line_no, meta.get("memory"))
+            # A stale line holds no reference to its slot: nothing to release
+            if not isinstance(error, StaleFrameError):
+                self._release(line_no, meta)
             return None
         errors = meta.setdefault("errors", [])
         if not isinstance(errors, list):
@@ -567,10 +594,17 @@ class VPipePlugin:
         errors.append({"stage": type(self).__name__, "error": message})
         return meta
 
-    def _release(self, line_no: int, memory: Any) -> None:
-        """Releases the slot of a dropped line, which no later stage will see."""
+    def _release(self, line_no: int, meta: Meta) -> None:
+        """Releases the slot of a dropped line, which no later stage will see,
+        unless the slot no longer holds the line's frame: the line then holds no
+        reference, and releasing would take one from the frame that refilled it."""
         try:
-            self._arena(memory["shm_name"]).release_slot(memory["slot_id"])
+            slot = _slot_of(meta)
+            self._check_frame(slot)
+            self._arena(slot.shm_name).release_slot(slot.slot_id)
+        except StaleFrameError as error:
+            self._failed_lines += 1
+            self._log(f"line {line_no}: {error}; its slot isn't released")
         except Exception as error:
             self._log(f"line {line_no}: could not release the slot: {error}")
 
@@ -604,6 +638,21 @@ def _checked_metas(meta: object) -> list[Meta]:
         f"on, not {type(meta).__name__}: a plugin that reads only the JSON can't "
         "drop a line"
     )
+
+
+class _Slot(NamedTuple):
+    """The slot of a line, and the frame it must hold."""
+
+    shm_name: str
+    slot_id: int
+    frame_id: int | None
+
+
+def _slot_of(meta: Meta) -> _Slot:
+    """The slot of a line. Read before the plugin gets the line, which it may
+    change."""
+    memory = meta["memory"]
+    return _Slot(memory["shm_name"], memory["slot_id"], meta.get("frame_id"))
 
 
 class _Waiting(NamedTuple):

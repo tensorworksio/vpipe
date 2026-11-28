@@ -49,6 +49,11 @@ class Arena:
             "shape": list(SHAPE),
         }
 
+    def line(self, slot_id: int, **fields: object) -> dict[str, Any]:
+        """A JSONL line pointing at `slot_id`, with `fields`. Without a `frame_id`,
+        the SDK doesn't check it against the slot header."""
+        return {"memory": self.memory(slot_id), **fields}
+
 
 @pytest.fixture
 def shm_name() -> Iterator[str]:
@@ -63,11 +68,14 @@ def arena(shm_name: str) -> Arena:
     return Arena(shm_name, PyShmArena.create(shm_name, NUM_SLOTS, FRAME_BYTES))
 
 
-def acquire(arena: Arena, fill: int) -> int:
-    """Claims a slot and fills its pixels with `fill`, like a source would."""
+def acquire(arena: Arena, fill: int, frame_id: int = 0) -> int:
+    """Claims a slot, fills its pixels with `fill` and writes `frame_id` in its
+    header, like a source would: a line of that slot must have this `frame_id`."""
     slot_id = arena.arena.acquire_free_slot(0)
     assert slot_id is not None
     ctypes.memset(arena.arena.slot_ptr_addr(slot_id), fill, FRAME_BYTES)
+    h, w, c = SHAPE
+    arena.arena.write_frame_meta(slot_id, w, h, c, frame_id, time.time_ns())
     return slot_id
 
 
