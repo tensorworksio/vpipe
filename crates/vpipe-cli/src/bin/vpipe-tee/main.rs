@@ -85,9 +85,13 @@ fn retain(arenas: &mut Arenas, line: &[u8], extra: u32) -> Result<Option<SlotRef
         return Ok(None);
     }
     let slot = SlotRef::from_line(&meta)?;
-    arenas
-        .get(&slot.shm_name)?
-        .retain_slot(slot.slot_id, extra)?;
+    let arena = arenas.get(&slot.shm_name)?;
+    // A slot refilled since the line holds another frame: the line holds no
+    // reference to share, and retaining would add some to the other frame
+    if let Some(frame_id) = slot.frame_id {
+        arena.check_frame(slot.slot_id, frame_id)?;
+    }
+    arena.retain_slot(slot.slot_id, extra)?;
     Ok(Some(slot))
 }
 

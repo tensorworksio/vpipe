@@ -7,10 +7,13 @@ use std::process::ExitCode;
 use vpipe_cli::pipe::{exit_for_closed_stdout, watch_stdout};
 use vpipe_cli::protocol::SlotRef;
 
-/// Releases the slot of a line
+/// Releases the slot of a line, unless the slot was refilled since: the line then
+/// holds no reference, and releasing would take one from the frame that refilled it
 fn release(arenas: &mut HashMap<String, ShmArena>, meta: &Value) -> Result<()> {
     let SlotRef {
-        shm_name, slot_id, ..
+        shm_name,
+        slot_id,
+        frame_id,
     } = SlotRef::from_line(meta)?;
 
     // Opens each arena once; a failed open isn't cached, so a later line can retry
@@ -21,6 +24,9 @@ fn release(arenas: &mut HashMap<String, ShmArena>, meta: &Value) -> Result<()> {
             e.insert(arena)
         }
     };
+    if let Some(frame_id) = frame_id {
+        arena.check_frame(slot_id, frame_id)?;
+    }
     // Atomically decrements ref_count in the shared arena
     arena.release_slot(slot_id)?;
     Ok(())

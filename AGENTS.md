@@ -44,6 +44,7 @@ This file defines the architecture rules, tooling, formatting, typing and testin
 - Each reference is released **exactly once**. `retain_slot` and `release_slot` calls must balance across the whole pipeline.
 - Only the source acquires, only `vpipe-tee` retains, and only `vpipe-sink` releases.
 - A stage that drops a line before the sink must release that line's slot itself.
+- A line whose `frame_id` differs from its slot header's holds no reference: the slot was refilled. Stages check it with `check_frame` before reading, releasing or retaining, and never release or retain that slot.
 
 ### 2.4 Single source of truth
 

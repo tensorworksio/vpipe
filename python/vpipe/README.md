@@ -84,7 +84,7 @@ vpipe-source --video street.mp4 | vpipe-detect --onnx yolo26n.onnx | vpipe-class
 | **holding lines** | A plugin that needs the next lines before it can finish this one, such as a tracker that takes one frame of every source in the order of their times, returns a **list** of the lines to pass on now: `[]` holds `meta`, and a later call returns it in its list. It must pass on every line it holds, by `finish()` at the latest (with `emit`): before `vpipe-sink`, a held line holds its slot too, and its source waits for free slots. |
 | **`emit(meta)`** | Writes a line of the plugin's own, at once: a summary, a result that arrives late. It works from any thread while `run()` runs, for a worker that answers later. Called from `process_meta`, the line comes before the one being processed. Plugins that override `process_frame` have it too. |
 | **`finish()`** | Called at the end of the input, after the last line, while `emit` still works: write a summary, wait for a worker. If it raises, the plugin exits with status 1. Plugins that override `process_frame` have it too. |
-| **stale frames** | Not skipped: without the pixels, a stale line costs nothing to pass on. |
+| **older frames** | Not skipped: without the pixels, an older line costs nothing to pass on. |
 
 A plugin overrides one of the two methods: overriding both raises `TypeError` when the class is defined. Like any plugin, it is a project of its own: [`vpipe-track`](../../plugins/vpipe-track/README.md) is one.
 
@@ -330,7 +330,7 @@ So the SDK calls `check_frame` (see [`libvpipe-shm`](../../crates/libvpipe-shm/R
 Plugin: line 12: StaleFrameError: Slot 2 of /vpipe_cam1 holds frame #57, not #3: the slot was released and refilled
 ```
 
-The results of `process_frame` on that frame are dropped, and `on_error` applies as for any failure. But the SDK never releases the slot of a stale line, even with `"drop"`: that would take a reference away from the frame that refilled it. A line without `frame_id` isn't checked.
+The results of `process_frame` on that frame are dropped, and `on_error` applies as for any failure. But the SDK never releases the slot of a stale line, even with `"drop"`: that would take a reference away from the frame that refilled it. `vpipe-sink` and `vpipe-tee` follow the same rule. A line without `frame_id` isn't checked.
 
 ### Stopping
 

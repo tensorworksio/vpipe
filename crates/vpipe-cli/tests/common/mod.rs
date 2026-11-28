@@ -1,5 +1,6 @@
 //! Helpers shared by the end-to-end tests of the CLI binaries.
 
+use libvpipe_shm::{FrameMeta, ShmArena};
 use std::io::Read;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
@@ -22,6 +23,33 @@ impl Drop for ShmGuard {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(self.path());
     }
+}
+
+/// Claims a slot and writes its header like the source does, with its slot id as its
+/// `frame_id`: the lines that these tests build for a slot carry that id
+#[allow(dead_code)] // see wait_at_most
+pub fn acquire(arena: &ShmArena) -> usize {
+    let slot_id = arena.acquire_free_slot(0).expect("every slot is busy");
+    write_frame_id(arena, slot_id, slot_id as u64);
+    slot_id
+}
+
+/// Writes `frame_id` in the header of an acquired slot, as the source does when it
+/// fills the slot with a new frame
+#[allow(dead_code)] // see wait_at_most
+pub fn write_frame_id(arena: &ShmArena, slot_id: usize, frame_id: u64) {
+    let timestamp_ns = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos() as u64;
+    let meta = FrameMeta {
+        width: arena.frame_bytes() as u32,
+        height: 1,
+        channels: 1,
+        frame_id,
+        timestamp_ns,
+    };
+    arena.write_frame_meta(slot_id, &meta).unwrap();
 }
 
 /// Waits for `child` to exit, for at most `timeout`: a stage that hangs fails its test,
