@@ -10,7 +10,6 @@ detection.
 """
 
 import argparse
-import sys
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -20,7 +19,6 @@ import numpy.typing as npt
 from tinygrad.device import Device
 from tinygrad.dtype import dtypes
 from tinygrad.engine.jit import TinyJit
-from tinygrad.helpers import DEBUG, Context
 from tinygrad.nn.onnx import OnnxRunner
 from tinygrad.tensor import Tensor
 
@@ -36,7 +34,7 @@ from vpipe import (
     models_dir,
 )
 from vpipe.args import attribute_name, name_list, per_channel, positive_int
-from vpipe.tensor_bridge import InputSpec, batch_sizes, crop_batch
+from vpipe.tensor_bridge import InputSpec, batch_sizes, crop_batch, warming_up
 
 # A float input's pixels by default: in [0, 1], as Ultralytics' classifiers take them
 MEAN = (0.0, 0.0, 0.0)
@@ -277,7 +275,7 @@ class ClassifyPlugin(VPipePlugin):
         self.attribute = attribute
         self.regions = list(regions)
         start = time.monotonic()
-        with Context(DEBUG=self._warmup_debug()):  # type: ignore[no-untyped-call]
+        with warming_up():
             self.model.warmup()
         spec = self.model.input
         height, width = spec.size
@@ -288,12 +286,6 @@ class ClassifyPlugin(VPipePlugin):
             f"batches of {', '.join(map(str, self.model.batch_sizes))}, on "
             f"{Device.DEFAULT}, ready in {time.monotonic() - start:.1f}s"
         )
-
-    @staticmethod
-    def _warmup_debug() -> int:
-        """Tinygrad's DEBUG level for the warm-up: its progress, on a terminal only
-        (see vpipe-detect)."""
-        return max(DEBUG.value, 1) if sys.stderr.isatty() else DEBUG.value
 
     @classmethod
     def add_arguments(cls, parser: argparse.ArgumentParser) -> None:

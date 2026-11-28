@@ -6,8 +6,9 @@ without a copy, as a tensor in host memory that the model's TinyJit function mov
 to the device. There, `crop`, `to_nchw` and `letterbox` prepare model inputs.
 `crop_batch` is for models that only look at small parts of a frame (OCR, Re-ID,
 classifiers): it resizes them on the host, so that only they are copied to the
-device. `InputSpec` reads what such a model's input looks like, and `batch_sizes`
-the batches to compile it for.
+device. `InputSpec` reads what such a model's input looks like, `batch_sizes`
+the batches to compile it for, and `warming_up` shows the progress of its first
+runs.
 
 Why the copy belongs inside TinyJit: realizing a tensor outside of a JIT makes
 Tinygrad look through every live tensor first, which takes milliseconds once a
@@ -15,15 +16,18 @@ model is loaded (12 ms for a 1080p frame next to a YOLO detector, RTX 2070), whi
 TinyJit replays the copy with the model's kernels, without scheduling anything.
 """
 
+import contextlib
 import ctypes
 import math
-from collections.abc import Sequence
+import sys
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
 import numpy as np
 import numpy.typing as npt
 from tinygrad.dtype import DType, dtypes
+from tinygrad.helpers import DEBUG, Context
 from tinygrad.tensor import Tensor
 
 from .plugin import Frame
@@ -295,3 +299,19 @@ def batch_sizes(fixed: int | None, most: int) -> list[int]:
     if sizes[-1] != most:
         sizes.append(most)
     return sizes
+
+
+@contextlib.contextmanager
+def warming_up() -> Iterator[None]:
+    """Shows Tinygrad's progress while a model compiles: wrap a plugin's warm-up in
+    it, `with warming_up(): self.model.warmup()`.
+
+    At DEBUG >= 1, Tinygrad shows its progress while it compiles a model (the
+    kernels it schedules, a "compiling" bar), which otherwise looks stuck for half
+    a minute. It is turned on for the warm-up only, since it then prints on every
+    frame, and only on a terminal, where the bar can redraw itself: a log file
+    would fill up with its redraws.
+    """
+    level = max(DEBUG.value, 1) if sys.stderr.isatty() else DEBUG.value
+    with Context(DEBUG=level):  # type: ignore[no-untyped-call]
+        yield
