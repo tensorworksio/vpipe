@@ -417,7 +417,7 @@ class DetectPlugin(VPipePlugin):
         )
         parser.add_argument(
             "--conf",
-            type=float,
+            type=_fraction,
             default=0.25,
             help="minimum score of a detection (default: %(default)s)",
         )

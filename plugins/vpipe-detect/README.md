@@ -29,7 +29,7 @@ YOLO26n on a 1280×720 photo of two people:
 | :--- | :--- | :--- |
 | `--onnx PATH` | required | The model: a path, or a file name in the [models folder](#models) (`--onnx yolo26n.onnx`) |
 | `--labels FILE` | the model's | Class names, one per line, in the order of the model's classes: a path, or a file name in the [models folder](#models). For a model that has none in its file, or to rename its classes |
-| `--conf C` | 0.25 | Minimum score of a detection |
+| `--conf C` | 0.25 | Minimum score of a detection, between 0 and 1 |
 | `--classes A,B` | all | Classes to keep, by name (`person,car`) or number (`0,2`). An unknown name is an error that lists the model's classes |
 | `--iou F` | 0.7 | NMS of a raw head: a box that overlaps a better one of its class by more than this intersection over union is dropped. Ultralytics uses the same default |
 | `--max-det N` | 300 | Most detections kept per frame, best first |
