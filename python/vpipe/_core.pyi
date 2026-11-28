@@ -2,6 +2,11 @@ from pathlib import Path
 from typing import Final, Optional
 
 VPIPE_VERSION: Final[str]
+# frame_id of a slot that holds no frame yet: acquired, its pixels being written
+NO_FRAME: Final[int]
+
+class StaleFrameError(RuntimeError):
+    """A slot no longer holds the frame of a line: it was released and refilled."""
 
 def shm_dir() -> Path: ...
 def shm_path(name: str) -> Path: ...
@@ -33,6 +38,7 @@ class PyShmArena:
         timestamp_ns: int,
     ) -> None: ...
     def frame_meta(self, slot_id: int) -> "PyFrameMeta": ...
+    def check_frame(self, slot_id: int, frame_id: int) -> None: ...
     def release_slot(self, slot_id: int) -> int: ...
 
 class PySlotBuffer:
