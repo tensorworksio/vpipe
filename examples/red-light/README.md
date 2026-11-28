@@ -23,7 +23,7 @@ flowchart LR
 
 ## Run it
 
-It needs the `vpipe-*` tools and the official plugins (`./install.sh --plugins`, see [Install](../../README.md#install)), which bring `uv`, then `curl`, `unzip` and `jq`, and the vehicle detector `yolo26n.onnx`, which you export with Ultralytics, as in the [Quick start](../../README.md#4-detect-objects). `get-models.sh` checks that it's there, and says how to make it otherwise.
+First, set up what every example needs: see [Before you start](../README.md#before-you-start). This one also needs `unzip` and `jq`.
 
 ```bash
 ./get-models.sh                  # the light classifier, the plate models, hongkong.mp4 here, and a check of yolo26n.onnx
@@ -31,7 +31,11 @@ It needs the `vpipe-*` tools and the official plugins (`./install.sh --plugins`,
 ./red-light.sh hongkong.mp4 --out red-light.mp4 -- -c:v libx264 -pix_fmt yuv420p   # records instead
 ```
 
-The options after the input go to [`vpipe-view`](../../crates/vpipe-cli/README.md#vpipe-view). The models compile for about 30 seconds before the first frame. Then each vehicle whose plate crosses the line prints one line, 2 seconds of video later (see [The plate](#the-plate)), with the time of the crossing in the video (`at_s`), its `track_id`, the light's state on that frame, `red`, and its plate. On `hongkong.mp4`:
+The options after the input go to [`vpipe-view`](../../crates/vpipe-cli/README.md#vpipe-view). The models compile for about 30 seconds before the first frame.
+
+## What you get
+
+Each vehicle whose plate crosses the line prints one line, 2 seconds of video later (see [The plate](#the-plate)), with the time of the crossing in the video (`at_s`), its `track_id`, the light's state on that frame, `red`, and its plate. On `hongkong.mp4`:
 
 ```json
 {"at_s":8.202635476,"track_id":19,"class":"car","line":"stop","direction":"in","light":"yellow","red":false,"plate":"KT4540"}
@@ -54,7 +58,29 @@ On an RTX 2070, the whole pipeline reads `hongkong.mp4` at 28 fps, and at 44 fps
 
 `vpipe-view` draws the light's region as a detection, with its state at the end of its label (`traffic light #6 1.00 red`), each vehicle with its `track_id` and, at the end of its label, the text read in its plate (`car #38 0.70 YB6433`), and the line, in yellow: `red-light.sh` asks `events.py --draw-args stop.toml` for the [`--draw`](../../crates/vpipe-cli/README.md#vpipe-view) options of its line.
 
-## How the light is read
+## How it works
+
+The stages are generic: the example only chooses their options.
+
+| Stage | Option | Why |
+| :--- | :--- | :--- |
+| `vpipe-detect` (both) | `--conf 0.1` | `vpipe-track` uses the low-score boxes to keep following a vehicle or a plate that becomes blurred or hidden, as ByteTrack does |
+| `vpipe-detect` (vehicles) | `--classes car,truck,bus,motorcycle` | Keeps only the vehicles of YOLO26n's 80 COCO classes |
+| `vpipe-classify` | `--roi "$LIGHT:traffic light"` | Adds the light's region to each frame as a `traffic light`, and classifies it. With `--roi` and no `--on`, the vehicles aren't classified |
+| `vpipe-classify` | `--labels lamp_labels.txt` | The names of the 11 states: the model has none in its file |
+| `vpipe-classify` | `--mean 123.675,116.28,103.53 --std 58.395,57.12,57.375` | ImageNet's normalization, which the model expects and doesn't do itself |
+| `vpipe-classify` | `--attribute state` | The state goes to `attributes.state`, its probability to `attributes.state_score` |
+| `vpipe-track` | `--attach License_Plate:car,truck,bus,motorcycle` | Gives each vehicle a `track_id` (`events.py` only follows tracked objects, so each crossing counts once), and each plate the `track_id` of its vehicle, as its `parent_track_id`: `events.py` skips the plates, and `crossings.jq` gives their text to their vehicle |
+| `vpipe-ocr` | `--classes License_Plate --min-width 40` | Reads only the plates, and skips those under 40 pixels wide, which are rarely readable |
+| `vpipe-ocr` | `--alphabet 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_ --pad _` | The model's alphabet and padding, from its `cct_s_v2_global_plate_config.yaml` |
+| `vpipe-view` | `--draw` from `events.py --draw-args` | Draws the line over the frames |
+| `events.py` | `--anchor-part License_Plate` | A vehicle crosses the line when its plate does: see [The line](#the-line) |
+| `events.py` | `stop.toml` (`PLACES`) | The stop line. Each event's `context` holds the light's state on its frame |
+| `jq` | `-f crossings.jq --argjson wait 2` | One line per vehicle, on its first crossing `in`, 2 seconds of video after it, with `red` and its plate |
+
+`vpipe-classify` runs before `vpipe-track`, so the light gets a `track_id` too: it stays in its region, and crosses nothing. `jq` comes **after** `vpipe-sink`, since it drops lines: see [Building pipelines](../../crates/vpipe-cli/README.md#building-pipelines).
+
+### How the light is read
 
 The camera doesn't move, so the light is at the same place in every frame: instead of detecting it, `red-light.sh` gives its box to [`vpipe-classify --roi`](../../plugins/vpipe-classify/README.md#fixed-regions), which adds it to each frame's `detections` as a `traffic light` with a score of 1, and classifies it:
 
@@ -86,7 +112,7 @@ That light is drawn, so it is clean. On real ones, filmed:
 
 It was trained on Japanese lights, which are **horizontal**. A vertical light, common in the United States and Europe, can be misread: on a New York light, `green` read as `red,right` on 103 of 120 frames, while yellow and red read right; the same crops turned 90° counter-clockwise read `green` on every frame.
 
-## The plate
+### The plate
 
 The plates are read as in the [ALPR example](../alpr/README.md): a second detector boxes them (`alpr_26n.onnx`), `vpipe-track --attach` gives each one the `track_id` of the vehicle around it as its `parent_track_id`, and `vpipe-ocr` reads its text. A plate is often read on many frames, and a single frame can misread a character: car 49's plate reads `SB4212` 68 times, but also `SH4212` or `SR4212`.
 
@@ -94,7 +120,7 @@ The plates are read as in the [ALPR example](../alpr/README.md): a second detect
 
 Only the plates that have a `track_id` count: as in the ALPR example, those without one are mostly misread.
 
-## The line
+### The line
 
 [`stop.toml`](./stop.toml) holds one line, `stop`, across the road, low in the frame, in coordinates relative to the frame:
 
@@ -114,11 +140,15 @@ Drawn from left to right, its `in` side is below it, so a vehicle that comes tow
 
 A vehicle whose plate is never seen near the line isn't reported. A plate sits higher than the road, so the line goes where the plates are when the vehicles reach the stop line: on `hongkong.mp4`, moving it from 80% to 75% of the frame's height changes which vehicles cross, and when.
 
-**For another camera,** write a file of your own, with the stop line where the vehicles must stop, and pass it in `PLACES`, with the light's region in `LIGHT`:
+## Adapt it to your camera
+
+For another camera, write a file of your own, with the stop line where the vehicles must stop, and pass it in `PLACES`, with the light's region in `LIGHT`:
 
 ```bash
 LIGHT=0.40,0.10,0.43,0.22 PLACES=camera.toml ./red-light.sh /dev/video0   # a camera (0 on macOS)
 ```
+
+Measure the light's region as [How the light is read](#how-the-light-is-read) says, tight around its housing, and put the stop line where the plates are when the vehicles reach it ([The line](#the-line)).
 
 The file's format, its other keys and the event lines are those of the car counting example: see [The places file](../car-counting/README.md#the-places-file) and [The event lines](../car-counting/README.md#the-event-lines).
 
@@ -152,26 +182,6 @@ The light's changes need no `events.py`: they are in the frames' lines, which `v
 
 To publish the violations to an [MQTT](https://mqtt.org) broker, one message per line, end `red-light.sh` with `| jq -c --unbuffered 'select(.red)' | mosquitto_pub -h localhost -t vpipe/red-light -l`.
 
-## How the stages are set
-
-| Stage | Option | Why |
-| :--- | :--- | :--- |
-| `vpipe-detect` (both) | `--conf 0.1` | `vpipe-track` uses the low-score boxes to keep following a vehicle or a plate that becomes blurred or hidden, as ByteTrack does |
-| `vpipe-detect` (vehicles) | `--classes car,truck,bus,motorcycle` | Keeps only the vehicles of YOLO26n's 80 COCO classes |
-| `vpipe-classify` | `--roi "$LIGHT:traffic light"` | Adds the light's region to each frame as a `traffic light`, and classifies it. With `--roi` and no `--on`, the vehicles aren't classified |
-| `vpipe-classify` | `--labels lamp_labels.txt` | The names of the 11 states: the model has none in its file |
-| `vpipe-classify` | `--mean 123.675,116.28,103.53 --std 58.395,57.12,57.375` | ImageNet's normalization, which the model expects and doesn't do itself |
-| `vpipe-classify` | `--attribute state` | The state goes to `attributes.state`, its probability to `attributes.state_score` |
-| `vpipe-track` | `--attach License_Plate:car,truck,bus,motorcycle` | Gives each vehicle a `track_id` (`events.py` only follows tracked objects, so each crossing counts once), and each plate the `track_id` of its vehicle, as its `parent_track_id`: `events.py` skips the plates, and `crossings.jq` gives their text to their vehicle |
-| `vpipe-ocr` | `--classes License_Plate --min-width 40` | Reads only the plates, and skips those under 40 pixels wide, which are rarely readable |
-| `vpipe-ocr` | `--alphabet 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_ --pad _` | The model's alphabet and padding, from its `cct_s_v2_global_plate_config.yaml` |
-| `vpipe-view` | `--draw` from `events.py --draw-args` | Draws the line over the frames |
-| `events.py` | `--anchor-part License_Plate` | A vehicle crosses the line when its plate does: see [The line](#the-line) |
-| `events.py` | `stop.toml` (`PLACES`) | The stop line. Each event's `context` holds the light's state on its frame |
-| `jq` | `-f crossings.jq --argjson wait 2` | One line per vehicle, on its first crossing `in`, 2 seconds of video after it, with `red` and its plate |
-
-`vpipe-classify` runs before `vpipe-track`, so the light gets a `track_id` too: it stays in its region, and crosses nothing. `jq` comes **after** `vpipe-sink`, since it drops lines: see [Building pipelines](../../crates/vpipe-cli/README.md#building-pipelines).
-
 ## Limits
 
 - **One frame's state.** A crossing takes the state that the classifier read on its frame, with no smoothing over the frames before it: a misread frame gives a wrong `red`. Here, the readings were the same on every frame of a phase.
@@ -180,7 +190,7 @@ To publish the violations to an [MQTT](https://mqtt.org) broker, one message per
 - **Tracked vehicles only.** A vehicle whose track breaks while it crosses the line isn't reported: its new track starts on the other side.
 - **The light's position is fixed.** A camera that moves, or a video edited from several framings, needs the region of each framing. `hongkong.mp4`'s light is drawn at the same place on all of its shots.
 
-## Models and sample video
+## Models and data
 
 `get-models.sh` downloads them from their authors. None is part of vpipe, and each keeps its own license:
 

@@ -32,7 +32,7 @@ This README lists the official plugins, then shows how to write yours: a project
 
 `./install.sh --plugins` installs them all. Their models are ONNX files run by Tinygrad, on the device set by `DEV` (`CUDA`, `METAL`, `AMD`, `CL`, `CPU`, …). When it's unset, Tinygrad picks the best available one: Metal on macOS, a GPU or the CPU on Linux.
 
-A plugin that reads frames goes before `vpipe-sink`, while the frames are in shared memory. One that reads only the JSON, like `vpipe-track`, works there too, without the pixels. What consumes the stream after `vpipe-sink` (counting, alerts, MQTT) is `jq` or a script, not a plugin: see the [examples](../examples).
+A plugin that reads frames goes before `vpipe-sink`, while the frames are in shared memory. One that reads only the JSON, like `vpipe-track`, works there too, without the pixels. What consumes the stream after `vpipe-sink` (counting, alerts, MQTT) is `jq` or a script, not a plugin: see the [examples](../examples/README.md).
 
 ---
 

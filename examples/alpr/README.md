@@ -19,7 +19,7 @@ flowchart LR
 
 ## Run it
 
-It needs the `vpipe-*` tools and the official plugins (`./install.sh --plugins`, see [Install](../../README.md#install)), `curl` and `jq`, and the vehicle detector `yolo26n.onnx`, which you export with Ultralytics, as in the [Quick start](../../README.md#4-detect-objects). `get-models.sh` checks that it's there, and says how to make it otherwise.
+First, set up what every example needs: see [Before you start](../README.md#before-you-start). This one also needs `jq`.
 
 ```bash
 ./get-models.sh              # the plate models into ~/.local/share/vpipe/models, and paris.mp4 here
@@ -28,13 +28,33 @@ It needs the `vpipe-*` tools and the official plugins (`./install.sh --plugins`,
 ./alpr.sh paris.mp4 --out plates.mp4 -- -c:v libx264 -pix_fmt yuv420p   # records instead
 ```
 
-The options after the input go to [`vpipe-view`](../../crates/vpipe-cli/README.md#vpipe-view). The models compile for about 30 seconds before the first frame. Each frame with a vehicle whose plate was read prints one line, with the vehicle's `track_id` and the plate's text:
+The options after the input go to [`vpipe-view`](../../crates/vpipe-cli/README.md#vpipe-view). The models compile for about 30 seconds before the first frame.
+
+## What you get
+
+Each frame with a vehicle whose plate was read prints one line, with the vehicle's `track_id` and the plate's text:
 
 ```json
 {"frame_id":170,"vehicles":[{"track_id":14,"class":"car","plate":"AJ415TR","score":0.9916}]}
 ```
 
 `vpipe-view` shows the text read in each plate twice: in the plate's label (`License_Plate #15 0.69 AJ415TR`), and at the end of its vehicle's (`car #14 0.92 AJ415TR`).
+
+## How it works
+
+The stages are generic: the example only chooses their options.
+
+| Stage | Option | Why |
+| :--- | :--- | :--- |
+| `vpipe-detect` (both) | `--conf 0.1` | `vpipe-track` uses the low-score boxes to keep following a vehicle or a plate that becomes blurred, as ByteTrack does |
+| `vpipe-detect` (vehicles) | `--classes car,truck,bus,motorcycle` | Keeps only the vehicles of YOLO26n's 80 COCO classes |
+| `vpipe-track` | `--attach License_Plate:car,truck,bus,motorcycle` | Gives each plate the `track_id` of the vehicle around it, as its `parent_track_id`: `vpipe-view` shows the plate's text in the vehicle's label, and `jq` prints it with the vehicle |
+| `vpipe-ocr` | `--classes License_Plate` | Reads only the plates, not the vehicles |
+| `vpipe-ocr` | `--min-width 40` | Plates under 40 pixels wide are rarely readable, and skipping them saves time |
+| `vpipe-ocr` | `--alphabet 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_ --pad _` | The model's alphabet and padding, from `cct_s_v2_global_plate_config.yaml` |
+| `jq` | `select(.track_id != null and .parent_track_id != null ...)` | Plates without a `track_id` (low scores that extend no track, or the first frame of a track) are mostly misread: on `paris.mp4`, their median `text_score` is 0.44, against 0.82 for tracked plates. Plates without a `parent_track_id` are in no tracked vehicle |
+
+`jq` comes **after** `vpipe-sink`, since it drops lines: see [Building pipelines](../../crates/vpipe-cli/README.md#building-pipelines).
 
 ## One plate per vehicle
 
@@ -84,20 +104,6 @@ To publish each alert to an [MQTT](https://mqtt.org) broker, pipe them to Mosqui
 
 **Exact or fuzzy.** `jq` needs the exact text, and is deterministic, instant and free. But a plate is read by a model, frame after frame, and a read can be off by a character: car 14's plate also reads `AJ413TM` or `AJ15TR`, which the list above misses. Close matches, or rules in plain language ("a truck with a plate that starts with AB"), are where an LLM earns its place: feed the same lines to the command-line client of an LLM, with the rule in its prompt, after `jq` has kept one line per vehicle. Its answers are a model's, which can miss a plate or match a wrong one: keep `jq` for the rules that must not fail.
 
-## How the stages are set
-
-| Stage | Option | Why |
-| :--- | :--- | :--- |
-| `vpipe-detect` (both) | `--conf 0.1` | `vpipe-track` uses the low-score boxes to keep following a vehicle or a plate that becomes blurred, as ByteTrack does |
-| `vpipe-detect` (vehicles) | `--classes car,truck,bus,motorcycle` | Keeps only the vehicles of YOLO26n's 80 COCO classes |
-| `vpipe-track` | `--attach License_Plate:car,truck,bus,motorcycle` | Gives each plate the `track_id` of the vehicle around it, as its `parent_track_id`: `vpipe-view` shows the plate's text in the vehicle's label, and `jq` prints it with the vehicle |
-| `vpipe-ocr` | `--classes License_Plate` | Reads only the plates, not the vehicles |
-| `vpipe-ocr` | `--min-width 40` | Plates under 40 pixels wide are rarely readable, and skipping them saves time |
-| `vpipe-ocr` | `--alphabet 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_ --pad _` | The model's alphabet and padding, from `cct_s_v2_global_plate_config.yaml` |
-| `jq` | `select(.track_id != null and .parent_track_id != null ...)` | Plates without a `track_id` (low scores that extend no track, or the first frame of a track) are mostly misread: on `paris.mp4`, their median `text_score` is 0.44, against 0.82 for tracked plates. Plates without a `parent_track_id` are in no tracked vehicle |
-
-`jq` comes **after** `vpipe-sink`, since it drops lines: see [Building pipelines](../../crates/vpipe-cli/README.md#building-pipelines).
-
 ## Speed
 
 Measured on an RTX 2070 (CUDA) with `paris.mp4` (1080p), without `vpipe-view`:
@@ -125,7 +131,7 @@ JITBEAM=2 ./alpr.sh paris.mp4
 
 The first frame of a new size also searches the kernels of its letterbox, for a few seconds.
 
-## Models and sample video
+## Models and data
 
 `get-models.sh` downloads them from their authors, except the vehicle detector. They aren't part of vpipe, and keep their own licenses:
 

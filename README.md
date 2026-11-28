@@ -253,12 +253,12 @@ The binaries in Rust ([`crates/vpipe-cli`](./crates/vpipe-cli/README.md)) do the
 
 ## Examples
 
-Each example runs one use case on a public video, with a script that downloads what it needs:
+Each example runs one use case on a public video, with a script that downloads what it needs. They go from the simplest to the most involved: [`examples/`](./examples/README.md) says what each one shows, downloads and needs.
 
 | Example | What it does | Stages |
 | :--- | :--- | :--- |
-| [ALPR](./examples/alpr/README.md) | Reads the license plate of each vehicle | `vpipe-detect` twice (vehicles, then plates), `vpipe-track --attach`, `vpipe-ocr` |
 | [Car counting](./examples/car-counting/README.md) | Counts the vehicles that cross a line, in each direction | `vpipe-detect`, `vpipe-track`, `vpipe-view --draw`, then a script and `jq` after the sink |
+| [ALPR](./examples/alpr/README.md) | Reads the license plate of each vehicle | `vpipe-detect` twice (vehicles, then plates), `vpipe-track --attach`, `vpipe-ocr` |
 | [Red light](./examples/red-light/README.md) | Reports the vehicles that cross a stop line on red, with their plate | ALPR's stages, plus `vpipe-classify --roi` for the light, then a script and `jq` after the sink |
 | [Forklift tracking](./examples/forklift-tracking/README.md) | Gives each forklift and person one id across three warehouse cameras | Three sources, `vpipe-detect` twice, in batches, `vpipe-track --calibration` |
 | [People tracking](./examples/people-tracking/README.md) | Gives each of 24 people one id across four cameras, by place and by look | Four sources, `vpipe-detect`, `vpipe-reid`, `vpipe-track --calibration --reid` |
@@ -315,7 +315,7 @@ Read [`AGENTS.md`](./AGENTS.md) before changing code: it covers dependencies, fo
 | [`crates/libvpipe-shm`](./crates/libvpipe-shm/README.md) | See how the ring buffer in shared memory works: its layout, the `ref_count` of a slot, Linux and macOS |
 | [`crates/vpipe-py`](./crates/vpipe-py/README.md) | See the Rust → Python binding (`vpipe._core`) |
 
-The [examples](#examples) each have their own README.
+The [examples](./examples/README.md) each have their own README, and an index.
 
 ## License
 
