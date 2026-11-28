@@ -15,7 +15,9 @@ crate-type = ["cdylib"]
 [dependencies]
 anyhow.workspace = true
 libvpipe-shm = { path = "../libvpipe-shm" }
-pyo3 = { version = "0.30", features = ["extension-module"] }
+# abi3-py312: one wheel per platform for Python 3.12 and later (the buffer protocol
+# of PySlotBuffer is in the limited API since 3.11)
+pyo3 = { version = "0.30", features = ["extension-module", "abi3-py312"] }
 
 [build-dependencies]
 pyo3-build-config = "0.30"
