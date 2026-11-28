@@ -10,7 +10,7 @@ This crate uses [PyO3](https://pyo3.rs/) to compile [`libvpipe-shm`](../libvpipe
 
 ```mermaid
 flowchart LR
-    RS["crates/vpipe-py/src/lib.rs<br/>#[pymodule] fn _core"] -->|"uv run maturin develop"| SO["_core.cpython-3XX-*.so<br/>(cdylib)"]
+    RS["crates/vpipe-py/src/lib.rs<br/>#[pymodule] fn _core"] -->|"uv run invoke build"| SO["_core.cpython-3XX-*.so<br/>(cdylib)"]
     SO -->|"installed into"| PKG["python/vpipe/"]
     PKG -->|"from ._core import PyShmArena"| PYCODE["vpipe/__init__.py<br/>vpipe/plugin.py"]
     PYI["python/vpipe/_core.pyi<br/>(type stub)"] -.->|"types for mypy / IDE"| PYCODE
@@ -98,6 +98,5 @@ A `slot_id` outside the arena raises `IndexError`, and a negative one raises `Ov
 3. Rebuild and check:
 
 ```bash
-uv run maturin develop --release
-uv run mypy python/
+uv run invoke build typecheck    # maturin develop --release, cargo build, then mypy
 ```

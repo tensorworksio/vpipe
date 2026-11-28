@@ -44,7 +44,7 @@ flowchart LR
 - **Any Unix tool can read the stream.** It's text, so `jq`, `tee` or `mosquitto_pub` work on it like on any other.
 - **`vpipe-sink` ends every pipeline.** It frees the slot of each frame, so the source can reuse it, and prints the line.
 
-[How a pipeline works](./crates/vpipe-cli/README.md#how-a-pipeline-works) tells the whole story, with the format of the lines.
+[How a pipeline works](./crates/vpipe-cli/README.md#how-a-pipeline-works) tells the whole story, with the format of the lines, and [Words used here](./crates/vpipe-cli/README.md#words-used-here) defines each term.
 
 ---
 
