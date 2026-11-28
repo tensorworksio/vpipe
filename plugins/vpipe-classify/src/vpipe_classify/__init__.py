@@ -2,25 +2,20 @@
 image classifier run by Tinygrad.
 
 The boxes come from a detector, or from fixed regions of the frame (--roi), which
-are added as detections. They are cropped on the host and stretched to the model's input size
-(`crop_batch`): only the crops are copied to the device, where they are normalized
-and read in batches of a fixed size, compiled with TinyJit. The model outputs one
-score per class for each crop: the best class becomes an attribute of the
-detection.
+are added as detections. `CropModel` crops them on the host, stretched to the
+model's input size: only the crops are copied to the device, where they are
+normalized and read in batches of a fixed size, compiled with TinyJit. The model
+outputs one score per class for each crop: the best class becomes an attribute of
+the detection.
 """
 
 import argparse
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
 import numpy.typing as npt
-from tinygrad.device import Device
-from tinygrad.dtype import dtypes
-from tinygrad.engine.jit import TinyJit
-from tinygrad.nn.onnx import OnnxRunner
-from tinygrad.tensor import Tensor
 
 from vpipe import (
     Detection,
@@ -34,7 +29,8 @@ from vpipe import (
     models_dir,
 )
 from vpipe.args import attribute_name, name_list, per_channel, positive_int
-from vpipe.tensor_bridge import InputSpec, batch_sizes, crop_batch, warming_up
+from vpipe.crop_model import CropModel
+from vpipe.tensor_bridge import warming_up
 
 # A float input's pixels by default: in [0, 1], as Ultralytics' classifiers take them
 MEAN = (0.0, 0.0, 0.0)
@@ -54,7 +50,7 @@ def probabilities(scores: npt.NDArray[np.float32]) -> npt.NDArray[np.float32]:
     return probs.astype(np.float32)
 
 
-class ClassifierModel:
+class ClassifierModel(CropModel):
     """An image classifier in ONNX: Ultralytics' YOLO26-cls, MobileNet, ResNet, ...
 
     It takes a batch of RGB images of a fixed size, (N, H, W, 3) or (N, 3, H, W):
@@ -64,6 +60,10 @@ class ClassifierModel:
     from the `labels` file, or from the model's file (Ultralytics), or are numbers.
     """
 
+    OUTPUT = "(N, classes)"
+    MEAN = MEAN
+    STD = STD
+
     def __init__(
         self,
         model_path: str,
@@ -72,105 +72,20 @@ class ClassifierModel:
         std: Sequence[float] = STD,
         batch: int = 4,
     ) -> None:
-        self.model_path = model_path
-        probe = OnnxRunner(model_path)
-        if len(probe.graph_inputs) != 1:
-            raise ValueError(
-                f"{model_path}: expected one input, found {list(probe.graph_inputs)}"
-            )
-        ((self.input_name, spec),) = probe.graph_inputs.items()
-        self.input = InputSpec.read(model_path, spec.shape, spec.dtype)
-        if self.input.channels != 3:
-            raise ValueError(
-                f"{model_path}: expected an RGB input (3 channels), found "
-                f"{spec.shape}"
-            )
-        if len(mean) != 3 or len(std) != 3 or not all(s > 0 for s in std):
-            raise ValueError("mean and std take 3 values, and std must be positive")
-        if self.input.dtype == dtypes.uint8 and (
-            tuple(mean) != MEAN or tuple(std) != STD
-        ):
-            raise ValueError(
-                f"{model_path}: the model takes uint8 pixels and normalizes them "
-                "itself: --mean and --std apply to float inputs only"
-            )
-        self.mean = tuple(float(m) for m in mean)
-        self.std = tuple(float(s) for s in std)
+        super().__init__(model_path, batch, mean, std)
         self.names = class_names(model_path, labels)
         self.names_from = labels or "the model"
-        # TinyJit replays fixed shapes only, and Tinygrad's ONNX runner keeps the
-        # batch size of its first call: one runner per batch size (see vpipe-ocr)
-        sizes = batch_sizes(self.input.batch, batch)
-        self.batch = sizes[-1]
-        self.batch_sizes = sizes
-        self._runners = {
-            size: probe if size == sizes[0] else OnnxRunner(model_path)
-            for size in sizes
-        }
-        self._jits = {size: TinyJit(self._scorer(size)) for size in sizes}
-        self.output_name: str | None = None
         self.classes = 0  # C, known once the model has run
 
-    def _scorer(self, size: int) -> Callable[[Tensor], Tensor]:
-        """The function that TinyJit compiles for a batch of `size` crops."""
-        runner = self._runners[size]
-
-        def scores(crops: Tensor) -> Tensor:
-            """(size, H, W, 3) uint8 crops on the host -> (size, C) float scores on
-            the device."""
-            # The crops are copied to the device here, where TinyJit replays the copy
-            images = crops.to(Device.DEFAULT)
-            if self.input.dtype != dtypes.uint8:
-                mean = Tensor(self.mean, device=images.device)
-                std = Tensor(self.std, device=images.device)
-                images = ((images.float() - mean) / std).cast(self.input.dtype)
-            if self.input.layout == "NCHW":
-                images = images.permute(0, 3, 1, 2)
-            outputs = runner({self.input_name: images})
-            result: Tensor = self._output(outputs).float().realize()
-            return result
-
-        return scores
-
-    def _output(self, outputs: dict[str, Tensor]) -> Tensor:
-        """The first output of rank 2, (N, C), checked against the class names."""
-        if self.output_name is None:
-            ranked = [name for name, out in outputs.items() if out.ndim == 2]
-            if not ranked:
-                shapes = {name: tuple(out.shape) for name, out in outputs.items()}
-                raise ValueError(
-                    f"{self.model_path}: expected an (N, classes) output, found "
-                    f"{shapes}"
-                )
-            self.output_name = ranked[0]
-        output = outputs[self.output_name]
-        classes = int(output.shape[1])
+    def check_output(self, shape: tuple[int, ...]) -> None:
+        """The number of classes, checked against the class names."""
+        classes = shape[1]
         if self.names and classes != len(self.names):
             raise ValueError(
                 f"{self.model_path}: the model scores {classes} classes, but "
                 f"{self.names_from} names {len(self.names)}"
             )
         self.classes = classes
-        return output
-
-    def warmup(self) -> None:
-        """Compiles the model for each batch size, on black crops.
-
-        The first runs take seconds, while Tinygrad compiles the kernels and
-        TinyJit captures them: doing it before reading stdin keeps that out of the
-        pipeline.
-        """
-        black = np.zeros((1, 1, 3), dtype=np.uint8)
-        for size in self._jits:
-            for _ in range(2):
-                self._scores(black, np.zeros((size, 4)), size)
-
-    def _scores(
-        self, frame: Frame, boxes: npt.NDArray[np.float64], size: int
-    ) -> npt.NDArray[np.float32]:
-        crops = crop_batch(frame, boxes, self.input.size, batch=size)
-        scores: npt.NDArray[np.float32] = self._jits[size](crops).numpy()
-        return scores[: len(boxes)]
 
     def class_name(self, class_id: int) -> str:
         return self.names.get(class_id, str(class_id))
@@ -179,15 +94,10 @@ class ClassifierModel:
         self, frame: Frame, boxes: Sequence[Sequence[float]]
     ) -> list[tuple[str, float]]:
         """The best class of each box of the frame, with its probability."""
-        rows = np.asarray(boxes, dtype=np.float64).reshape(-1, 4)
         results: list[tuple[str, float]] = []
-        for start in range(0, len(rows), self.batch):
-            chunk = rows[start : start + self.batch]
-            size = min(s for s in self._jits if s >= len(chunk))
-            probs = probabilities(self._scores(frame, chunk, size))
-            for row in probs:
-                best = int(row.argmax())
-                results.append((self.class_name(best), float(row[best])))
+        for row in probabilities(self.run(frame, boxes)):
+            best = int(row.argmax())
+            results.append((self.class_name(best), float(row[best])))
         return results
 
 
@@ -277,14 +187,10 @@ class ClassifyPlugin(VPipePlugin):
         start = time.monotonic()
         with warming_up():
             self.model.warmup()
-        spec = self.model.input
-        height, width = spec.size
-        dtype = "uint8" if spec.dtype == dtypes.uint8 else "float"
+        details = f"{self.model.classes} classes, {len(self.model.names)} class names"
         self._log(
-            f"{model_path}: {height}x{width} {spec.layout} {dtype} input, "
-            f"{self.model.classes} classes, {len(self.model.names)} class names, "
-            f"batches of {', '.join(map(str, self.model.batch_sizes))}, on "
-            f"{Device.DEFAULT}, ready in {time.monotonic() - start:.1f}s"
+            f"{model_path}: {self.model.describe(details)}, "
+            f"ready in {time.monotonic() - start:.1f}s"
         )
 
     @classmethod

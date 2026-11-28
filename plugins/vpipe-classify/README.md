@@ -91,7 +91,7 @@ flowchart LR
     HOST --> JSON["attributes.label, label_score"]
 ```
 
-The crops are made on the host, from the frame in shared memory, with [`crop_batch`](../../python/vpipe/README.md#from-frames-to-tinygrad-tensors-vpipetensor_bridge): only they are copied to the device, as uint8, not the whole frame, and they always have the model's shape, so the model is compiled once per batch size. The copy is the first step of the model's `TinyJit` function, which replays it with the normalization and the kernels.
+The crops are made on the host, from the frame in shared memory, with [`crop_batch`](../../python/vpipe/README.md#from-frames-to-tinygrad-tensors-vpipetensor_bridge): only they are copied to the device, as uint8, not the whole frame, and they always have the model's shape, so the model is compiled once per batch size. The copy is the first step of the model's `TinyJit` function, which replays it with the normalization and the kernels. These steps are the SDK's [`CropModel`](../../python/vpipe/README.md#models-on-crops-vpipecrop_model): this plugin adds the class names and the best class.
 
 ## Speed
 
