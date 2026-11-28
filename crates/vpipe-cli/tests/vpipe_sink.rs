@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::ShmGuard;
+use common::{acquire, write_frame_id, ShmGuard};
 use libvpipe_shm::ShmArena;
 use serde_json::{json, Value};
 use std::io::Write;
@@ -57,7 +57,7 @@ fn releases_every_slot_and_echoes_lines() {
 
     let lines: Vec<Value> = (0..NUM_SLOTS)
         .map(|_| {
-            let slot_id = arena.acquire_free_slot(0).unwrap();
+            let slot_id = acquire(&arena);
             frame_line(&guard.0, slot_id)
         })
         .collect();
@@ -79,7 +79,7 @@ fn releases_only_one_reference_per_line() {
     let arena = ShmArena::create(&guard.0, NUM_SLOTS, FRAME_BYTES).unwrap();
 
     // Simulates a vpipe-tee fan-out to two branches: the sink sees one of them
-    let slot_id = arena.acquire_free_slot(0).unwrap();
+    let slot_id = acquire(&arena);
     arena.retain_slot(slot_id, 1).unwrap();
 
     let output = run_sink(format!("{}\n", frame_line(&guard.0, slot_id)));
@@ -104,8 +104,8 @@ fn skips_blank_lines_and_passes_lines_without_memory() {
 fn assert_bad_line_is_skipped(test: &str, bad: impl FnOnce(&str) -> Vec<u8>, error: &str) {
     let guard = ShmGuard::new(test);
     let arena = ShmArena::create(&guard.0, NUM_SLOTS, FRAME_BYTES).unwrap();
-    let before = frame_line(&guard.0, arena.acquire_free_slot(0).unwrap());
-    let after = frame_line(&guard.0, arena.acquire_free_slot(0).unwrap());
+    let before = frame_line(&guard.0, acquire(&arena));
+    let after = frame_line(&guard.0, acquire(&arena));
 
     let mut input = format!("{before}\n").into_bytes();
     input.extend(bad(&guard.0));
@@ -187,12 +187,61 @@ fn skips_out_of_range_slots() {
 }
 
 #[test]
+fn never_releases_a_slot_refilled_since_the_line() {
+    let guard = ShmGuard::new("sink_stale");
+    let arena = ShmArena::create(&guard.0, NUM_SLOTS, FRAME_BYTES).unwrap();
+    let before = frame_line(&guard.0, acquire(&arena));
+    // The slot of frame 1 was released too early, then refilled with frame 9
+    let stale = frame_line(&guard.0, acquire(&arena));
+    arena.release_slot(1).unwrap();
+    assert_eq!(arena.acquire_free_slot(1), Some(1));
+    write_frame_id(&arena, 1, 9);
+    let after = frame_line(&guard.0, acquire(&arena));
+
+    let output = run_sink(format!("{before}\n{stale}\n{after}\n"));
+
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let error = format!(
+        "line 2: Slot 1 of {} holds frame #9, not #1: the slot was released and refilled",
+        guard.0
+    );
+    assert!(stderr.contains(&error), "{stderr}");
+    assert!(stderr.contains("1 line(s) failed"), "{stderr}");
+    assert_eq!(stdout_lines(&output), vec![before, after]);
+    // Frame 9 keeps its reference
+    assert_eq!(arena.ref_count(1).unwrap(), 1);
+    assert_eq!(arena.ref_count(0).unwrap(), 0);
+    assert_eq!(arena.ref_count(2).unwrap(), 0);
+
+    // While the source writes new pixels, the line is refused too
+    arena.release_slot(1).unwrap();
+    assert_eq!(arena.acquire_free_slot(1), Some(1));
+    let output = run_sink(format!("{stale}\n"));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("is being refilled"), "{stderr}");
+    assert_eq!(arena.ref_count(1).unwrap(), 1);
+}
+
+#[test]
+fn releases_a_line_without_frame_id_unchecked() {
+    let guard = ShmGuard::new("sink_no_frame_id");
+    let arena = ShmArena::create(&guard.0, NUM_SLOTS, FRAME_BYTES).unwrap();
+    let slot_id = acquire(&arena);
+    let line = json!({"memory": {"shm_name": guard.0, "slot_id": slot_id}});
+
+    let output = run_sink(format!("{line}\n"));
+    assert!(output.status.success(), "{:?}", output);
+    assert_eq!(arena.ref_count(slot_id).unwrap(), 0);
+}
+
+#[test]
 fn reports_a_double_free_and_keeps_going() {
     let guard = ShmGuard::new("sink_double_free");
     let arena = ShmArena::create(&guard.0, NUM_SLOTS, FRAME_BYTES).unwrap();
 
-    let first = frame_line(&guard.0, arena.acquire_free_slot(0).unwrap());
-    let second = frame_line(&guard.0, arena.acquire_free_slot(0).unwrap());
+    let first = frame_line(&guard.0, acquire(&arena));
+    let second = frame_line(&guard.0, acquire(&arena));
     let output = run_sink(format!("{first}\n{first}\n{second}\n"));
 
     assert!(!output.status.success());

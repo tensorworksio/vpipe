@@ -25,7 +25,8 @@ This README defines the [words used here](#words-used-here), and explains [how a
 | **Source** | `vpipe-source`: it decodes a video, a webcam or a stream into its arena, and writes one line per frame |
 | **Sink** | `vpipe-sink`, at the end of each branch: it releases the line's slot and writes the line on. After it, the frame is gone, but every field of its line is kept |
 | **Frame lifecycle** | From the source to the sink, while the slot holds the frame: where stages work. What reads the lines after the sink (`jq`, a script) is not a stage |
-| **Leaky** | What gives way when the pipeline is slower than its input (`vpipe-source --leaky`): `no` waits, `upstream` drops the new frames, `downstream` lets the stages skip the stale ones. See *Backpressure* in [`vpipe-source`](#vpipe-source) |
+| **Leaky** | What gives way when the pipeline is slower than its input (`vpipe-source --leaky`): `no` waits, `upstream` drops the new frames, `downstream` lets the stages skip the older ones. See *Backpressure* in [`vpipe-source`](#vpipe-source) |
+| **Stale line** | A line whose slot was released and refilled with another frame, after a stage released it too early or when saved lines are replayed: its `frame_id` isn't the one in the slot header. It holds no reference, so no stage reads, releases or retains its slot. See [stale lines](../libvpipe-shm/README.md#stale-lines) |
 
 ---
 
@@ -128,7 +129,7 @@ Stages that read pixels (Python plugins, `vpipe-view`) check each line before re
 
 1. **`stdout` is JSONL only.** Logs, progress bars and warnings go to `stderr`.
 2. **Never write to the frame.** Plugins enrich the JSON. The pixels are shared and read-only.
-3. **Each reference is released exactly once.** Only the sink releases, apart from a stage that drops a line (rule 4). A second release on a free slot is reported as a *double free*.
+3. **Each reference is released exactly once.** Only the sink releases, apart from a stage that drops a line (rule 4). A second release on a free slot is reported as a *double free*. A line whose slot was refilled since holds no reference: never release or retain its slot (see [stale lines](../libvpipe-shm/README.md#stale-lines)).
 4. **Never drop a line before the sink** unless your stage releases the slot itself (see [Mixing in standard Unix tools](#mixing-in-standard-unix-tools)). A Python plugin drops a frame by returning `None` from `process_frame`, and the SDK releases the slot for it. A plugin that reads only the JSON (`process_meta`) can't drop a line, since it can't tell whether the slot was released.
 5. **Keep unknown fields.** Pass through everything you don't understand.
 6. **Models are ONNX**, run through Tinygrad (`OnnxRunner` + `@TinyJit`) so the same plugin works on CUDA, Metal, AMD, OpenCL or CPU.
@@ -141,7 +142,7 @@ Stages that read pixels (Python plugins, `vpipe-view`) check each line before re
 The last stage of every pipeline. For each line on `stdin`, it:
 
 1. parses the JSON object,
-2. if a `memory` object is present, opens the arena on first use (one `mmap` per `shm_name`, cached) and calls `release_slot(memory.slot_id)`,
+2. if a `memory` object is present, opens the arena on first use (one `mmap` per `shm_name`, cached), checks that the slot still holds the line's frame (`check_frame(memory.slot_id, frame_id)`), and calls `release_slot(memory.slot_id)`,
 3. writes the line **unchanged** to `stdout`.
 
 ```mermaid
@@ -152,11 +153,13 @@ flowchart TD
     PARSE --> MEM{"has memory?"}
     MEM -->|"no"| OUT
     MEM -->|"yes"| OPEN["open arena once per shm_name<br/>(cached in a HashMap)"]
-    OPEN --> REL["release_slot(slot_id)<br/>ref_count - 1"]
+    OPEN --> FRAME["check_frame(slot_id, frame_id)<br/>does the slot still hold this frame?"]
+    FRAME --> REL["release_slot(slot_id)<br/>ref_count - 1"]
     REL --> OUT["write the line to stdout"]
     OUT --> IN
     PARSE -->|"error"| ERR["stderr: vpipe-sink: line N: reason<br/>drop the line, count it"]
     OPEN -->|"error"| ERR
+    FRAME -->|"stale: not released"| ERR
     REL -->|"error"| ERR
     ERR --> IN
     IN -->|"EOF"| EXIT["exit 0, or 1 if any line failed"]
@@ -170,9 +173,11 @@ flowchart TD
 ... | vpipe-sink | jq -c '.detections[]' | mosquitto_pub -t vpipe/events -l
 ```
 
-It only reads `memory.shm_name` and `memory.slot_id`: the arena layout comes from the arena header.
+It only reads `memory.shm_name`, `memory.slot_id` and `frame_id`: the arena layout comes from the arena header.
 
-**Errors.** A bad line never stops the sink, because the lines after it still hold slots that must be released. A line is dropped from `stdout`, and reported on `stderr` with its line number, when it isn't a JSON object, when `memory.shm_name` or `memory.slot_id` is missing, when the arena can't be opened, when the slot is out of range, or on a double free. So only lines whose slot was actually released go downstream. At the end of input, the sink exits with status 1 if any line failed. Only I/O errors on `stdin` or `stdout` stop it early. When the next stage exits, it stops at once with status 1, even while no line comes (rule 7).
+**Errors.** A bad line never stops the sink, because the lines after it still hold slots that must be released. A line is dropped from `stdout`, and reported on `stderr` with its line number, when it isn't a JSON object, when `memory.shm_name` or `memory.slot_id` is missing, when the arena can't be opened, when the slot is out of range, when the slot no longer holds the line's frame, or on a double free. So only lines whose slot was actually released go downstream.
+
+**Stale lines.** When a line's `frame_id` isn't the one in its slot's header, the slot was released and refilled with another frame: a stage released it too early, or saved lines were replayed. The line then holds no reference, so the sink doesn't release the slot, which would take the reference of the frame that refilled it. It reports the line instead: `vpipe-sink: line 12: Slot 2 of /vpipe_cam1 holds frame #57, not #3: the slot was released and refilled`. A line without `frame_id` isn't checked. See [stale lines](../libvpipe-shm/README.md#stale-lines). At the end of input, the sink exits with status 1 if any line failed. Only I/O errors on `stdin` or `stdout` stop it early. When the next stage exits, it stops at once with status 1, even while no line comes (rule 7).
 
 > [!NOTE]
 > Since `vpipe-sink` echoes its input, anything placed after it sees the full metadata. It must not read pixels, though, because the slot may already be refilled by the source.
@@ -411,7 +416,7 @@ For each line on `stdin`, it:
 flowchart TD
     IN["read a line from stdin"] --> PARSE["parse a JSON object"]
     PARSE --> MEM{"has memory?"}
-    MEM -->|"yes"| RET["retain_slot(slot_id, number of FILEs)<br/>one reference per branch"]
+    MEM -->|"yes"| RET["check_frame(slot_id, frame_id), then<br/>retain_slot(slot_id, number of FILEs)<br/>one reference per branch"]
     MEM -->|"no"| WRITE
     RET --> WRITE["write the line to stdout, then to each FILE<br/>byte for byte, blocking writes"]
     WRITE --> IN
@@ -444,11 +449,11 @@ sequenceDiagram
     Note over S: ref_count = 0: the source can reuse it
 ```
 
-**Backpressure.** Writes block and go in order, like GNU `tee`: a branch that stops reading its input holds back the others. With `--leaky no` (files), the whole pipeline runs at the pace of its slowest branch. Python plugins read every line waiting on their `stdin` before each frame, and skip the stale ones of a `--leaky downstream` source, so a slow plugin doesn't fill its pipe and hold back the other branches: each branch skips its own frames. `vpipe-tee` itself never skips a frame.
+**Backpressure.** Writes block and go in order, like GNU `tee`: a branch that stops reading its input holds back the others. With `--leaky no` (files), the whole pipeline runs at the pace of its slowest branch. Python plugins read every line waiting on their `stdin` before each frame, and skip the older ones of a `--leaky downstream` source, so a slow plugin doesn't fill its pipe and hold back the other branches: each branch skips its own frames. `vpipe-tee` itself never skips a frame.
 
 **Starting the branches.** Opening a FIFO for writing waits until its reader opens it, so `vpipe-tee` opens every FILE before it reads the first line: start the branch that reads a FIFO in the background first, or in the same command line. A `>(...)` branch needs no FIFO, but the shell doesn't wait for it: when the command line returns, that branch may still be finishing (closing a recording, say).
 
-**Errors.** A line whose slot can't be retained has a single reference, so it can't be shared: it goes to `stdout` only, as it came in, and is reported on `stderr`. That's a line that isn't a JSON object, a `memory` without `shm_name` or `slot_id`, an arena that can't be opened, or a slot out of range or free (released twice before the tee). The sink of the `stdout` branch then releases it, or reports it too. A line without `memory` holds no slot, and is copied to every branch.
+**Errors.** A line whose slot can't be retained has a single reference, so it can't be shared: it goes to `stdout` only, as it came in, and is reported on `stderr`. That's a line that isn't a JSON object, a `memory` without `shm_name` or `slot_id`, an arena that can't be opened, a slot out of range or free (released twice before the tee), or a slot that no longer holds the line's frame. That last line holds no reference at all, since the slot was refilled: the tee adds none, which would go to the frame that refilled it, and the sink refuses it too. The sink of the `stdout` branch then releases it, or reports it too. A line without `memory` holds no slot, and is copied to every branch.
 
 **Exit.** At the end of `stdin`, it closes every output, so that each branch sees EOF and finishes, and exits with status 0, or 1 if any line failed. When a branch exits, the pipeline is broken, and the tee exits with status 1. If a write to the branch fails, it first releases the references of the copies of the current line that it couldn't deliver. It also checks its branches every 50 ms while no line comes: the slots that the branch held are lost with it, and the source may be waiting for them, so no line would come to find out. The other branches then see EOF, and the stage before the tee sees it gone, as with any stage that exits.
 

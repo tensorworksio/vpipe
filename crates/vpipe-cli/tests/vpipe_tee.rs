@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::ShmGuard;
+use common::{acquire, write_frame_id, ShmGuard};
 use libvpipe_shm::ShmArena;
 use serde_json::json;
 use std::ffi::CString;
@@ -92,9 +92,7 @@ fn copies_each_line_to_every_branch_with_a_reference_each() {
     let dir = TempDir::new("copies");
     let (a, b) = (dir.file("a.jsonl"), dir.file("b.jsonl"));
 
-    let slots: Vec<usize> = (0..2)
-        .map(|_| arena.acquire_free_slot(0).unwrap())
-        .collect();
+    let slots: Vec<usize> = (0..2).map(|_| acquire(&arena)).collect();
     let mut input: String = slots.iter().map(|&s| frame_line(&guard.0, s)).collect();
     // A line without memory holds no slot: it is copied all the same
     input.push_str("{\"event\": \"no frame\"}\n");
@@ -118,14 +116,21 @@ fn a_line_without_a_reference_to_share_goes_to_stdout_only() {
     let dir = TempDir::new("bad_lines");
     let file = dir.file("branch.jsonl");
 
-    let good = arena.acquire_free_slot(0).unwrap();
-    let free = good + 1; // never acquired
+    let good = acquire(&arena);
+    // Released too early, and refilled with frame 9
+    let refilled = acquire(&arena);
+    arena.release_slot(refilled).unwrap();
+    assert_eq!(arena.acquire_free_slot(refilled), Some(refilled));
+    write_frame_id(&arena, refilled, 9);
+    let free = refilled + 1; // never acquired
+    let free_line = json!({"memory": {"shm_name": guard.0, "slot_id": free, "shape": SHAPE}});
     let bad_lines = [
         "not json\n".to_string(),
         "[1, 2]\n".to_string(),
         frame_line("/vpipe_test_tee_missing_arena", 0),
         frame_line(&guard.0, NUM_SLOTS),
-        frame_line(&guard.0, free),
+        format!("{free_line}\n"),
+        frame_line(&guard.0, refilled),
     ];
     let input = bad_lines.concat() + &frame_line(&guard.0, good);
 
@@ -139,13 +144,14 @@ fn a_line_without_a_reference_to_share_goes_to_stdout_only() {
         (3, "vpipe_test_tee_missing_arena"),
         (4, "out of range"),
         (5, "Retain of free slot"),
+        (6, "holds frame #9, not #1"),
     ] {
         assert!(
             err.contains(&format!("line {line}: ")) && err.contains(reason),
             "line {line} ({reason}) not reported: {err}"
         );
     }
-    assert!(err.contains("5 line(s) failed"), "stderr: {err}");
+    assert!(err.contains("6 line(s) failed"), "stderr: {err}");
     // Each bad line keeps its single copy, on stdout, for the sink to report
     assert_eq!(String::from_utf8(output.stdout).unwrap(), input);
     assert_eq!(
@@ -153,6 +159,8 @@ fn a_line_without_a_reference_to_share_goes_to_stdout_only() {
         frame_line(&guard.0, good)
     );
     assert_eq!(arena.ref_count(good).unwrap(), 2);
+    // Frame 9 got no reference from the stale line
+    assert_eq!(arena.ref_count(refilled).unwrap(), 1);
     assert_eq!(arena.ref_count(free).unwrap(), 0);
 }
 
@@ -162,7 +170,7 @@ fn a_closed_stdout_releases_every_copy() {
     let arena = ShmArena::create(&guard.0, NUM_SLOTS, FRAME_BYTES).unwrap();
     let dir = TempDir::new("closed_stdout");
     let file = dir.file("branch.jsonl");
-    let slot_id = arena.acquire_free_slot(0).unwrap();
+    let slot_id = acquire(&arena);
 
     let mut child = spawn_tee(&[&file]);
     // The stdout branch exits before the first line
@@ -187,7 +195,7 @@ fn a_closed_fifo_releases_its_copy_only() {
     let arena = ShmArena::create(&guard.0, NUM_SLOTS, FRAME_BYTES).unwrap();
     let dir = TempDir::new("closed_fifo");
     let fifo = dir.fifo("branch");
-    let slot_id = arena.acquire_free_slot(0).unwrap();
+    let slot_id = acquire(&arena);
 
     let mut child = spawn_tee(&[&fifo]);
     // The FIFO's branch opens it, so that the tee can start, then exits
