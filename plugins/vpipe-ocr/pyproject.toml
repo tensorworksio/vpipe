@@ -22,7 +22,7 @@ classifiers = [
     "Topic :: Multimedia :: Video",
     "Topic :: Scientific/Engineering :: Image Recognition",
 ]
-dependencies = ["vpipe"]
+dependencies = ["vpipe>=0.1.0,<0.2"]
 
 [project.urls]
 Homepage = "https://github.com/tensorworksio/vpipe"

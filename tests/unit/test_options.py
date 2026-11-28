@@ -1,11 +1,14 @@
-"""A plugin's command line: its own options, --on-error and --help."""
+"""A plugin's command line: its own options, --on-error, --help and --version."""
 
 import argparse
+from importlib import metadata
 
 import pytest
 
-from vpipe import VPipePlugin
+import vpipe
+from vpipe import VPIPE_VERSION, VPipePlugin
 from vpipe.args import UsageError
+from vpipe_detect import DetectPlugin
 
 
 class ThresholdPlugin(VPipePlugin):
@@ -99,3 +102,38 @@ def test_options_that_don_t_go_together_are_a_usage_error(
     err = capsys.readouterr().err
     assert err.startswith("usage: ")
     assert "error: --low must not be over --high" in err
+
+
+SDK = f"vpipe {metadata.version('vpipe')}, protocol {VPIPE_VERSION}"
+
+
+def test_vpipe_has_the_version_of_its_package() -> None:
+    assert vpipe.__version__ == metadata.version("vpipe")
+
+
+def test_version_prints_the_plugin_s_package_then_vpipe_s(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit) as exit_info:
+        DetectPlugin.from_argv(["--version"])
+
+    assert exit_info.value.code == 0
+    # After the command's name, which argparse takes from sys.argv[0]
+    out = capsys.readouterr().out
+    assert out.endswith(f" {metadata.version('vpipe-detect')} ({SDK})\n")
+
+
+def test_version_comes_before_the_required_options(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # vpipe-detect needs --onnx, but not to print its version
+    with pytest.raises(SystemExit) as exit_info:
+        DetectPlugin.from_argv(["-V"])
+
+    assert exit_info.value.code == 0
+    assert capsys.readouterr().out.endswith(f" {DetectPlugin.version()}\n")
+
+
+def test_a_plugin_that_no_package_holds_prints_vpipe_s_version() -> None:
+    # This module isn't a package's
+    assert ThresholdPlugin.version() == f"({SDK})"

@@ -1,3 +1,5 @@
+from importlib import metadata as _metadata
+
 from ._core import (
     NO_FRAME,
     VPIPE_VERSION,
@@ -17,7 +19,11 @@ from .models import (
 from .plugin import Frame, Meta, VPipePlugin
 from .protocol import Detection, ProtocolError, check_detection
 
+# The release of the installed package (0.1.0)
+__version__ = _metadata.version("vpipe")
+
 __all__ = [
+    "__version__",
     "NO_FRAME",
     "VPIPE_VERSION",
     "Detection",

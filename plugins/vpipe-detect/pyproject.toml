@@ -23,7 +23,7 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Image Recognition",
 ]
 dependencies = [
-    "vpipe",  # with Tinygrad and NumPy
+    "vpipe>=0.1.0,<0.2",  # with Tinygrad and NumPy
 ]
 
 [project.urls]
