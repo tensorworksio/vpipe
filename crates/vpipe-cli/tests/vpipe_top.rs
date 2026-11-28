@@ -59,6 +59,11 @@ fn shows_each_arena_with_its_busy_slots_and_processes() {
     assert!(lines[0].contains("64×64 · 4 slots"), "{text}");
     assert!(lines[0].contains("newest frame #7"), "{text}");
     assert_eq!(lines[1], "  slots  █░░░  1/4 busy");
+    assert!(
+        lines[2].starts_with("         oldest: slot 0, frame #7, held ")
+            && lines[2].ends_with(" ms, the newest"),
+        "{text}"
+    );
     // This test maps the arena: it is listed, one line per process
     let pid = std::process::id().to_string();
     assert!(
@@ -66,6 +71,40 @@ fn shows_each_arena_with_its_busy_slots_and_processes() {
             .iter()
             .any(|line| line.split_whitespace().next() == Some(pid.as_str())),
         "{text}"
+    );
+}
+
+#[test]
+fn shows_the_slot_held_the_longest() {
+    let guard = ShmGuard::new("top_held");
+    let arena = ShmArena::create(&guard.0, 4, FRAME_BYTES).unwrap();
+    let now_ns = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos() as u64;
+    // Slot 0 holds frame 3 since 30 s (a leak), slot 1 the newest frame, and slot 2
+    // is being filled by the source: no frame yet
+    for (frame_id, timestamp_ns) in [(3, now_ns - 30_000_000_000), (40, now_ns)] {
+        let slot = arena.acquire_free_slot(0).unwrap();
+        let meta = FrameMeta {
+            width: 64,
+            height: 64,
+            channels: 3,
+            frame_id,
+            timestamp_ns,
+        };
+        arena.write_frame_meta(slot, &meta).unwrap();
+    }
+    arena.acquire_free_slot(0).unwrap();
+
+    let lines = block(&vpipe_top(&["--once"]), &guard.0);
+
+    assert!(lines[0].contains("newest frame #40"), "{lines:?}");
+    assert_eq!(lines[1], "  slots  ███░  3/4 busy");
+    assert!(
+        lines[2].starts_with("         oldest: slot 0, frame #3, held 30.")
+            && lines[2].ends_with(" s, 37 frames behind"),
+        "{lines:?}"
     );
 }
 
