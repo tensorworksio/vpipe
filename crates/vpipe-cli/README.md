@@ -107,7 +107,7 @@ One line = one frame = one JSON object, ending with `\n`.
 | `memory.slot_id` | ✅ | Slot that holds this frame. Stages reject an id outside the arena |
 | `memory.shape` | ✅ | `[height, width, channels]`, with 3 channels (RGB). H × W × C must equal the slot size stored in the arena header |
 | `memory.num_slots` | — | Informational. Stages read the layout from the arena header, not from this field |
-| `frame_id` | Recommended | Monotonic frame counter per source |
+| `frame_id` | Recommended | Monotonic frame counter per source, an unsigned integer |
 | `timestamp_ns` | Recommended | Wall-clock time in nanoseconds at which the source read the frame. For latency: now − `timestamp_ns` is the frame's age |
 | `pts_ns` | Optional | The frame's time in the video, in nanoseconds from its first frame: a file's own timestamps, or the times that a camera or a stream gives its frames. Unlike `timestamp_ns`, it doesn't depend on how fast the pipeline reads the input, so a file processed faster than real time keeps its durations. Use it for durations, dwell times and speeds, and to find a frame in a recording (see [`vpipe-view`](#vpipe-view)) |
 | `leaky` | Optional | Which frames give way when the pipeline is slower than the source (`vpipe-source --leaky`): `no`, `upstream` or `downstream`. With `downstream`, a stage may skip this frame, and release its slot, when a newer frame of the same arena is already waiting. Stages that never skip frames ignore it. Rewrite it with `jq` to change the mode of one part of a pipeline |
@@ -120,7 +120,7 @@ Stages must **pass through every field they don't know**, so that plugins from d
 
 The schema grows with the stages that produce its fields: a field is added when the first stage that writes it is, as `track_id` was with `vpipe-track`, and `attributes.text` with `vpipe-ocr`. A new optional field keeps `vpipe_version`, since older stages pass it through. Only a breaking change (a new binary layout, or a field that changes meaning or disappears) bumps it.
 
-Stages that read pixels (Python plugins, `vpipe-view`) check each line before reading its frame: a missing `memory` field, another `vpipe_version`, or a pixel format other than `posix_shm` / `uint8` / `HWC` / `RGB` is an error (`vpipe.ProtocolError` in Python). Python and Rust apply the same rules with the same messages, tested on the shared cases of `tests/fixtures/`. See the [SDK README](../../python/vpipe/README.md#which-lines-are-accepted). Stages that only release slots read `memory.shm_name` and `memory.slot_id` alone, so that a line no stage could read is still released.
+Stages that read pixels (Python plugins, `vpipe-view`) check each line before reading its frame: a missing `memory` field, another `vpipe_version`, or a pixel format other than `posix_shm` / `uint8` / `HWC` / `RGB` is an error (`vpipe.ProtocolError` in Python). Python and Rust apply the same rules with the same messages, tested on the shared cases of `tests/fixtures/`. See the [SDK README](../../python/vpipe/README.md#which-lines-are-accepted). Stages that only release slots read `memory.shm_name`, `memory.slot_id` and `frame_id` alone, so that a line no stage could read is still released.
 
 ---
 

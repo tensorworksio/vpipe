@@ -81,10 +81,10 @@ fn retain(arenas: &mut Arenas, line: &[u8], extra: u32) -> Result<Option<SlotRef
     if !meta.is_object() {
         bail!("not a JSON object");
     }
-    let Some(memory) = meta.get("memory") else {
+    if meta.get("memory").is_none() {
         return Ok(None);
-    };
-    let slot = SlotRef::from_memory(memory)?;
+    }
+    let slot = SlotRef::from_line(&meta)?;
     arenas
         .get(&slot.shm_name)?
         .retain_slot(slot.slot_id, extra)?;
