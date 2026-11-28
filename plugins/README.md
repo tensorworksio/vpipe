@@ -151,6 +151,8 @@ vpipe-source --lavfi "nullsrc=size=640x480:rate=30,format=gbrp,geq=r=N:g=N:b=N" 
 
 Give the plugin a `--min` option, and drop the frames darker than it. Two class methods add options: `add_arguments` declares them on an `argparse` parser, and `from_args` builds the plugin from their values. To drop a frame, `process_frame` returns `None`: the SDK then frees its slot, since no later stage will see its line.
 
+For the usual kinds of values (a positive integer, a score between 0 and 1, a list of classes), [`vpipe.args`](../python/vpipe/README.md#command-line-options) has argparse types that check them, and `UsageError` reports options that don't go together.
+
 ```python
 """A vpipe plugin: adds the mean brightness of each frame to its line."""
 
@@ -287,16 +289,29 @@ Models are standard ONNX files, run with [Tinygrad](https://github.com/tinygrad/
 5. **Warm it up in `__init__`**, on a black frame or black crops. The first runs compile the kernels, for seconds: that stays out of the pipeline. Wrap the warm-up in `with vpipe.tensor_bridge.warming_up():` to show Tinygrad's progress on a terminal meanwhile.
 6. **Leave the device to Tinygrad.** It reads `DEV` (`DEV=CUDA`, `DEV=METAL`, `DEV=CPU`, …), so a plugin has no `--device` flag.
 
-A sketch of a plugin that gives each person a Re-ID embedding:
+**A model that reads crops** (a classifier, an OCR, a Re-ID model) gets steps 3 to 5 from the SDK: subclass [`vpipe.crop_model.CropModel`](../python/vpipe/README.md#models-on-crops-vpipecrop_model). It loads the model, compiles it for batches of 1, 2, 4, … boxes, and runs a frame's boxes through it. A sketch of a plugin that gives each person a Re-ID embedding:
 
 ```python
 import argparse
 
-from tinygrad import Device, Tensor, TinyJit
-from tinygrad.nn.onnx import OnnxRunner
+from tinygrad.tensor import Tensor
 
 from vpipe import Frame, Meta, VPipePlugin, model_arg
-from vpipe.tensor_bridge import crop_batch
+from vpipe.crop_model import CropModel
+from vpipe.tensor_bridge import warming_up
+
+
+class ReIDModel(CropModel):
+    """A Re-ID model: one embedding per crop, (N, D)."""
+
+    # The model takes float pixels, normalized as ImageNet's
+    MEAN = (123.675, 116.28, 103.53)
+    STD = (58.395, 57.12, 57.375)
+
+    def finish(self, output: Tensor) -> Tensor:
+        # On the device, inside the JIT: each embedding gets a length of 1
+        output = output.float()
+        return output / (output * output).sum(axis=1, keepdim=True).sqrt()
 
 
 class ReIDPlugin(VPipePlugin):
@@ -304,13 +319,9 @@ class ReIDPlugin(VPipePlugin):
 
     def __init__(self, model_path: str) -> None:
         super().__init__()
-        self.runner = OnnxRunner(model_path)  # loaded once, not on every frame
-        self.embed = TinyJit(self._embed)
-
-    def _embed(self, person: Tensor) -> Tensor:
-        # The crop is copied to the GPU here, inside the JIT, then normalized
-        inp = person.to(Device.DEFAULT).permute(0, 3, 1, 2).float() / 255
-        return next(iter(self.runner({"input": inp}).values())).realize()
+        self.model = ReIDModel(model_path)  # loaded once, not on every frame
+        with warming_up():
+            self.model.warmup()  # compiled before the first frame
 
     @classmethod
     def add_arguments(cls, parser: argparse.ArgumentParser) -> None:
@@ -321,13 +332,11 @@ class ReIDPlugin(VPipePlugin):
         return cls(args.onnx)
 
     def process_frame(self, frame: Frame, meta: Meta) -> Meta:
-        for det in meta.get("detections", []):
-            if det["class"] != "person":
-                continue
-            # (1, 256, 128, 3) uint8, resized on the host: only the crop goes to the GPU
-            person = crop_batch(frame, [det["bbox"]], (256, 128))
-            emb = self.embed(person).numpy()
-            det.setdefault("attributes", {})["reid"] = emb.ravel().tolist()
+        people = [d for d in meta.get("detections", []) if d["class"] == "person"]
+        # One row per box, in a single batch, cropped on the host
+        embeddings = self.model.run(frame, [d["bbox"] for d in people])
+        for det, embedding in zip(people, embeddings):
+            det.setdefault("attributes", {})["reid"] = embedding.round(4).tolist()
         return meta
 
 
@@ -335,9 +344,9 @@ if __name__ == "__main__":
     ReIDPlugin.main()
 ```
 
-Model-specific normalization (mean, std) goes after the division. Every crop has the same shape, whatever the size of the person, so `TinyJit` compiles the model once, on its first two calls, and replays it after.
+`check_output` checks the output's shape on the first runs, such as a classifier's number of classes. See [Models on crops](../python/vpipe/README.md#models-on-crops-vpipecrop_model) for every attribute.
 
-To start a real one, copy the official plugin closest to yours: [`vpipe-classify`](./vpipe-classify/README.md) runs a model on crops, in batches, and [`vpipe-detect`](./vpipe-detect/README.md) on whole frames.
+To start a real one, copy the official plugin closest to yours: [`vpipe-classify`](./vpipe-classify/README.md), [`vpipe-ocr`](./vpipe-ocr/README.md) and [`vpipe-reid`](./vpipe-reid/README.md) are built on `CropModel`, and [`vpipe-detect`](./vpipe-detect/README.md) runs a model on whole frames.
 
 ---
 
