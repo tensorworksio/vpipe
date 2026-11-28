@@ -3,10 +3,14 @@
 Two kinds of model work, told apart by the shape of their output:
 
 - an end-to-end model, like YOLO26 exported with `nms=False`, outputs its final
-  detections: (1, N, 6) rows of x1, y1, x2, y2, score, class. Nothing is left to run.
+  detections: (batch, N, 6) rows of x1, y1, x2, y2, score, class. Nothing is left
+  to run.
 - a raw YOLO head, like YOLOv8 or YOLO11 exported by Ultralytics, outputs
-  (1, 4 + classes, anchors): a box and one score per class for every anchor. The
-  best anchors are picked on the device, and NMS runs on the host.
+  (batch, 4 + classes, anchors): a box and one score per class for every anchor.
+  The best anchors are picked on the device, and NMS runs on the host.
+
+A model exported with a fixed batch runs batches of that size, 1 by default. One
+exported with a variable batch runs one frame of each source at once.
 
 Each frame is copied once to the device as uint8, then letterboxed to the model's
 input and run through the model, in two JIT-compiled functions. Only the rows (a
@@ -320,9 +324,9 @@ class DetectionModel:
 class DetectPlugin(VPipePlugin):
     """Detects objects with a YOLO model in ONNX, such as YOLO26 or YOLO11.
 
-    The model outputs either its final detections, (1, N, 6) rows of x1, y1, x2,
-    y2, score, class (YOLO26 exported with `yolo export model=yolo26n.pt
-    format=onnx nms=False`), or a raw YOLO head, (1, 4 + classes, anchors), on
+    The model outputs either its final detections, (batch, N, 6) rows of x1, y1,
+    x2, y2, score, class (YOLO26 exported with `yolo export model=yolo26n.pt
+    format=onnx nms=False`), or a raw YOLO head, (batch, 4 + classes, anchors), on
     which NMS runs (YOLOv8, YOLO11, ...). Put it in the models folder to pass it by
     name. Class names come from the model's file (Ultralytics) or from --labels.
     Adds one entry per object to `detections`, with its class, score and bbox
