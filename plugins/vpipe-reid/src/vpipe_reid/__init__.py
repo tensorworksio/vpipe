@@ -5,22 +5,18 @@ Two boxes of one person, in two cameras or a minute apart, get embeddings that
 point the same way: their cosine similarity is high. A tracker uses it to tell
 people apart where their places alone don't (`vpipe-track --reid`).
 
-The boxes are cropped on the host and stretched to the model's input size
-(`crop_batch`): only the crops are copied to the device, where they are
-normalized, run in batches of a fixed size compiled with TinyJit, and their
-embeddings scaled to a length of 1.
+`CropModel` crops the boxes on the host, stretched to the model's input size:
+only the crops are copied to the device, where they are normalized, run in batches
+of a fixed size compiled with TinyJit, and their embeddings scaled to a length of
+1.
 """
 
 import argparse
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 
 import numpy as np
 import numpy.typing as npt
-from tinygrad.device import Device
-from tinygrad.dtype import dtypes
-from tinygrad.engine.jit import TinyJit
-from tinygrad.nn.onnx import OnnxRunner
 from tinygrad.tensor import Tensor
 
 from vpipe import (
@@ -33,7 +29,8 @@ from vpipe import (
     models_dir,
 )
 from vpipe.args import attribute_name, name_list, per_channel, positive_int
-from vpipe.tensor_bridge import InputSpec, batch_sizes, crop_batch, warming_up
+from vpipe.crop_model import CropModel
+from vpipe.tensor_bridge import warming_up
 
 # A float input's pixels by default: normalized with ImageNet's mean and standard
 # deviation, as most Re-ID models are trained (torchreid, fast-reid, NVIDIA's
@@ -45,7 +42,7 @@ STD = (58.395, 57.12, 57.375)
 DECIMALS = 4
 
 
-class ReidModel:
+class ReidModel(CropModel):
     """A Re-ID model in ONNX: NVIDIA's ReIdentificationNet, OSNet, ...
 
     It takes a batch of RGB images of a fixed size, (N, H, W, 3) or (N, 3, H, W):
@@ -54,6 +51,10 @@ class ReidModel:
     of rank 2, (N, D), holds an embedding of D values per image.
     """
 
+    OUTPUT = "(N, D) embedding"
+    MEAN = MEAN
+    STD = STD
+
     def __init__(
         self,
         model_path: str,
@@ -61,112 +62,24 @@ class ReidModel:
         std: Sequence[float] = STD,
         batch: int = 8,
     ) -> None:
-        self.model_path = model_path
-        probe = OnnxRunner(model_path)
-        if len(probe.graph_inputs) != 1:
-            raise ValueError(
-                f"{model_path}: expected one input, found {list(probe.graph_inputs)}"
-            )
-        ((self.input_name, spec),) = probe.graph_inputs.items()
-        self.input = InputSpec.read(model_path, spec.shape, spec.dtype)
-        if self.input.channels != 3:
-            raise ValueError(
-                f"{model_path}: expected an RGB input (3 channels), found "
-                f"{spec.shape}"
-            )
-        if len(mean) != 3 or len(std) != 3 or not all(s > 0 for s in std):
-            raise ValueError("mean and std take 3 values, and std must be positive")
-        self.normalize = self.input.dtype != dtypes.uint8
-        if not self.normalize and (tuple(mean) != MEAN or tuple(std) != STD):
-            raise ValueError(
-                f"{model_path}: the model takes uint8 pixels and normalizes them "
-                "itself: --mean and --std apply to float inputs only"
-            )
-        self.mean = tuple(float(m) for m in mean)
-        self.std = tuple(float(s) for s in std)
-        # TinyJit replays fixed shapes only, and Tinygrad's ONNX runner keeps the
-        # batch size of its first call: one runner per batch size (see vpipe-ocr)
-        sizes = batch_sizes(self.input.batch, batch)
-        self.batch = sizes[-1]
-        self.batch_sizes = sizes
-        self._runners = {
-            size: probe if size == sizes[0] else OnnxRunner(model_path)
-            for size in sizes
-        }
-        self._jits = {size: TinyJit(self._embedder(size)) for size in sizes}
-        self.output_name: str | None = None
+        super().__init__(model_path, batch, mean, std)
         self.dims = 0  # D, known once the model has run
 
-    def _embedder(self, size: int) -> Callable[[Tensor], Tensor]:
-        """The function that TinyJit compiles for a batch of `size` crops."""
-        runner = self._runners[size]
+    def check_output(self, shape: tuple[int, ...]) -> None:
+        self.dims = shape[1]
 
-        def embeddings(crops: Tensor) -> Tensor:
-            """(size, H, W, 3) uint8 crops on the host -> (size, D) embeddings of
-            length 1 on the device."""
-            # The crops are copied to the device here, where TinyJit replays the copy
-            images = crops.to(Device.DEFAULT)
-            if self.normalize:
-                mean = Tensor(self.mean, device=images.device)
-                std = Tensor(self.std, device=images.device)
-                images = ((images.float() - mean) / std).cast(self.input.dtype)
-            if self.input.layout == "NCHW":
-                images = images.permute(0, 3, 1, 2)
-            output = self._output(runner({self.input_name: images})).float()
-            # A black crop (padding) may give zeros: its length stays 0
-            length = (output * output).sum(axis=1, keepdim=True).sqrt()
-            result: Tensor = (output / length.maximum(1e-12)).realize()
-            return result
-
-        return embeddings
-
-    def _output(self, outputs: dict[str, Tensor]) -> Tensor:
-        """The first output of rank 2, (N, D)."""
-        if self.output_name is None:
-            ranked = [name for name, out in outputs.items() if out.ndim == 2]
-            if not ranked:
-                shapes = {name: tuple(out.shape) for name, out in outputs.items()}
-                raise ValueError(
-                    f"{self.model_path}: expected an (N, D) embedding output, found "
-                    f"{shapes}"
-                )
-            self.output_name = ranked[0]
-        output = outputs[self.output_name]
-        self.dims = int(output.shape[1])
-        return output
-
-    def warmup(self) -> None:
-        """Compiles the model for each batch size, on black crops.
-
-        The first runs take seconds, while Tinygrad compiles the kernels and
-        TinyJit captures them: doing it before reading stdin keeps that out of the
-        pipeline.
-        """
-        black = np.zeros((1, 1, 3), dtype=np.uint8)
-        for size in self._jits:
-            for _ in range(2):
-                self._embed(black, np.zeros((size, 4)), size)
-
-    def _embed(
-        self, frame: Frame, boxes: npt.NDArray[np.float64], size: int
-    ) -> npt.NDArray[np.float32]:
-        crops = crop_batch(frame, boxes, self.input.size, batch=size)
-        result: npt.NDArray[np.float32] = self._jits[size](crops).numpy()
-        return result[: len(boxes)]
+    def finish(self, output: Tensor) -> Tensor:
+        """Each embedding scaled to a length of 1, on the device."""
+        output = output.float()
+        # A black crop (padding) may give zeros: its length stays 0
+        length = (output * output).sum(axis=1, keepdim=True).sqrt()
+        return output / length.maximum(1e-12)
 
     def embed(
         self, frame: Frame, boxes: Sequence[Sequence[float]]
     ) -> npt.NDArray[np.float32]:
         """The embedding of each box of the frame, (N, D), each of length 1."""
-        rows = np.asarray(boxes, dtype=np.float64).reshape(-1, 4)
-        chunks = []
-        for start in range(0, len(rows), self.batch):
-            chunk = rows[start : start + self.batch]
-            size = min(s for s in self._jits if s >= len(chunk))
-            chunks.append(self._embed(frame, chunk, size))
-        if not chunks:
-            return np.zeros((0, self.dims), dtype=np.float32)
-        return np.concatenate(chunks)
+        return self.run(frame, boxes)
 
 
 class ReidPlugin(VPipePlugin):
@@ -200,13 +113,9 @@ class ReidPlugin(VPipePlugin):
         start = time.monotonic()
         with warming_up():
             self.model.warmup()
-        spec = self.model.input
-        height, width = spec.size
-        dtype = "float" if self.model.normalize else "uint8"
+        details = f"embeddings of {self.model.dims} values"
         self._log(
-            f"{model_path}: {height}x{width} {spec.layout} {dtype} input, "
-            f"embeddings of {self.model.dims} values, batches of "
-            f"{', '.join(map(str, self.model.batch_sizes))}, on {Device.DEFAULT}, "
+            f"{model_path}: {self.model.describe(details)}, "
             f"ready in {time.monotonic() - start:.1f}s"
         )
 
