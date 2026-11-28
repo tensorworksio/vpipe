@@ -9,6 +9,7 @@ This README is the SDK's reference. To write a plugin, start with [Write your fi
 | `__init__.py` | Public API: `PyShmArena`, `VPipePlugin`, `Frame`, `Meta`, `Detection`, `check_detection`, `ProtocolError`, `find_model`, `model_arg`, `models_dir`, `class_names`, `read_labels`, `onnx_metadata`, `VPIPE_VERSION`, `shm_dir`, `shm_path` |
 | `py.typed` | Tells type checkers that the package has type annotations |
 | `plugin.py` | `VPipePlugin`: stdio loop, `stdout` protection, zero-copy frame view, `process_frames`, `process_meta`, `emit`, `finish` |
+| `args.py` | `positive_int()`, `fraction()`, `name_list()`, `per_channel()`, `attribute_name()`: argparse types for the options of plugins (see [Command-line options](#command-line-options)) |
 | `models.py` | `models_dir()`, `find_model()`, `model_arg()`: where plugins find their models. `class_names()`, `read_labels()`, `onnx_metadata()`: their class names |
 | `protocol.py` | `check_line()`: checks that a JSONL line points at a frame the SDK can read. `Detection` and `check_detection()`: one entry of `detections` |
 | `tensor_bridge.py` | `frame_tensor()`, `crop()`, `to_nchw()`, `letterbox()`, `crop_batch()`: frames → `tinygrad.Tensor` model inputs. `InputSpec`, `batch_sizes()`: the input of a model that reads crops, and the batches to compile it for |
@@ -114,6 +115,23 @@ Keep the keys you don't know, in a detection as in the line. `vpipe.check_detect
 Every plugin started with `main()` gets `--help`, which shows the class docstring, and `--on-error pass|drop|raise`, or `pass|raise` with `process_meta` (see [When a line fails](#when-a-line-fails)). To add options, override two class methods: `add_arguments` declares them on an `argparse` parser, and `from_args` builds the plugin from the parsed values. Step 4 of the guide, [Add an option](../../plugins/README.md#4-add-an-option), adds one.
 
 `from_argv(argv)` does the same as `main()` without running the plugin, which is handy in tests: `BrightnessPlugin.from_argv(["--min", "50"])`.
+
+`vpipe.args` holds the argparse types that the official plugins share, so that an option is read and checked the same way everywhere, with the same message when a value is refused:
+
+| Type | Takes | Refuses |
+| :--- | :--- | :--- |
+| `positive_int` | An integer of at least 1: a batch size | `0`, `-3` |
+| `fraction` | A number from 0 to 1: a score, an overlap | `1.5` |
+| `name_list` | Comma-separated names, such as classes: `car, truck,,bus` gives `["car", "truck", "bus"]` | — |
+| `per_channel` | `R,G,B`, or one number for the three channels: a mean or a standard deviation | `1,2` |
+| `attribute_name` | The name of an attribute of the detections | an empty name |
+
+```python
+from vpipe.args import name_list, positive_int
+
+parser.add_argument("--on", type=name_list, help="comma-separated classes")
+parser.add_argument("--batch", type=positive_int, default=4)
+```
 
 Conventions, so that every plugin takes the same flags:
 
