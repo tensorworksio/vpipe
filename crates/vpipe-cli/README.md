@@ -370,12 +370,14 @@ vpipe-top  /dev/shm  74.7 MiB of 7.8 GiB used  ░░░░░░░░░░░
 
 /vpipe_cam1  1280×720 · 16 slots · 42.2 MiB · 25.5 fps · newest frame #101, 12 ms old
   slots  ░░░░░█░░░░░░░░░░  1/16 busy
+         oldest: slot 5, frame #101, held 12 ms, the newest
     69973  vpipe-source --lavfi testsrc2=size=1280x720:rate=25 --realtime --shm /vpipe_cam1
     69974  vpipe-probe --name det
     69977  vpipe-sink
 
 /vpipe_cam2  640×480 · 8 slots · 7.0 MiB · 10.0 fps · newest frame #44, 17 ms old
   slots  ░░░█░░░░  1/8 busy
+         oldest: slot 3, frame #44, held 17 ms, the newest
     69975  vpipe-source --lavfi testsrc2=size=640x480:rate=10 --realtime --shm /vpipe_cam2
     69978  vpipe-sink
 ```
@@ -389,6 +391,7 @@ Each source has its own arena, so each pipeline gets one block. A stage that rea
 | `fps` | How fast the newest `frame_id` grows between two refreshes: the frames the source decodes, dropped ones included. Not shown with `--once`, which reads only once |
 | `newest frame` | Its `frame_id`, and its age (now − `timestamp_ns`). An age over a second, in yellow, means the source stopped writing |
 | `slots` | One cell per slot (64 per row): free `░`, busy `█` (green: one reference, yellow: more, after a `vpipe-tee`) |
+| `oldest` | The busy slot held the longest: the frame it holds, how long ago the source wrote it, and how many frames came after it. Over a second, it's yellow. A slot that a stage leaked (it dropped a line without releasing it) stays there, held longer and further behind at each refresh, while the other slots cycle. Only shown when a slot is busy. A slot the source is filling has no frame yet, and isn't counted |
 | Processes | One line per process that maps the arena, with its command line: `/proc/<pid>/maps` on Linux, `lsof` and `ps` on macOS. None means the arena is **stale** (its source was killed with `SIGKILL`), and the `rm` command that removes it is shown |
 
 It maps each arena once and only reads it: like `vpipe-probe`, it never retains or releases a slot. It leaves itself out of the processes, and any other `vpipe-top` too: they map every arena only to read it, so an arena that only they map is still reported stale. It drops its mapping as soon as the arena's file is gone, so the memory is given back. Files that aren't vpipe arenas, or belong to another user, are skipped.

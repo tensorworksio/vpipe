@@ -29,10 +29,21 @@ pub struct ArenaView {
     pub frame_size: Option<(u32, u32)>,
     /// `frame_id` and `timestamp_ns` of the newest frame
     pub newest: Option<(u64, u64)>,
+    /// The busy slot that holds the oldest frame: the one held the longest
+    pub oldest_busy: Option<Held>,
     /// Frames decoded per second by the source (dropped ones included), from the
     /// growth of the newest `frame_id` since the previous snapshot
     pub fps: Option<f64>,
     pub procs: Vec<Process>,
+}
+
+/// A busy slot, and the frame it holds
+#[derive(Debug, Clone, PartialEq)]
+pub struct Held {
+    pub slot: usize,
+    pub frame_id: u64,
+    /// When the source wrote the frame
+    pub timestamp_ns: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -114,10 +125,22 @@ fn own_files(dir: &Path) -> Vec<(String, PathBuf, u64)> {
 
 fn read_arena(arena: &ShmArena, name: String, path: PathBuf, file_bytes: u64) -> ArenaView {
     let slots = 0..arena.num_slots();
-    let ref_counts = slots
+    let ref_counts: Vec<u32> = slots
         .clone()
         .map(|slot| arena.ref_count(slot).unwrap_or(0))
         .collect();
+    // A slot being filled has no timestamp yet: the source holds it, not a stage
+    let oldest_busy = slots
+        .clone()
+        .filter(|&slot| ref_counts[slot] > 0)
+        .filter_map(|slot| Some((slot, arena.frame_meta(slot).ok()?)))
+        .filter(|(_, meta)| meta.timestamp_ns != 0)
+        .min_by_key(|(_, meta)| meta.timestamp_ns)
+        .map(|(slot, meta)| Held {
+            slot,
+            frame_id: meta.frame_id,
+            timestamp_ns: meta.timestamp_ns,
+        });
     // The newest frame the source wrote: a slot never written has no timestamp
     let newest = slots
         .filter_map(|slot| arena.frame_meta(slot).ok())
@@ -132,8 +155,37 @@ fn read_arena(arena: &ShmArena, name: String, path: PathBuf, file_bytes: u64) ->
         newest: newest
             .as_ref()
             .map(|meta| (meta.frame_id, meta.timestamp_ns)),
+        oldest_busy,
         fps: None,
         procs: Vec::new(),
+    }
+}
+
+/// The busy slot held the longest: how long, and how many frames came after its own.
+/// A slot leaked by a stage stays behind while the other slots cycle.
+fn held_longest(held: &Held, arena: &ArenaView, now_ns: u64, style: &Style) -> String {
+    let age_ms = now_ns.saturating_sub(held.timestamp_ns) as f64 / 1e6;
+    let age = if age_ms < 1000.0 {
+        format!("{age_ms:.0} ms")
+    } else {
+        format!("{:.1} s", age_ms / 1000.0)
+    };
+    let behind = match arena
+        .newest
+        .map_or(0, |(newest, _)| newest.saturating_sub(held.frame_id))
+    {
+        0 => "the newest".to_string(),
+        1 => "1 frame behind".to_string(),
+        n => format!("{n} frames behind"),
+    };
+    let text = format!(
+        "oldest: slot {}, frame #{}, held {age}, {behind}",
+        held.slot, held.frame_id
+    );
+    if age_ms < 1000.0 {
+        text
+    } else {
+        style.yellow(&text)
     }
 }
 
@@ -290,6 +342,14 @@ fn render_arena(
         };
         let _ = writeln!(out, "  {label:<5}  {cells}{total}");
     }
+    if let Some(held) = &arena.oldest_busy {
+        let _ = writeln!(
+            out,
+            "  {:<5}  {}",
+            "",
+            held_longest(held, arena, now_ns, style)
+        );
+    }
 
     if arena.procs.is_empty() {
         let stale = format!(
@@ -324,6 +384,7 @@ mod tests {
             ref_counts,
             frame_size: Some((1280, 720)),
             newest: Some((1042, 1_000_000_000 - 12_000_000)),
+            oldest_busy: None,
             fps: Some(25.0),
             procs: procs
                 .iter()
@@ -402,6 +463,44 @@ vpipe-top  /dev/shm  150.7 MiB of 7.5 GiB used  ░░░░░░░░░░�
             None,
         );
         assert!(text.contains("\x1b[2m░\x1b[0m\x1b[32m█\x1b[0m\x1b[33m█\x1b[0m"));
+    }
+
+    #[test]
+    fn the_slot_held_longest_is_shown_under_the_slots() {
+        let mut view = arena("/vpipe_cam1", vec![1, 1, 0, 0], &[(10, "x")]);
+        view.oldest_busy = Some(Held {
+            slot: 1,
+            frame_id: 1041,
+            timestamp_ns: 1_000_000_000 - 52_000_000,
+        });
+        let text = render(&snapshot(vec![view.clone()]), &Style { color: false }, None);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines[3], "  slots  ██░░  2/4 busy");
+        assert_eq!(
+            lines[4],
+            "         oldest: slot 1, frame #1041, held 52 ms, 1 frame behind"
+        );
+
+        // A leak: held for a minute while 1000 newer frames went through, in yellow
+        view.newest = Some((2041, 61_000_000_000));
+        view.oldest_busy = Some(Held {
+            slot: 0,
+            frame_id: 1041,
+            timestamp_ns: 1_000_000_000,
+        });
+        let mut snap = snapshot(vec![view.clone()]);
+        snap.now_ns = 61_500_000_000;
+        let text = render(&snap, &Style { color: true }, None);
+        assert!(text.contains(
+            "\x1b[33moldest: slot 0, frame #1041, held 60.5 s, 1000 frames behind\x1b[0m"
+        ));
+
+        view.newest = Some((1041, 1_000_000_000));
+        let text = render(&snapshot(vec![view]), &Style { color: false }, None);
+        assert!(
+            text.contains("frame #1041, held 0 ms, the newest\n"),
+            "{text}"
+        );
     }
 
     #[test]
