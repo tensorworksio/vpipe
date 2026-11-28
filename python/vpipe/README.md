@@ -44,7 +44,7 @@ The default `process_frames` calls `process_frame` on each frame. Batch the fram
 
 ### Plugins that read only the JSON (`process_meta`)
 
-Some plugins work during the frame lifecycle, between `vpipe-source` and `vpipe-sink`, without reading the pixels: a tracker reads only the boxes of the lines. Such a plugin overrides `process_meta(meta)` instead of `process_frame`: the SDK then maps no arena and releases no slot, and the plugin costs nothing per frame beyond its own work. What consumes the finished stream after `vpipe-sink` (counting, alerts, MQTT) isn't a plugin: it is `jq` or a script of your own, reading the lines that the sink echoes (see the [examples](../../examples)). This one adds the number of detections of each class to each line, and writes the totals at the end:
+Some plugins work during the frame lifecycle, between `vpipe-source` and `vpipe-sink`, without reading the pixels: a tracker reads only the boxes of the lines. Such a plugin overrides `process_meta(meta)` instead of `process_frame`: the SDK then maps no arena and releases no slot, and the plugin costs nothing per frame beyond its own work. What consumes the finished stream after `vpipe-sink` (counting, alerts, MQTT) isn't a plugin: it is `jq` or a script of your own, reading the lines that the sink echoes (see the [examples](../../examples/README.md)). This one adds the number of detections of each class to each line, and writes the totals at the end:
 
 ```python
 from collections import Counter

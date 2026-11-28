@@ -20,7 +20,7 @@ flowchart LR
 
 ## Run it
 
-It needs the `vpipe-*` tools and the official plugins (`./install.sh --plugins`, see [Install](../../README.md#install)), which bring `uv`, then `curl` and `jq`, and the vehicle detector `yolo26n.onnx`, which you export with Ultralytics, as in the [Quick start](../../README.md#4-detect-objects). `get-models.sh` checks that it's there, and says how to make it otherwise.
+First, set up what every example needs: see [Before you start](../README.md#before-you-start). This one also needs `jq`.
 
 ```bash
 ./get-models.sh              # paris.mp4 here, and a check of yolo26n.onnx
@@ -28,7 +28,11 @@ It needs the `vpipe-*` tools and the official plugins (`./install.sh --plugins`,
 ./count.sh paris.mp4 --out cars.mp4 -- -c:v libx264 -pix_fmt yuv420p   # records instead
 ```
 
-The options after the input go to [`vpipe-view`](../../crates/vpipe-cli/README.md#vpipe-view). The detector compiles for about 30 seconds before the first frame. Then each vehicle prints one line when it crosses the line, with the time in the video (`at_s`), its `track_id`, the direction, and the line's totals so far. On `paris.mp4`:
+The options after the input go to [`vpipe-view`](../../crates/vpipe-cli/README.md#vpipe-view). The detector compiles for about 30 seconds before the first frame.
+
+## What you get
+
+Each vehicle prints one line when it crosses the line, with the time in the video (`at_s`), its `track_id`, the direction, and the line's totals so far. On `paris.mp4`:
 
 ```json
 {"at_s":2.068733333,"track_id":1,"class":"car","line":"count","direction":"in","totals":{"in":{"car":1}}}
@@ -53,7 +57,26 @@ The two cars that come toward the camera, in the left lanes, cross it `in`, and 
 
 A recording made with `--out` keeps the video's timing, so `at_s` finds a crossing in it: `ffmpeg -ss 4.8 -i cars.mp4 -frames:v 1 car10.jpg`. `vpipe-view` shows each vehicle's `track_id` in its label (`car #10 0.92`), and the line, in yellow: `count.sh` asks `events.py --draw-args cars.toml` for the [`--draw`](../../crates/vpipe-cli/README.md#vpipe-view) options of the file's lines and zones. `vpipe-view` draws their geometry, and knows nothing of the file.
 
-## The line
+## How it works
+
+The stages are generic: the example only chooses their options.
+
+| Stage | Option | Why |
+| :--- | :--- | :--- |
+| `vpipe-detect` | `--conf 0.1` | `vpipe-track` uses the low-score boxes to keep following a vehicle that becomes blurred or hidden, as ByteTrack does. A vehicle whose track breaks while it crosses the line isn't counted: its new track starts on the other side |
+| `vpipe-detect` | `--classes car,truck,bus,motorcycle` | Keeps only the vehicles of YOLO26n's 80 COCO classes |
+| `vpipe-track` | its defaults | Gives each vehicle a `track_id`: `events.py` only follows tracked objects, so each crossing counts once |
+| `vpipe-view` | `--draw` from `events.py --draw-args` | Draws the lines and zones of the file over the frames |
+| `events.py` | `cars.toml` (`PLACES`) | The counting line. It runs after `vpipe-sink`: it reads only the lines, and holds no frame |
+| `jq` | `foreach ... select(.event == "line_cross")` | One line per vehicle counted, with the totals of its line so far |
+
+`jq` comes **after** `vpipe-sink`, since it drops lines: see [Building pipelines](../../crates/vpipe-cli/README.md#building-pipelines).
+
+## Adapt it to your camera
+
+The line and the zones are the example's own settings, in a file that only `events.py` reads: to count somewhere else, change the file, not the stages.
+
+### The line
 
 [`cars.toml`](./cars.toml) holds one line, `count`, across the avenue of `paris.mp4`, in coordinates relative to the frame, so it fits any resolution of the video:
 
@@ -73,7 +96,7 @@ A car crosses it when the bottom-center of its box, where its wheels touch the r
 PLACES=webcam.toml ./count.sh /dev/video0   # a webcam (0 on macOS)
 ```
 
-## The places file
+### The places file
 
 A TOML file of `[[line]]` and `[[zone]]` tables. Their points are `[x, y]` relative to the frame, in [0, 1]: `[0, 0]` is the top-left corner and `[1, 1]` the bottom-right one, so one file fits a camera at any resolution.
 
@@ -141,20 +164,7 @@ The events are JSON lines, so the answers are `jq` filters. With `events.py` in 
 
 To publish them to an [MQTT](https://mqtt.org) broker, one message per line, end with `| mosquitto_pub -h localhost -t vpipe/cars -l`, and give `jq` `--unbuffered`, so that each message goes out at once.
 
-## How the stages are set
-
-| Stage | Option | Why |
-| :--- | :--- | :--- |
-| `vpipe-detect` | `--conf 0.1` | `vpipe-track` uses the low-score boxes to keep following a vehicle that becomes blurred or hidden, as ByteTrack does. A vehicle whose track breaks while it crosses the line isn't counted: its new track starts on the other side |
-| `vpipe-detect` | `--classes car,truck,bus,motorcycle` | Keeps only the vehicles of YOLO26n's 80 COCO classes |
-| `vpipe-track` | its defaults | Gives each vehicle a `track_id`: `events.py` only follows tracked objects, so each crossing counts once |
-| `vpipe-view` | `--draw` from `events.py --draw-args` | Draws the lines and zones of the file over the frames |
-| `events.py` | `cars.toml` (`PLACES`) | The counting line. It runs after `vpipe-sink`: it reads only the lines, and holds no frame |
-| `jq` | `foreach ... select(.event == "line_cross")` | One line per vehicle counted, with the totals of its line so far |
-
-`jq` comes **after** `vpipe-sink`, since it drops lines: see [Building pipelines](../../crates/vpipe-cli/README.md#building-pipelines).
-
-## Model and sample video
+## Models and data
 
 `get-models.sh` downloads the video from its author. Neither is part of vpipe, and both keep their own licenses:
 
