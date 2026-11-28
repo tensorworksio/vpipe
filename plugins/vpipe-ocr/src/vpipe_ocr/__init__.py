@@ -1,24 +1,16 @@
 """vpipe-ocr: reads the text inside detections, such as license plates, with an
 ONNX text recognition model run by Tinygrad.
 
-The boxes of the chosen classes are cropped on the host and stretched to the
-model's input size (`crop_batch`): only the crops are copied to the device, where
-the model reads them in batches of a fixed size, compiled with TinyJit. The model
+`CropModel` crops the boxes of the chosen classes on the host, stretched to the
+model's input size: only the crops are copied to the device, where the model reads
+them in batches of a fixed size, compiled with TinyJit. The model
 outputs, for each crop, the probabilities of each character of the alphabet at
 each position, which are decoded on the host.
 """
 
 import argparse
 import time
-from collections.abc import Callable, Sequence
-
-import numpy as np
-import numpy.typing as npt
-from tinygrad.device import Device
-from tinygrad.dtype import dtypes
-from tinygrad.engine.jit import TinyJit
-from tinygrad.nn.onnx import OnnxRunner
-from tinygrad.tensor import Tensor
+from collections.abc import Sequence
 
 from vpipe import (
     Frame,
@@ -30,15 +22,13 @@ from vpipe import (
     models_dir,
 )
 from vpipe.args import name_list, positive_int
-from vpipe.tensor_bridge import InputSpec, batch_sizes, crop_batch, warming_up
+from vpipe.crop_model import CropModel
+from vpipe.tensor_bridge import warming_up
 
 from .decode import decode, probabilities
 
-# BT.601 luma, as OpenCV's RGB to gray conversion, for models that read gray images
-GRAY = (0.299, 0.587, 0.114)
 
-
-class OcrModel:
+class OcrModel(CropModel):
     """A text recognition model in ONNX: fast-plate-ocr's plate models, or CTC
     models (CRNN, PaddleOCR, ...) whose input is in [0, 1].
 
@@ -49,94 +39,26 @@ class OcrModel:
     plate's region, ...) are ignored.
     """
 
+    OUTPUT_RANK = 3
+    OUTPUT = "(N, positions, characters)"
+    CHANNELS = (1, 3)
+
     def __init__(self, model_path: str, alphabet: str, batch: int = 4) -> None:
-        self.model_path = model_path
+        # A frame's crops go to the smallest batch they fit in, so that one plate
+        # doesn't pay for 4
+        super().__init__(model_path, batch)
         self.alphabet = alphabet
-        probe = OnnxRunner(model_path)
-        if len(probe.graph_inputs) != 1:
-            raise ValueError(
-                f"{model_path}: expected one input, found {list(probe.graph_inputs)}"
-            )
-        ((self.input_name, spec),) = probe.graph_inputs.items()
-        self.input = InputSpec.read(model_path, spec.shape, spec.dtype)
-        # TinyJit replays fixed shapes only, and Tinygrad's ONNX runner keeps the
-        # batch size of its first call: one runner per batch size. A frame's crops
-        # go to the smallest batch they fit in, so that one plate doesn't pay for 4
-        sizes = batch_sizes(self.input.batch, batch)
-        self.batch = sizes[-1]
-        self.batch_sizes = sizes
-        self._runners = {
-            size: probe if size == sizes[0] else OnnxRunner(model_path)
-            for size in sizes
-        }
-        self._jits = {size: TinyJit(self._scorer(size)) for size in sizes}
-        self.output_name: str | None = None
         self.positions = 0  # T, known once the model has run
 
-    def _scorer(self, size: int) -> Callable[[Tensor], Tensor]:
-        """The function that TinyJit compiles for a batch of `size` crops."""
-        runner = self._runners[size]
-
-        def scores(crops: Tensor) -> Tensor:
-            """(size, H, W, 3) uint8 crops on the host -> (size, T, C) float scores
-            on the device."""
-            # The crops are copied to the device here, where TinyJit replays the copy
-            images = crops.to(Device.DEFAULT)
-            if self.input.channels == 1:
-                weights = Tensor(GRAY, device=images.device).reshape(3, 1)
-                images = (images.float() @ weights).round()
-            if self.input.layout == "NCHW":
-                images = images.permute(0, 3, 1, 2)
-            if self.input.dtype == dtypes.uint8:
-                images = images.cast(dtypes.uint8)
-            else:
-                images = (images.float() / 255).cast(self.input.dtype)
-            outputs = runner({self.input_name: images})
-            output = self._output(outputs)
-            result: Tensor = output.float().realize()
-            return result
-
-        return scores
-
-    def _output(self, outputs: dict[str, Tensor]) -> Tensor:
-        """The first output of rank 3, (N, T, C), checked against the alphabet."""
-        if self.output_name is None:
-            ranked = [name for name, out in outputs.items() if out.ndim == 3]
-            if not ranked:
-                shapes = {name: tuple(out.shape) for name, out in outputs.items()}
-                raise ValueError(
-                    f"{self.model_path}: expected an (N, positions, characters) "
-                    f"output, found {shapes}"
-                )
-            self.output_name = ranked[0]
-        output = outputs[self.output_name]
-        _, positions, characters = (int(n) for n in output.shape)
+    def check_output(self, shape: tuple[int, ...]) -> None:
+        """The number of characters per position, checked against the alphabet."""
+        _, positions, characters = shape
         if characters != len(self.alphabet):
             raise ValueError(
                 f"{self.model_path}: the model scores {characters} characters per "
                 f"position, but --alphabet has {len(self.alphabet)}"
             )
         self.positions = positions
-        return output
-
-    def warmup(self) -> None:
-        """Compiles the model for each batch size, on black crops.
-
-        The first runs take seconds, while Tinygrad compiles the kernels and
-        TinyJit captures them: doing it before reading stdin keeps that out of the
-        pipeline.
-        """
-        black = np.zeros((1, 1, 3), dtype=np.uint8)
-        for size in self._jits:
-            for _ in range(2):
-                self._scores(black, np.zeros((size, 4)), size)
-
-    def _scores(
-        self, frame: Frame, boxes: npt.NDArray[np.float64], size: int
-    ) -> npt.NDArray[np.float32]:
-        crops = crop_batch(frame, boxes, self.input.size, batch=size)
-        scores: npt.NDArray[np.float32] = self._jits[size](crops).numpy()
-        return scores[: len(boxes)]
 
     def read(
         self,
@@ -146,14 +68,9 @@ class OcrModel:
         ctc: bool = False,
     ) -> list[tuple[str, float]]:
         """The text inside each box of the frame, with its score (see `decode`)."""
-        rows = np.asarray(boxes, dtype=np.float64).reshape(-1, 4)
-        texts: list[tuple[str, float]] = []
-        for start in range(0, len(rows), self.batch):
-            chunk = rows[start : start + self.batch]
-            size = min(s for s in self._jits if s >= len(chunk))
-            probs = probabilities(self._scores(frame, chunk, size))
-            texts += decode(probs, self.alphabet, pad, ctc)
-        return texts
+        if not len(boxes):
+            return []
+        return decode(probabilities(self.run(frame, boxes)), self.alphabet, pad, ctc)
 
 
 class OcrPlugin(VPipePlugin):
@@ -187,14 +104,10 @@ class OcrPlugin(VPipePlugin):
         start = time.monotonic()
         with warming_up():
             self.model.warmup()
-        spec = self.model.input
-        height, width = spec.size
-        dtype = "uint8" if spec.dtype == dtypes.uint8 else "float"
+        details = f"{self.model.positions} positions of {len(alphabet)} characters"
         self._log(
-            f"{model_path}: {height}x{width} {spec.layout} {dtype} input, "
-            f"{self.model.positions} positions of {len(alphabet)} characters, "
-            f"batches of {', '.join(map(str, self.model.batch_sizes))}, on "
-            f"{Device.DEFAULT}, ready in {time.monotonic() - start:.1f}s"
+            f"{model_path}: {self.model.describe(details)}, "
+            f"ready in {time.monotonic() - start:.1f}s"
         )
 
     @classmethod
