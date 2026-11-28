@@ -3,7 +3,7 @@ use memmap2::{MmapMut, MmapOptions};
 use std::fs::{File, OpenOptions};
 use std::os::fd::AsRawFd;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{fence, AtomicU32, AtomicU64, Ordering};
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 compile_error!("vpipe supports Linux and macOS only");
@@ -106,6 +106,42 @@ impl std::fmt::Display for SlotOutOfRange {
 }
 
 impl std::error::Error for SlotOutOfRange {}
+
+/// `frame_id` of a slot that holds no frame: from `acquire_free_slot` until the
+/// source's `write_frame_meta`, while the pixels are being written. Never a real id.
+pub const NO_FRAME: u64 = u64::MAX;
+
+/// Returned (inside `anyhow::Error`) by `check_frame` when a slot no longer holds the
+/// frame of a line. Its slot was free at some point, so the line holds no reference
+/// to it: the stages must neither read its pixels nor release or retain it.
+#[derive(Debug)]
+pub struct StaleFrame {
+    pub shm_name: String,
+    pub slot_id: usize,
+    /// The line's `frame_id`
+    pub expected: u64,
+    /// The slot header's, `None` while the slot is being refilled
+    pub found: Option<u64>,
+}
+
+impl std::fmt::Display for StaleFrame {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.found {
+            Some(found) => write!(
+                f,
+                "Slot {} of {} holds frame #{}, not #{}: the slot was released and refilled",
+                self.slot_id, self.shm_name, found, self.expected
+            ),
+            None => write!(
+                f,
+                "Slot {} of {} is being refilled, it no longer holds frame #{}",
+                self.slot_id, self.shm_name, self.expected
+            ),
+        }
+    }
+}
+
+impl std::error::Error for StaleFrame {}
 
 /// Identifies a vpipe arena file: the first 8 bytes of `shm_path(name)`
 pub const ARENA_MAGIC: [u8; 8] = *b"VPIPESHM";
@@ -396,7 +432,30 @@ impl ShmArena {
         })
     }
 
-    /// Finds a slot with ref_count == 0 and claims it by setting ref_count = 1
+    /// Checks that a slot still holds frame `frame_id`, the one of the line that points
+    /// at it. Call it before reading the pixels, and again after: a refill that
+    /// overlapped the read is then seen (the source clears `frame_id` before writing
+    /// any pixel, see `acquire_free_slot`). Fails with `StaleFrame`.
+    pub fn check_frame(&self, slot_id: usize, frame_id: u64) -> Result<()> {
+        let hdr = self.header(slot_id)?;
+        // Pairs with the fence of acquire_free_slot: if the pixels read before this
+        // call came from a refill, the cleared frame_id is visible here
+        fence(Ordering::Acquire);
+        let found = hdr.frame_id.load(Ordering::Acquire);
+        if found != frame_id {
+            bail!(StaleFrame {
+                shm_name: self.shm_name.clone(),
+                slot_id,
+                expected: frame_id,
+                found: (found != NO_FRAME).then_some(found),
+            });
+        }
+        Ok(())
+    }
+
+    /// Finds a slot with ref_count == 0 and claims it by setting ref_count = 1. Its
+    /// header then holds no frame (`NO_FRAME`, `timestamp_ns` 0) until
+    /// `write_frame_meta`, so `check_frame` sees that its pixels are being rewritten.
     pub fn acquire_free_slot(&self, start_hint: usize) -> Option<usize> {
         for i in 0..self.num_slots {
             let slot_id = (start_hint + i) % self.num_slots;
@@ -406,6 +465,10 @@ impl ShmArena {
                 .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Relaxed)
                 .is_ok()
             {
+                hdr.frame_id.store(NO_FRAME, Ordering::Relaxed);
+                hdr.timestamp_ns.store(0, Ordering::Relaxed);
+                // The pixel writes that follow can't be seen before the cleared header
+                fence(Ordering::Release);
                 return Some(slot_id);
             }
         }
@@ -796,14 +859,24 @@ mod tests {
         timestamp_ns: 1_729_248_000_123_456,
     };
 
+    /// The header of a slot just acquired: no frame yet
+    const NO_META: FrameMeta = FrameMeta {
+        width: 0,
+        height: 0,
+        channels: 0,
+        frame_id: NO_FRAME,
+        timestamp_ns: 0,
+    };
+
     #[test]
     fn frame_meta_is_shared_between_mappings() {
         let guard = ShmGuard::new("frame_meta");
         let source = ShmArena::create(&guard.0, NUM_SLOTS, FRAME_BYTES).unwrap();
         let reader = ShmArena::open(&guard.0).unwrap();
 
+        assert_eq!(reader.frame_meta(0).unwrap(), FrameMeta::default());
         let slot_id = source.acquire_free_slot(0).unwrap();
-        assert_eq!(reader.frame_meta(slot_id).unwrap(), FrameMeta::default());
+        assert_eq!(reader.frame_meta(slot_id).unwrap(), NO_META);
         source.write_frame_meta(slot_id, &META).unwrap();
         assert_eq!(reader.frame_meta(slot_id).unwrap(), META);
     }
@@ -831,8 +904,90 @@ mod tests {
             let err = arena.write_frame_meta(slot_id, &meta).unwrap_err();
             assert!(err.to_string().contains("doesn't fill"), "{err}");
         }
-        assert_eq!(arena.frame_meta(slot_id).unwrap(), FrameMeta::default());
+        assert_eq!(arena.frame_meta(slot_id).unwrap(), NO_META);
         assert!(arena.write_frame_meta(NUM_SLOTS, &META).is_err());
+    }
+
+    /// The `StaleFrame` inside a `check_frame` error
+    fn stale(result: Result<()>) -> StaleFrame {
+        let err = result.unwrap_err();
+        let message = err.to_string();
+        let stale = err.downcast::<StaleFrame>().unwrap();
+        assert_eq!(message, stale.to_string());
+        stale
+    }
+
+    #[test]
+    fn check_frame_accepts_the_frame_the_slot_holds() {
+        let guard = ShmGuard::new("check_frame");
+        let source = ShmArena::create(&guard.0, NUM_SLOTS, FRAME_BYTES).unwrap();
+        let reader = ShmArena::open(&guard.0).unwrap();
+        let slot_id = source.acquire_free_slot(0).unwrap();
+        source.write_frame_meta(slot_id, &META).unwrap();
+
+        reader.check_frame(slot_id, META.frame_id).unwrap();
+        // Checking changes nothing: it can be done again, after reading the pixels
+        reader.check_frame(slot_id, META.frame_id).unwrap();
+        assert_eq!(reader.ref_count(slot_id).unwrap(), 1);
+    }
+
+    #[test]
+    fn check_frame_refuses_a_slot_that_holds_another_frame() {
+        let guard = ShmGuard::new("check_frame_other");
+        let arena = ShmArena::create(&guard.0, NUM_SLOTS, FRAME_BYTES).unwrap();
+        let slot_id = arena.acquire_free_slot(2).unwrap();
+        arena.write_frame_meta(slot_id, &META).unwrap();
+
+        let err = stale(arena.check_frame(slot_id, 3));
+        assert_eq!((err.slot_id, err.expected, err.found), (2, 3, Some(42)));
+        assert_eq!(
+            err.to_string(),
+            format!(
+                "Slot 2 of {} holds frame #42, not #3: the slot was released and refilled",
+                guard.0
+            )
+        );
+    }
+
+    #[test]
+    fn check_frame_refuses_a_slot_being_refilled() {
+        let guard = ShmGuard::new("check_frame_refill");
+        let arena = ShmArena::create(&guard.0, NUM_SLOTS, FRAME_BYTES).unwrap();
+        let slot_id = arena.acquire_free_slot(0).unwrap();
+        arena.write_frame_meta(slot_id, &META).unwrap();
+        arena.release_slot(slot_id).unwrap();
+        // Until the source refills the slot, it still holds frame 42
+        arena.check_frame(slot_id, META.frame_id).unwrap();
+
+        // The source claims it again: its pixels are about to change
+        assert_eq!(arena.acquire_free_slot(slot_id), Some(slot_id));
+        let err = stale(arena.check_frame(slot_id, META.frame_id));
+        assert_eq!(err.found, None);
+        assert_eq!(
+            err.to_string(),
+            format!(
+                "Slot 0 of {} is being refilled, it no longer holds frame #42",
+                guard.0
+            )
+        );
+        let cleared = arena.frame_meta(slot_id).unwrap();
+        assert_eq!((cleared.frame_id, cleared.timestamp_ns), (NO_FRAME, 0));
+
+        let next = FrameMeta {
+            frame_id: 46,
+            ..META
+        };
+        arena.write_frame_meta(slot_id, &next).unwrap();
+        assert_eq!(stale(arena.check_frame(slot_id, 42)).found, Some(46));
+        arena.check_frame(slot_id, 46).unwrap();
+    }
+
+    #[test]
+    fn check_frame_rejects_out_of_range_slots() {
+        let guard = ShmGuard::new("check_frame_range");
+        let arena = ShmArena::create(&guard.0, NUM_SLOTS, FRAME_BYTES).unwrap();
+        let err = arena.check_frame(NUM_SLOTS, 0).unwrap_err();
+        assert!(err.is::<SlotOutOfRange>());
     }
 
     #[test]

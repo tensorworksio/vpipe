@@ -91,11 +91,11 @@ The header is exactly one CPU cache line, so the atomic counter of one slot neve
 | 4 | 4 | `width` | `AtomicU32` | Frame width in pixels |
 | 8 | 4 | `height` | `AtomicU32` | Frame height in pixels |
 | 12 | 4 | `channels` | `AtomicU32` | Channels per pixel (3 for RGB) |
-| 16 | 8 | `frame_id` | `AtomicU64` | Frame counter |
-| 24 | 8 | `timestamp_ns` | `AtomicU64` | Capture time in nanoseconds |
+| 16 | 8 | `frame_id` | `AtomicU64` | Frame counter. `NO_FRAME` (`u64::MAX`) while the source writes new pixels |
+| 24 | 8 | `timestamp_ns` | `AtomicU64` | Capture time in nanoseconds. 0 while the source writes new pixels |
 | 32 | 32 | `_padding` | `[u8; 32]` | Pads the header to 64 bytes |
 
-Every field is atomic because several processes share the header. `width` to `timestamp_ns` are written once per frame by the source (`write_frame_meta`), before it emits the JSON line, and read with `frame_meta`.
+Every field is atomic because several processes share the header. `width` to `timestamp_ns` are written once per frame by the source (`write_frame_meta`), before it emits the JSON line, and read with `frame_meta`. Until then, from `acquire_free_slot` on, the header holds no frame: `frame_id` is `NO_FRAME` and `timestamp_ns` is 0.
 
 The payload is raw `uint8` pixels in `HWC` order (RGB), read-only for every downstream stage.
 
@@ -153,6 +153,14 @@ stateDiagram-v2
 
 A frame split into two branches goes 0 → 1 (source) → 2 (tee) → 1 (the sink of one branch) → 0 (the sink of the other).
 
+### Stale lines
+
+A line names its slot (`memory.slot_id`) and its frame (`frame_id`). The slot header holds the `frame_id` of the frame in the slot. When the two differ, the slot was free at some point, and the source refilled it. So every reference to the line's frame was already released, and the line holds none. That happens when a stage releases a slot too early (a bug), or when saved lines are replayed.
+
+`check_frame(slot_id, frame_id)` finds such a line, with a `StaleFrame` error. The stages call it before they read the pixels, and again after, so that a refill that overlapped the read is seen too. They never release or retain the slot of a stale line: that would take a reference away from the new frame.
+
+A refill can't go unseen, because the source clears `frame_id` (to `NO_FRAME`) before it writes any pixel. A `Release` fence in `acquire_free_slot` and an `Acquire` fence in `check_frame` order the two: if a stage read new pixels, its second check sees the cleared `frame_id`, or the new one. This is the pattern of a sequence lock.
+
 ---
 
 ## API
@@ -169,6 +177,7 @@ arena.write_frame_meta(slot, &FrameMeta { width: 1920, height: 1080, channels: 3
 
 // Consumer side (plugins, sink): open the existing arena once, the layout comes from its header
 let arena = ShmArena::open("/vpipe_cam1")?;
+arena.check_frame(slot, frame_id)?;             // the line's frame_id: is it still there?
 let remaining = arena.release_slot(slot)?;      // Ok(0) means the slot is free again
 ```
 
@@ -181,9 +190,10 @@ let remaining = arena.release_slot(slot)?;      // Ok(0) means the slot is free 
 | `header(slot_id) -> Result<&SlotHeader>` | all | Reference to the slot header |
 | `payload_ptr(slot_id) -> Result<*mut u8>` | all | Raw pointer to the slot pixels |
 | `unsafe payload_mut(slot_id) -> Result<&mut [u8]>` | source | The slot pixels as a mutable slice, to decode a frame straight into it. The caller must own the slot exclusively (acquired, not yet published) |
-| `acquire_free_slot(start_hint) -> Option<usize>` | source | Scans from `start_hint` for a slot with `ref_count == 0` and claims it with a compare-and-swap (0 → 1). Returns `None` when every slot is busy (backpressure) |
+| `acquire_free_slot(start_hint) -> Option<usize>` | source | Scans from `start_hint` for a slot with `ref_count == 0` and claims it with a compare-and-swap (0 → 1), then clears its `frame_id` (`NO_FRAME`) and `timestamp_ns`. Returns `None` when every slot is busy (backpressure) |
 | `write_frame_meta(slot_id, &FrameMeta) -> Result<()>` | source | Fills `width`, `height`, `channels`, `frame_id`, `timestamp_ns` of an acquired slot. Fails if the slot is free or if W × H × C ≠ `frame_bytes` |
 | `frame_meta(slot_id) -> Result<FrameMeta>` | all | Reads those fields back |
+| `check_frame(slot_id, frame_id) -> Result<()>` | stages that read pixels, sink, `vpipe-tee` | Fails with `StaleFrame` when the slot no longer holds frame `frame_id` (see [stale lines](#stale-lines)). Call it before and after reading the pixels |
 | `ref_count(slot_id) -> Result<u32>` | all | Current number of references (0 = free) |
 | `unlink() -> Result<()>` | source | Removes `shm_path(name)`. Existing mappings stay valid, later `open()` calls fail |
 | `retain_slot(slot_id, extra_refs) -> Result<()>` | `vpipe-tee` | Adds `extra_refs` readers before fanning out. Errors on a free slot (the caller must hold a reference, or the source may be refilling it) and on an overflow |
