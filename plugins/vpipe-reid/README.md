@@ -61,7 +61,7 @@ flowchart LR
     GPU -->|"N × D floats"| JSON["attributes.reid"]
 ```
 
-The crops are made on the host, from the frame in shared memory, with [`crop_batch`](../../python/vpipe/README.md#from-frames-to-tinygrad-tensors-vpipetensor_bridge): only they are copied to the device, as uint8, not the whole frame, and they always have the model's shape, so the model is compiled once per batch size.
+The crops are made on the host, from the frame in shared memory, with [`crop_batch`](../../python/vpipe/README.md#from-frames-to-tinygrad-tensors-vpipetensor_bridge): only they are copied to the device, as uint8, not the whole frame, and they always have the model's shape, so the model is compiled once per batch size. These steps are the SDK's [`CropModel`](../../python/vpipe/README.md#models-on-crops-vpipecrop_model): this plugin adds the scaling of each embedding, on the device.
 
 ## Speed
 
