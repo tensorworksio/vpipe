@@ -326,7 +326,7 @@ flowchart TD
     IN["read a line from stdin"] --> MEM{"has memory?"}
     MEM -->|"no"| OUT
     MEM -->|"yes"| OPEN["first line of an arena: open it,<br/>start ffplay (or ffmpeg for --out)"]
-    OPEN --> COPY["copy the slot's pixels and parse the detections"]
+    OPEN --> COPY["copy the slot's pixels, checking before and after<br/>that the slot holds the line's frame (check_frame),<br/>and parse the detections"]
     COPY --> OUT["write the line to stdout"]
     OUT --> SEND["put the frame in the arena's mailbox<br/>(replaces a frame still waiting)"]
     SEND --> IN
@@ -334,6 +334,8 @@ flowchart TD
 ```
 
 **Never slower than the pipeline.** The frame is copied before its line goes on, because once the sink has released the slot the source refills it. A thread per arena then draws and writes it to `ffplay`, through a one-frame mailbox: when the window is behind, the newest frame replaces the one waiting (latest wins), so a slow window never slows the pipeline. At the end, the number of frames skipped this way is printed. `ffplay` gets a frame rate of 1000 with `-sync video -framedrop`, so it shows each frame as soon as it arrives and keeps no backlog.
+
+**Stale lines.** A line whose slot was refilled since (see [stale lines](../libvpipe-shm/README.md#stale-lines)) points at another frame's pixels. `vpipe-view` checks the slot's `frame_id` before and after its copy: a stale frame isn't shown or recorded, and is reported on `stderr`. Its line goes on, for the sink to report it too.
 
 | Option | Default | Description |
 | :--- | :--- | :--- |
