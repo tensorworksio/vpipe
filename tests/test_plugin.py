@@ -1,7 +1,8 @@
 """A VPipePlugin between a source and a sink: pixels, several sources, older frames
-skipped (leaky downstream), and failures."""
+skipped (leaky downstream), failures, and a slot released too early."""
 
 import re
+import sys
 from pathlib import Path
 
 from vpipe import shm_path
@@ -144,5 +145,61 @@ def test_failing_frames_flow_to_the_sink_with_their_error(
             {"stage": "TestPlugin", "error": "RuntimeError: plugin crashed on purpose"}
         ]
     assert "15 line(s) failed" in pipeline.stderr(1)
+    assert "20 frame(s), 0 dropped" in pipeline.stderr(0)
+    assert not shm_path(shm_name).exists()
+
+
+# Releases the slot of frame 5 too early, as a buggy stage would, then waits until
+# the source has refilled it with another frame before it returns
+EARLY_RELEASE = """
+import time
+from vpipe import VPipePlugin
+
+class EarlyRelease(VPipePlugin):
+    def process_frame(self, frame, meta):
+        if meta["frame_id"] == 5:
+            memory = meta["memory"]
+            arena = self._arena(memory["shm_name"])
+            arena.release_slot(memory["slot_id"])
+            deadline = time.monotonic() + 10
+            while arena.frame_meta(memory["slot_id"]).frame_id == 5:
+                assert time.monotonic() < deadline, "the slot was never refilled"
+                time.sleep(0.001)
+        meta["plugin"] = {"mean": float(frame.mean())}
+        return meta
+
+EarlyRelease.main()
+"""
+
+
+def test_a_slot_released_too_early_is_caught_and_never_released_twice(
+    tmp_path: Path, shm_name: str
+) -> None:
+    script = tmp_path / "early_release.py"
+    script.write_text(EARLY_RELEASE)
+    src = source(shm_name, "--lavfi", GRAY_RAMP, "--frames", "20", "--pool-size", "2")
+    lines, codes, pipeline = run_pipeline(
+        tmp_path, [src], [[sys.executable, str(script)], [SINK]]
+    )
+
+    # The plugin saw the refill once it had read the frame, and the sink refused the
+    # line: releasing its slot would have taken the reference of the frame that
+    # refilled it
+    assert codes == [0, 1, 1], [pipeline.stderr(i) for i in range(3)]
+    plugin_stderr, sink_stderr = pipeline.stderr(1), pipeline.stderr(2)
+    # The refill is seen once it's done, or while the source writes the new pixels
+    stale = re.compile(
+        rf"Slot \d of {shm_name} (holds frame #\d+, not #5|is being refilled, "
+        "it no longer holds frame #5)"
+    )
+    assert re.search(r"line 6: StaleFrameError: " + stale.pattern, plugin_stderr)
+    assert "1 line(s) failed" in plugin_stderr
+    assert re.search(r"vpipe-sink: line 6: " + stale.pattern, sink_stderr)
+    assert "1 line(s) failed" in sink_stderr
+    # Every other frame went through with its own pixels (frame N has a gray level
+    # of N), and the references balanced: the source drained and removed its arena
+    assert [line["frame_id"] for line in lines] == [i for i in range(20) if i != 5]
+    assert all(line["plugin"]["mean"] == line["frame_id"] for line in lines)
+    assert "Double free" not in sink_stderr
     assert "20 frame(s), 0 dropped" in pipeline.stderr(0)
     assert not shm_path(shm_name).exists()
