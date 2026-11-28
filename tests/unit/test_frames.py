@@ -15,7 +15,7 @@ from conftest import FRAME_BYTES, SHAPE, Arena, acquire
 def test_frame_is_a_zero_copy_view(arena: Arena) -> None:
     slot_id = acquire(arena, 7)
     plugin = VPipePlugin()
-    frame = plugin._get_zero_copy_array(arena.memory(slot_id))
+    frame = plugin._get_zero_copy_array(arena.line(slot_id))
 
     assert frame.shape == SHAPE
     assert frame.dtype == np.uint8
@@ -30,7 +30,7 @@ def test_frame_is_a_zero_copy_view(arena: Arena) -> None:
 
 def test_frame_is_read_only(arena: Arena) -> None:
     slot_id = acquire(arena, 7)
-    frame = VPipePlugin()._get_zero_copy_array(arena.memory(slot_id))
+    frame = VPipePlugin()._get_zero_copy_array(arena.line(slot_id))
 
     assert not frame.flags.writeable
     with pytest.raises(ValueError, match="read-only"):
@@ -42,7 +42,7 @@ def test_frame_is_read_only(arena: Arena) -> None:
 
 def test_frame_outlives_its_plugin(arena: Arena) -> None:
     slot_id = acquire(arena, 7)
-    frame = VPipePlugin()._get_zero_copy_array(arena.memory(slot_id))
+    frame = VPipePlugin()._get_zero_copy_array(arena.line(slot_id))
 
     # The plugin and its cached arena are gone, but the view keeps the mapping alive
     gc.collect()
@@ -66,8 +66,8 @@ def test_arena_is_opened_once_per_process(
     plugin = VPipePlugin()
     first, second = acquire(arena, 1), acquire(arena, 2)
 
-    assert (plugin._get_zero_copy_array(arena.memory(first)) == 1).all()
-    assert (plugin._get_zero_copy_array(arena.memory(second)) == 2).all()
+    assert (plugin._get_zero_copy_array(arena.line(first)) == 1).all()
+    assert (plugin._get_zero_copy_array(arena.line(second)) == 2).all()
     assert opened == [arena.name]
 
 
@@ -76,7 +76,7 @@ def test_shape_must_match_the_arena_frame_size(arena: Arena) -> None:
     memory = {**arena.memory(slot_id), "shape": [32, 32, 3]}
 
     with pytest.raises(ValueError, match="needs 3072 bytes"):
-        VPipePlugin()._get_zero_copy_array(memory)
+        VPipePlugin()._get_zero_copy_array({"memory": memory})
 
 
 def test_default_process_frame_returns_meta_unchanged(arena: Arena) -> None:
@@ -84,7 +84,7 @@ def test_default_process_frame_returns_meta_unchanged(arena: Arena) -> None:
     plugin = VPipePlugin()
     meta = {"memory": arena.memory(slot_id), "custom": [1, 2]}
 
-    frame = plugin._get_zero_copy_array(arena.memory(slot_id))
+    frame = plugin._get_zero_copy_array(arena.line(slot_id))
     assert plugin.process_frame(frame, meta) == {
         "memory": arena.memory(slot_id),
         "custom": [1, 2],

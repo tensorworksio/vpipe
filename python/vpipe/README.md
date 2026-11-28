@@ -258,16 +258,19 @@ flowchart TD
     MODE -->|"yes"| META["process_meta(meta)<br/>your code: enrich meta, no frame"]
     META --> WRITE
     MODE -->|"no"| CHECK["check_line(meta)<br/>version, memory fields, pixel format"]
-    CHECK --> VIEW["_get_zero_copy_array(meta['memory'])<br/>opens the arena on first use, then wraps the slot as an np.ndarray"]
+    CHECK --> VIEW["_get_zero_copy_array(meta)<br/>opens the arena on first use, check_frame,<br/>then wraps the slot as an np.ndarray"]
     VIEW --> PROC["process_frame(frame, meta), or process_frames(frames, metas)<br/>your code: inference, enrich meta"]
     PROC --> DROP{"returned None?"}
     DROP -->|"yes"| REL["release_slot(slot_id)<br/>the frame is dropped"]
     REL --> READ
-    DROP -->|"no"| WRITE["real_out.write(orjson.dumps(meta) + newline)"]
+    DROP -->|"no"| AFTER["check_frame again:<br/>was the slot refilled meanwhile?"]
+    AFTER --> WRITE["real_out.write(orjson.dumps(meta) + newline)"]
     WRITE --> READ
     READ -->|"EOF"| FINISH["finish()<br/>your code: emit a summary"] --> END["exit<br/>(status 1 if any line or finish() failed)"]
     PARSE -->|"error"| FAIL{"on_error"}
     CHECK -->|"ProtocolError"| FAIL
+    VIEW -->|"StaleFrameError"| FAIL
+    AFTER -->|"StaleFrameError"| FAIL
     PROC -->|"exception"| FAIL
     META -->|"exception, or None"| FAIL
     FAIL -->|"pass"| ERR["the line as it came in<br/>+ an entry in errors"] --> WRITE
@@ -288,7 +291,7 @@ From then on, any output from any library ends up in the terminal logs, and only
 
 Each line is flushed as soon as it is written, so the next stage gets it without delay. The lines of `emit()` go through the same descriptor, one whole line at a time, from any thread.
 
-### Skipping stale frames (`leaky` downstream)
+### Skipping older frames (`leaky` downstream)
 
 A live source can't wait for a slow plugin, so frames queue up in front of it: a plugin at 10 fps behind a pool of 16 slots works on frames up to 1.6 s old. When a line has `"leaky": "downstream"` (the default of `vpipe-source` for cameras, see [`--leaky`](../../crates/vpipe-cli/README.md#vpipe-source)), the SDK keeps the plugin on the freshest frame instead:
 
@@ -300,7 +303,7 @@ Lines of other arenas (several cameras into one plugin), and lines of another `l
 
 ### When a line fails
 
-A line fails when it isn't valid JSON, when `check_line()` rejects it, when `process_frame` raises, or when `process_meta` raises or returns something else than a `dict`. The class attribute `on_error` decides what happens next:
+A line fails when it isn't valid JSON, when `check_line()` rejects it, when its slot no longer holds its frame (see [stale lines](#stale-lines)), when `process_frame` raises, or when `process_meta` raises or returns something else than a `dict`. The class attribute `on_error` decides what happens next:
 
 | `on_error` | The line | Its slot |
 | :--- | :--- | :--- |
@@ -316,6 +319,18 @@ class StrictPlugin(VPipePlugin):
 Each failure is logged on `stderr` with its line number, plus the traceback when `process_frame` or `process_meta` raised. A line that isn't a JSON object is always dropped, since it can't be passed on. At the end of `stdin`, the plugin prints `N line(s) failed` and exits with status 1, like `vpipe-sink`.
 
 With `"pass"`, one bad frame or a model error doesn't stop the pipeline, and the next stages can see what went wrong: `jq 'select(.errors)'` lists the failed frames.
+
+### Stale lines
+
+A line's `frame_id` is also written in its slot's header, by the source. When the two differ, the slot was released and refilled with another frame: a stage released it too early (a bug), or the lines were saved and replayed. The line then holds no reference to the slot, and its pixels are another frame's.
+
+So the SDK calls `check_frame` (see [`libvpipe-shm`](../../crates/libvpipe-shm/README.md#stale-lines)) before it gives a frame to `process_frame`, and again after: the slot may be refilled while the plugin reads it. A stale line fails with `vpipe.StaleFrameError`, logged without a traceback:
+
+```text
+Plugin: line 12: StaleFrameError: Slot 2 of /vpipe_cam1 holds frame #57, not #3: the slot was released and refilled
+```
+
+The results of `process_frame` on that frame are dropped, and `on_error` applies as for any failure. But the SDK never releases the slot of a stale line, even with `"drop"`: that would take a reference away from the frame that refilled it. A line without `frame_id` isn't checked.
 
 ### Stopping
 
@@ -368,6 +383,6 @@ uv run invoke typecheck   # mypy, strict mode: every function needs full type an
 uv run invoke test        # pytest (and cargo test)
 ```
 
-The Python unit tests live in [`tests/unit/`](../../tests/unit), one file per theme: `test_core.py` covers the `PyShmArena` binding, and `VPipePlugin` is covered by `test_frames.py` (zero-copy views, arena caching), `test_run.py` (the JSONL loop of `run()`, a clean `stdout`, stopping), `test_errors.py` (`on_error`), `test_options.py`, `test_leaky.py` and `test_process_meta.py` (`process_meta`, `emit`, `finish`). Use the `arena` fixture of [`tests/conftest.py`](../../tests/conftest.py) to get a temporary 64×64×3 arena whose file is always removed afterwards.
+The Python unit tests live in [`tests/unit/`](../../tests/unit), one file per theme: `test_core.py` covers the `PyShmArena` binding, and `VPipePlugin` is covered by `test_frames.py` (zero-copy views, arena caching), `test_run.py` (the JSONL loop of `run()`, a clean `stdout`, stopping), `test_errors.py` (`on_error`), `test_options.py`, `test_leaky.py`, `test_stale_frames.py` (lines whose slot was refilled) and `test_process_meta.py` (`process_meta`, `emit`, `finish`). Use the `arena` fixture of [`tests/conftest.py`](../../tests/conftest.py) to get a temporary 64×64×3 arena whose file is always removed afterwards.
 
 If you change the Rust binding, rebuild it (`uv run invoke build`) and update `_core.pyi`. See [`AGENTS.md`](../../AGENTS.md).

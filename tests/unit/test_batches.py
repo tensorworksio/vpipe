@@ -58,7 +58,7 @@ def arenas(shm_name: str) -> Iterator[list[Arena]]:
 
 
 def _line(arena: Arena, frame_id: int, **fields: object) -> dict[str, object]:
-    slot = acquire(arena, 10 * frame_id + "abc".index(arena.name[-1]))
+    slot = acquire(arena, 10 * frame_id + "abc".index(arena.name[-1]), frame_id)
     return {"frame_id": frame_id, "memory": arena.memory(slot), **fields}
 
 

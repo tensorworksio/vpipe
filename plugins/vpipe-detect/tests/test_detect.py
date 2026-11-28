@@ -57,7 +57,7 @@ class Frames:
 
     def filled(self, slot_id: int, value: int) -> Frame:
         ctypes.memset(self.arena.slot_ptr_addr(slot_id), value, self.arena.frame_bytes)
-        return self.reader._get_zero_copy_array(self.memory(slot_id))
+        return self.reader._get_zero_copy_array({"memory": self.memory(slot_id)})
 
 
 @pytest.fixture

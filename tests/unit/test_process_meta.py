@@ -114,7 +114,7 @@ def test_waiting_lines_of_a_leaky_source_all_pass_and_keep_their_slots(
     lines = [
         {
             "frame_id": frame_id,
-            "memory": arena.memory(acquire(arena, 0)),
+            "memory": arena.memory(acquire(arena, 0, frame_id)),
             "leaky": "downstream",
             "slow": frame_id == 0,
         }

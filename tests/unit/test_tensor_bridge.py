@@ -34,7 +34,7 @@ def _gradient_frame(arena: Arena) -> Frame:
     y, x, c = np.indices(SHAPE)
     pixels = ((y + x + c) % 256).astype(np.uint8)
     ctypes.memmove(arena.arena.slot_ptr_addr(slot_id), pixels.ctypes.data, FRAME_BYTES)
-    return VPipePlugin()._get_zero_copy_array(arena.memory(slot_id))
+    return VPipePlugin()._get_zero_copy_array(arena.line(slot_id))
 
 
 @pytest.mark.parametrize("device", DEVICES)
@@ -77,7 +77,7 @@ def test_a_jit_copies_each_frame_to_the_device(arena: Arena, device: str) -> Non
         slot_id = arena.arena.acquire_free_slot(0)
         assert slot_id is not None
         ctypes.memset(arena.arena.slot_ptr_addr(slot_id), value, FRAME_BYTES)
-        frames.append(VPipePlugin()._get_zero_copy_array(arena.memory(slot_id)))
+        frames.append(VPipePlugin()._get_zero_copy_array(arena.line(slot_id)))
     # Enough calls for TinyJit to capture, then replay: every call copies the
     # pixels of its own slot
     means = [mean(frame_tensor(frames[i % 3])).item() for i in range(7)]
