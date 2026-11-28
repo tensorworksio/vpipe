@@ -807,7 +807,7 @@ dev = [
     { name = "black", specifier = ">=24.0" },
     { name = "invoke", specifier = ">=3.0.3" },
     { name = "isort", specifier = ">=5.13" },
-    { name = "maturin", specifier = ">=1.7,<2.0" },
+    { name = "maturin", specifier = ">=1.9,<2.0" },
     { name = "mypy", specifier = ">=1.11" },
     { name = "onnx", specifier = ">=1.23.2" },
     { name = "pytest", specifier = ">=8.0" },
