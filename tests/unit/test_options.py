@@ -5,6 +5,7 @@ import argparse
 import pytest
 
 from vpipe import VPipePlugin
+from vpipe.args import UsageError
 
 
 class ThresholdPlugin(VPipePlugin):
@@ -64,3 +65,37 @@ def test_a_bad_option_exits_with_a_usage_error(
 
     assert exit_info.value.code == 2
     assert "invalid choice: 'ignore'" in capsys.readouterr().err
+
+
+class RangePlugin(VPipePlugin):
+    """Keeps the frames whose brightness is in a range."""
+
+    def __init__(self, low: float, high: float) -> None:
+        super().__init__()
+        self.low, self.high = low, high
+
+    @classmethod
+    def add_arguments(cls, parser: argparse.ArgumentParser) -> None:
+        parser.add_argument("--low", type=float, default=0.0)
+        parser.add_argument("--high", type=float, default=255.0)
+
+    @classmethod
+    def from_args(cls, args: argparse.Namespace) -> "RangePlugin":
+        if args.low > args.high:
+            raise UsageError("--low must not be over --high")
+        return cls(args.low, args.high)
+
+
+def test_options_that_don_t_go_together_are_a_usage_error(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert RangePlugin.from_argv(["--low", "10", "--high", "20"]).low == 10.0
+
+    with pytest.raises(SystemExit) as exit_info:
+        RangePlugin.from_argv(["--low", "30", "--high", "20"])
+
+    # As for a bad value: the usage, then the message, and status 2
+    assert exit_info.value.code == 2
+    err = capsys.readouterr().err
+    assert err.startswith("usage: ")
+    assert "error: --low must not be over --high" in err

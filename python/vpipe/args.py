@@ -8,9 +8,19 @@ Give one as the `type` of an option in `add_arguments`:
 
 A value it refuses is a usage error: argparse prints the option, the message and
 the usage, and exits with status 2. A model is `type=vpipe.model_arg`.
+
+Options that are wrong together (one that needs another) are checked in
+`from_args`, which raises `UsageError`: the SDK reports it the same way.
 """
 
 import argparse
+
+
+class UsageError(Exception):
+    """Options that don't go together, raised by a plugin's `from_args` (or its
+    `__init__`, while the SDK builds it from the command line): the SDK prints the
+    message and the usage, and exits with status 2, as argparse does for a bad
+    value."""
 
 
 def positive_int(text: str) -> int:

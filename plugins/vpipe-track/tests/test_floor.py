@@ -643,8 +643,13 @@ def test_the_floor_options_go_together(
     tmp_path: Path, argv: list[str], error: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
     argv = [a.replace("{}", write(tmp_path / "c.json")) for a in argv]
-    with pytest.raises(SystemExit, match=error):
+    with pytest.raises(SystemExit) as exit_info:
         TrackPlugin.from_argv(argv)
+    # A usage error, as for a bad value: the usage, then the message
+    assert exit_info.value.code == 2
+    err = capsys.readouterr().err
+    assert err.startswith("usage: ")
+    assert f"error: {error}" in err
 
 
 @pytest.mark.parametrize(
