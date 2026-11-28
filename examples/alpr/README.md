@@ -19,7 +19,7 @@ flowchart LR
 
 ## Run it
 
-It needs the `vpipe-*` tools and the official plugins (`./install.sh --plugins`, see [Install](../../README.md#install)), `curl` and `jq`, and the vehicle detector `yolo26n.onnx`, which you export with Ultralytics, as in [Run a pipeline](../../README.md#run-a-pipeline). `get-models.sh` checks that it's there, and says how to make it otherwise.
+It needs the `vpipe-*` tools and the official plugins (`./install.sh --plugins`, see [Install](../../README.md#install)), `curl` and `jq`, and the vehicle detector `yolo26n.onnx`, which you export with Ultralytics, as in the [Quick start](../../README.md#4-detect-objects). `get-models.sh` checks that it's there, and says how to make it otherwise.
 
 ```bash
 ./get-models.sh              # the plate models into ~/.local/share/vpipe/models, and paris.mp4 here

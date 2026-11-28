@@ -2,7 +2,7 @@
 
 This crate holds the native binaries that do the **plumbing** of a pipeline: they bring frames into shared memory, route JSONL lines between parallel branches, and give slots back to the pool. They run no inference, start in milliseconds, and only touch shared memory through [`libvpipe-shm`](../libvpipe-shm/README.md).
 
-This README also explains [how a pipeline works](#how-a-pipeline-works), the [message format](#the-message-format-jsonl) every stage reads and writes, the [rules](#rules-every-stage-must-follow) every stage follows, and how to [build pipelines](#building-pipelines) of several branches or cameras.
+This README also explains [how a pipeline works](#how-a-pipeline-works), the [message format](#the-message-format-jsonl) every stage reads and writes, the [rules](#rules-every-stage-must-follow) every stage follows, how to [build pipelines](#building-pipelines) of several branches or cameras, and how to [monitor](#monitoring-a-pipeline) them.
 
 | Binary | Status | Role | `ref_count` effect |
 | :--- | :--- | :--- | :--- |
@@ -531,6 +531,37 @@ The kernel guarantees that a `write()` of at most `PIPE_BUF` bytes to a pipe is 
 | **SISO** (linear) | `src \| detect \| reid \| sink` | Stays at 1 | One stream, chain of models |
 | **SIMO** (fan-out) | `... \| vpipe-tee >(a \| vpipe-sink) \| b \| vpipe-sink` | `tee` adds one reference per FILE, the sink of each branch releases one | Record or show a stream while plugins work on it |
 | **MISO** (multi-camera) | `(src1 & src2) \| detect` | One arena per source | Batch several cameras onto one GPU |
+
+---
+
+## Monitoring a pipeline
+
+Three tools watch a pipeline without changing it: none of them retains or releases a slot.
+
+| Question | Tool |
+| :--- | :--- |
+| Which pipelines are running, and how many of their slots are busy? | [`vpipe-top`](#vpipe-top), in another terminal. An arena that no process maps any more was left by a source killed with `SIGKILL`: it shows the `rm` command that removes it |
+| How fast do frames go past this point of the pipe, how old are they, and how many were dropped? | [`vpipe-probe --name NAME`](#vpipe-probe), anywhere in the pipe, as many times as you like. Two of them around a plugin show whether frames wait in front of it |
+| What does this stage see? | [`vpipe-view`](#vpipe-view), anywhere in the pipe: it draws the detections of the lines going past |
+
+```bash
+vpipe-top --once     # every arena, printed once (vpipe-top alone refreshes it every second)
+
+vpipe-source --device /dev/video0 --fps 25 --pool-size 4 \
+  | vpipe-probe --name src | vpipe-detect --onnx yolo26n.onnx | vpipe-probe --name det \
+  | vpipe-sink > /dev/null
+```
+
+### Shared memory
+
+Each source allocates about `pool_size × W × H × 3` bytes when it starts: 16 slots of 1080p take 95 MiB. On Linux, `/dev/shm` is a `tmpfs` in RAM, limited to half the RAM by default:
+
+```bash
+df -h /dev/shm                                   # used / total
+sudo mount -o remount,size=16G /dev/shm          # raise the limit until the next reboot
+```
+
+On macOS, the arenas are files in `$TMPDIR`. Set `VPIPE_SHM_DIR` to put them somewhere else, a RAM disk on macOS for instance (see [Linux and macOS](../libvpipe-shm/README.md#linux-and-macos)). Every stage of a pipeline must see the same value.
 
 ---
 

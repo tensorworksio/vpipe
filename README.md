@@ -1,86 +1,87 @@
-# VPipe — Zero-Copy Unix Video Pipeline
+# VPipe — Computer vision with Unix pipes
 
-**VPipe** chains computer-vision stages (detection, tracking, Re-ID, OCR, …) in a plain Unix shell, on Linux or macOS, with the pipe operator `|`:
+![The avenue toward La Grande Arche: each vehicle boxed with its track id, crossing the yellow counting line](./examples/car-counting/demo.gif)
+
+*The [car counting example](./examples/car-counting/README.md): four stages detect and follow the vehicles, then a small script counts the ones that cross the line.*
+
+**VPipe** runs computer vision on video in a plain Unix shell, on Linux or macOS. Each step is a small command, a *stage*: one reads a camera or a video file, others detect objects, follow them from frame to frame, read text or classify them, and `vpipe-sink` ends the pipeline. You chain the stages you need with `|`, as you would chain `grep` and `sort`:
 
 ```bash
 vpipe-source --device /dev/video0 | vpipe-detect --onnx yolo26n.onnx | vpipe-view | vpipe-sink > /dev/null
 ```
 
-The frames stay in shared memory, and only one small JSON line per frame goes through the pipe, so any Unix tool (`jq`, `tee`, `pv`, …) can sit in the middle. [How a pipeline works](./crates/vpipe-cli/README.md#how-a-pipeline-works) explains it.
+This one reads a webcam, detects the objects of each frame with a YOLO model, and shows them in a window. Models are standard ONNX files, run by [Tinygrad](https://github.com/tinygrad/tinygrad) on your GPU (CUDA, Metal, AMD, OpenCL) or your CPU.
 
 > [!NOTE]
 > VPipe is an early prototype.
 
----
-
-## Table of contents
-
-1. [Tools](#tools)
-2. [Requirements](#requirements)
-3. [Install](#install)
-4. [Build from source](#build-from-source)
-5. [Run a pipeline](#run-a-pipeline)
-6. [What it can do](#what-it-can-do)
-7. [Monitoring](#monitoring)
-8. [Testing](#testing)
-9. [Documentation](#documentation)
+1. [How it works in one minute](#how-it-works-in-one-minute)
+2. [Install](#install)
+3. [Quick start](#quick-start)
+4. [Tools](#tools)
+5. [Examples](#examples)
+6. [Write your own plugin](#write-your-own-plugin)
+7. [Run the tests](#run-the-tests)
+8. [Documentation](#documentation)
 
 ---
 
-## Tools
+## How it works in one minute
 
-| Command | Role |
-| :--- | :--- |
-| [`vpipe-source`](./crates/vpipe-cli/README.md#vpipe-source) | Decodes a webcam, a video file or an RTSP stream (with ffmpeg) into shared memory |
-| [`vpipe-detect`](./plugins/vpipe-detect/README.md) | Detects objects with a YOLO model in ONNX, such as YOLO26 or YOLO11, on the GPU |
-| [`vpipe-track`](./plugins/vpipe-track/README.md) | Follows each detected object across frames (ByteTrack), with the same `track_id` on every frame, or across calibrated cameras, on the floor (`--calibration`) |
-| [`vpipe-ocr`](./plugins/vpipe-ocr/README.md) | Reads the text inside detections, such as license plates, with an ONNX model |
-| [`vpipe-classify`](./plugins/vpipe-classify/README.md) | Gives detections a label with an image classifier in ONNX, such as a vehicle's kind |
-| [`vpipe-reid`](./plugins/vpipe-reid/README.md) | Gives detections a Re-ID embedding, how they look, with an ONNX model: `vpipe-track --reid` compares them to tell people apart |
-| [`vpipe-view`](./crates/vpipe-cli/README.md#vpipe-view) | Shows the frames with their detections drawn (`ffplay`), or records them (`--out`) |
-| [`vpipe-tee`](./crates/vpipe-cli/README.md#vpipe-tee) | Splits a pipeline into branches that work on the same frames, each ending with its own `vpipe-sink` |
-| [`vpipe-probe`](./crates/vpipe-cli/README.md#vpipe-probe) | Reports frame rate, latency, dropped frames and busy slots on `stderr` |
-| [`vpipe-sink`](./crates/vpipe-cli/README.md#vpipe-sink) | Ends every pipeline: frees each frame's slot and prints its line |
-| [`vpipe-top`](./crates/vpipe-cli/README.md#vpipe-top) | Shows the running pipelines from outside: their arenas, busy slots, frame rate and processes |
+```mermaid
+flowchart LR
+    SRC["vpipe-source<br/>decodes the video"] -->|"one JSON line per frame"| DET["vpipe-detect<br/>adds detections"]
+    DET -->|"the line, with detections"| VIEW["vpipe-view<br/>draws them"]
+    VIEW -->|"the same line"| SINK["vpipe-sink<br/>frees the frame"]
+    SRC ==>|"writes each frame once"| SHM[("shared memory:<br/>a ring of frame slots")]
+    SHM -.->|"read in place"| DET
+    SHM -.->|"read in place"| VIEW
+    SINK ==>|"frees its slot"| SHM
+```
 
-To write your own stage, see [Writing a plugin](./python/vpipe/README.md#writing-a-plugin): a project of its own that installs its command next to these, with no fork of vpipe.
+- **The pixels stay in shared memory.** `vpipe-source` writes each frame once, into a *slot* of a ring buffer in shared memory, its *arena*. The stages read the frame there: no stage copies it to the next.
+- **The pipe carries one JSON line per frame.** The line says where its frame is (the arena and the slot), and each stage adds its results to it: `detections`, then a `track_id`, the text of a plate, …
+- **Any Unix tool can read the stream.** It's text, so `jq`, `tee` or `mosquitto_pub` work on it like on any other.
+- **`vpipe-sink` ends every pipeline.** It frees the slot of each frame, so the source can reuse it, and prints the line.
 
----
-
-## Requirements
-
-| Software | Version | Needed for | Debian / Ubuntu | macOS |
-| :--- | :--- | :--- | :--- | :--- |
-| Linux with `/dev/shm`, or macOS | — | Shared memory, see [Linux and macOS](./crates/libvpipe-shm/README.md#linux-and-macos) | — | — |
-| C compiler | any | Linking the Rust code | `apt install build-essential` | `xcode-select --install` |
-| Rust (`rustc`, `cargo`) | **1.95+** (tested 1.99) | Building the tools and the Python module | [`rustup`](https://rustup.rs/), then `rustup update stable` | same |
-| `ffmpeg` and `ffprobe` | **6.1+** (tested 6.1) | `vpipe-source`, integration tests | `apt install ffmpeg` | `brew install ffmpeg` |
-| [`uv`](https://docs.astral.sh/uv/) | tested 0.10 | Python environment, plugins, dev tools | [installer](https://docs.astral.sh/uv/getting-started/installation/) | `brew install uv` |
-| Python | **3.12+** | The `vpipe` package and plugins. The dev environment uses 3.14 (`.python-version`), which `uv` installs | installed by `uv` | same |
-| `ffplay` | tested 6.1 | *Optional*: `vpipe-view`'s window. Comes with the `ffmpeg` packages | `apt install ffmpeg` | `brew install ffmpeg` |
-| `clang` | any | *Optional*: Tinygrad's CPU device | `apt install clang` | `xcode-select --install` |
-| GPU driver | — | *Optional*: Tinygrad on a GPU. NVIDIA needs the driver and CUDA's `nvrtc` library; Metal is built into macOS | NVIDIA driver + CUDA toolkit | built in |
-
-Python packages are pinned in `uv.lock` and Rust crates in `Cargo.lock`: `uv` and `cargo` install them.
+[How a pipeline works](./crates/vpipe-cli/README.md#how-a-pipeline-works) tells the whole story, with the format of the lines.
 
 ---
 
 ## Install
 
+`install.sh` builds the tools and installs them into `~/.local/bin`. It checks the requirements first, and asks before installing one that's missing (with `apt-get` on Linux, Homebrew on macOS, `rustup` or `uv`'s installer):
+
 ```bash
 git clone https://github.com/tensorworksio/vpipe.git vpipe && cd vpipe
-./install.sh --plugins  # the vpipe-* tools and the official plugins (vpipe-detect, ...) into ~/.local/bin
-./install.sh            # the vpipe-* tools only
-./install.sh --check    # only report which requirements are installed
+./install.sh --plugins   # the vpipe-* tools and the official plugins (vpipe-detect, ...)
+./install.sh --check     # only report which requirements are installed
 ```
 
-The script checks the [requirements](#requirements) first, and asks before installing a missing one (`apt-get` on Linux, Homebrew on macOS, `rustup`, `uv`'s installer). On distributions without `apt-get`, it tells you what to install. Then it builds the tools (`cargo build --release --locked`) and copies them into `<prefix>/bin`.
+It tells you when `~/.local/bin` isn't on your `PATH`, and how to add it.
 
-| Option | Effect |
+| Requirement | Version | Debian / Ubuntu | macOS |
+| :--- | :--- | :--- | :--- |
+| Linux with `/dev/shm`, or macOS | — | — | — |
+| C compiler | any | `apt install build-essential` | `xcode-select --install` |
+| Rust (`rustc`, `cargo`) | **1.95+** (tested 1.99) | [`rustup`](https://rustup.rs/), then `rustup update stable` | same |
+| `ffmpeg` and `ffprobe` | **6.1+** (tested 6.1) | `apt install ffmpeg` | `brew install ffmpeg` |
+| [`uv`](https://docs.astral.sh/uv/) | tested 0.10 | [installer](https://docs.astral.sh/uv/getting-started/installation/) | `brew install uv` |
+| Python | **3.12+** | installed by `uv` | same |
+
+| Optional | Needed for | Debian / Ubuntu | macOS |
+| :--- | :--- | :--- | :--- |
+| `ffplay` (tested 6.1) | `vpipe-view`'s window | comes with `ffmpeg` | comes with `ffmpeg` |
+| GPU driver | Tinygrad on a GPU. NVIDIA needs the driver and CUDA's `nvrtc` library | NVIDIA driver + CUDA toolkit | Metal is built in |
+| `clang` | Tinygrad on the CPU (`DEV=CPU`) | `apt install clang` | `xcode-select --install` |
+
+Python packages are pinned in `uv.lock` and Rust crates in `Cargo.lock`: `uv` and `cargo` install them. See [Linux and macOS](./crates/libvpipe-shm/README.md#linux-and-macos) for where each system keeps the shared memory.
+
+| `install.sh` option | Effect |
 | :--- | :--- |
 | `--prefix DIR` | Install into `DIR/bin` instead of `~/.local/bin` (with `sudo`, after asking, when `DIR` isn't writable) |
 | `--plugins` | Also install the official plugins ([`plugins/`](./plugins/README.md)) with `uv tool install`, each in an environment of its own. Run it again after a `git pull` to update them |
-| `--dev` | Also set up the development environment (`uv sync --dev`, `uv run invoke build`) |
+| `--dev` | Also set up the development environment (see [Run the tests](#run-the-tests)) |
 | `-y`, `--yes` | Install missing requirements without asking |
 | `--no-deps` | Never install a requirement: stop if one is missing |
 | `--check` | Report the requirements and exit: status 0 when nothing required is missing |
@@ -88,49 +89,131 @@ The script checks the [requirements](#requirements) first, and asks before insta
 
 ---
 
-## Build from source
+## Quick start
 
-What `./install.sh --dev` runs, once the requirements are installed:
+### 1. Check the tools, with no model
 
 ```bash
-uv sync --dev                              # virtual environment + dev tools
-uv run invoke build                        # vpipe._core and the release binaries in target/release
-export PATH="$PWD/target/release:$PWD/.venv/bin:$PATH"   # vpipe-* tools and plugins, in this shell
+vpipe-source --lavfi testsrc2=size=640x480:rate=30 --realtime --frames 300 | vpipe-view | vpipe-sink > /dev/null
 ```
 
-Rebuild with `uv run invoke build` after changing Rust code. `uv run invoke --list` lists every task.
+A window plays ffmpeg's test pattern for 10 seconds. `--lavfi` makes the frames with an ffmpeg filter, so no video file is needed. Each frame goes from `vpipe-source`, through shared memory, to `vpipe-view`'s window, and `vpipe-sink` frees it. When the pattern ends, every stage exits, and nothing is left in shared memory.
 
----
+The window needs `ffplay` and a display. Without them, record a file instead: `vpipe-view --out test.mp4 -- -c:v libx264 -pix_fmt yuv420p`.
 
-## Run a pipeline
+### 2. Look at the stream
 
-**1. Get a model.** `vpipe-detect` runs YOLO models in ONNX: end-to-end ones such as YOLO26, and raw heads such as YOLO11 or most detectors published as ONNX, on which it runs NMS. Export YOLO26 with Ultralytics into vpipe's models folder, where `--onnx yolo26n.onnx` finds it from any directory (see [Models](./plugins/vpipe-detect/README.md#models)):
+Without `vpipe-view`, you see what goes through the pipe: one JSON line per frame.
+
+```bash
+vpipe-source --lavfi testsrc2=size=640x480:rate=30 --frames 3 | vpipe-sink
+```
+
+```json
+{"vpipe_version":"1.1","frame_id":0,"timestamp_ns":1795854795109884305,"pts_ns":0,"leaky":"no","memory":{"type":"posix_shm","shm_name":"/vpipe_src_40063","num_slots":16,"slot_id":0,"shape":[480,640,3],"dtype":"uint8","layout":"HWC","color":"RGB"}}
+{"vpipe_version":"1.1","frame_id":1,"timestamp_ns":1795854795111092067,"pts_ns":33333333,"leaky":"no","memory":{"type":"posix_shm","shm_name":"/vpipe_src_40063","num_slots":16,"slot_id":1,"shape":[480,640,3],"dtype":"uint8","layout":"HWC","color":"RGB"}}
+{"vpipe_version":"1.1","frame_id":2,"timestamp_ns":1795854795112383935,"pts_ns":66666666,"leaky":"no","memory":{"type":"posix_shm","shm_name":"/vpipe_src_40063","num_slots":16,"slot_id":2,"shape":[480,640,3],"dtype":"uint8","layout":"HWC","color":"RGB"}}
+```
+
+| Field | What it says |
+| :--- | :--- |
+| `memory.shm_name`, `memory.slot_id` | Where the pixels are: the arena `/vpipe_src_40063`, named after the source's process id, and the slot |
+| `memory.shape` | The frame's size: 480 rows of 640 pixels, with 3 colors each (RGB) |
+| `frame_id`, `pts_ns` | The frame's number, and its time in the video, in nanoseconds: these frames are 1/30 s apart |
+| `timestamp_ns` | When the source read the frame, to measure how long it takes to get through the pipeline |
+| `leaky` | Which frames give way when the pipeline is slower than the input: `no` for files and test patterns, which wait |
+
+The stages that follow add their fields to this line, and pass on every field, even those they don't know. The logs (`vpipe-source: 640x480 frames into /vpipe_src_40063 (16 slots, 14.1 MiB)`) go to `stderr`, so the pipe only carries the lines.
+
+### 3. Watch it run
+
+Two tools watch a pipeline without changing it. `vpipe-probe` goes anywhere in the pipe, and prints on `stderr`, every second, how fast the lines go past that point:
+
+```bash
+vpipe-source --lavfi testsrc2=size=640x480:rate=30 --realtime --frames 300 \
+  | vpipe-probe --name src | vpipe-sink > /dev/null
+```
+
+```text
+vpipe-probe[src]: 30.0 fps | latency p50 0.0 ms, max 0.1 ms | 0 dropped | pool 1/16
+vpipe-probe[src]: 30.0 fps | latency p50 0.0 ms, max 0.1 ms | 0 dropped | pool 1/16
+…
+vpipe-probe[src]: 300 line(s) in 9.5 s (31.6 fps), 0 dropped, latency mean 0.0 ms, max 0.1 ms
+```
+
+| Field | What it says |
+| :--- | :--- |
+| `fps` | Lines per second at this point of the pipe |
+| `latency` | How old the frames are when they get here, since the source read them (median and max) |
+| `dropped` | Frames that never got here: skipped by the source or a stage when the pipeline falls behind a camera, or dropped by a plugin on purpose |
+| `pool` | Busy slots of the arena, out of its size. When they are all busy, the source has to wait or drop frames |
+
+`vpipe-top` shows every pipeline of the machine at once, from another terminal, while they run:
+
+```bash
+vpipe-top            # refreshes every second; vpipe-top --once prints it once
+```
+
+```text
+vpipe-top  /dev/shm  14.1 MiB of 7.8 GiB used  ░░░░░░░░░░░░░░░░░░░░  0%
+
+/vpipe_src_74883  640×480 · 16 slots · 14.1 MiB · newest frame #127, 17 ms old
+  slots  █░░░░░░░░░░░░░░░  1/16 busy
+    74883  vpipe-source --lavfi testsrc2=size=640x480:rate=30 --realtime --frames 300
+    74884  vpipe-probe --name src
+    74885  vpipe-sink
+```
+
+It lists each arena, its busy slots, and the processes that map it. A probe on each side of a slow stage, such as the detector of the next step, shows whether frames wait in front of it: see [Monitoring a pipeline](./crates/vpipe-cli/README.md#monitoring-a-pipeline).
+
+### 4. Detect objects
+
+`vpipe-detect` runs YOLO models in ONNX. Export YOLO26n, trained on the 80 classes of COCO (person, car, dog, …), with Ultralytics, into vpipe's models folder, where `--onnx yolo26n.onnx` finds it from any directory. The export downloads PyTorch once; vpipe itself never needs it.
 
 ```bash
 mkdir -p ~/.local/share/vpipe/models && cd ~/.local/share/vpipe/models
 uvx --from ultralytics yolo export model=yolo26n.pt format=onnx nms=False
 ```
 
-**2. Detect objects on a webcam** and watch them in an `ffplay` window:
+[Models](./plugins/vpipe-detect/README.md#models) lists the other models that `vpipe-detect` runs. Then detect objects on a webcam, in a video file, or on a network camera:
 
 ```bash
-vpipe-source --device /dev/video0 | vpipe-detect --onnx yolo26n.onnx | vpipe-view | vpipe-sink > /dev/null   # Linux
-vpipe-source --device 0           | vpipe-detect --onnx yolo26n.onnx | vpipe-view | vpipe-sink > /dev/null   # macOS
+vpipe-source --device /dev/video0 | vpipe-detect --onnx yolo26n.onnx | vpipe-view | vpipe-sink > /dev/null   # --device 0 on macOS
+vpipe-source --video clip.mp4 --realtime | vpipe-detect --onnx yolo26n.onnx | vpipe-view | vpipe-sink > /dev/null
+vpipe-source --rtsp rtsp://HOST/STREAM | vpipe-detect --onnx yolo26n.onnx | vpipe-view | vpipe-sink > /dev/null
 ```
 
-`vpipe-detect` compiles the model for about half a minute before the first frame. On macOS, the terminal may ask for camera access the first time. Press Ctrl+C to stop: every stage exits and no arena file is left behind.
+`vpipe-detect` compiles the model for about half a minute before the first frame. On macOS, the terminal may ask for access to the camera the first time. `--realtime` plays the file at its frame rate, like a camera; without it, the frames go as fast as the stages take them. `--rtsp` takes your camera's stream address, and pulls it over TCP. Press Ctrl+C to stop: every stage exits, and nothing is left in shared memory.
 
-**3. Change the input or the output:**
+Each line now has `detections`. Keep the classes you want, and print them with `jq`:
 
 ```bash
-# A video file, played at its frame rate (--loop replays it forever)
-vpipe-source --video clip.mp4 --realtime | vpipe-detect --onnx yolo26n.onnx | vpipe-view | vpipe-sink > /dev/null
+vpipe-source --device /dev/video0 | vpipe-detect --onnx yolo26n.onnx --classes person \
+  | vpipe-sink | jq -c '[.detections[] | .class]'      # --device 0 on macOS
+```
 
-# Keep only some classes, and save the detections of each frame
+With you in front of the camera, each frame prints:
+
+```json
+["person"]
+```
+
+Each detection holds a class, a score between 0 and 1, and a box, `[x1, y1, x2, y2]`, in the pixels of the frame. A car in a street video:
+
+```json
+{"id":"det_0","class":"car","score":0.8997,"bbox":[1167.0,719.2,1412.3,905.3]}
+```
+
+### 5. Use the results
+
+`vpipe-sink` prints every line, so what comes after it is ordinary shell:
+
+```bash
+# Save the detections of each frame
 vpipe-source --device /dev/video0 | vpipe-detect --onnx yolo26n.onnx --classes person,car \
-  | vpipe-sink | jq -c '{frame_id, detections}' > events.jsonl
+  | vpipe-sink | jq -c '{frame_id, detections}' > detections.jsonl
 
-# Publish them to an MQTT broker, one message per frame that has detections (mosquitto_pub
+# Publish them to an MQTT broker, one message per frame that has some (mosquitto_pub
 # comes with the mosquitto-clients package; jq --unbuffered sends each line at once)
 vpipe-source --device /dev/video0 | vpipe-detect --onnx yolo26n.onnx \
   | vpipe-sink | jq -c --unbuffered 'select(.detections | length > 0) | {frame_id, detections}' \
@@ -139,151 +222,84 @@ vpipe-source --device /dev/video0 | vpipe-detect --onnx yolo26n.onnx \
 # Record the boxes to a video file instead of showing them
 vpipe-source --video clip.mp4 | vpipe-detect --onnx yolo26n.onnx \
   | vpipe-view --out boxes.mp4 -- -c:v libx264 -pix_fmt yuv420p | vpipe-sink > /dev/null
-
-# Record a webcam on one branch while detecting on the other (bash or zsh). The recording
-# keeps the capture's timing, even where the source skipped the frames of a still scene
-vpipe-source --device /dev/video0 \
-  | vpipe-tee >(vpipe-view --out webcam.mp4 -- -c:v libx264 -pix_fmt yuv420p | vpipe-sink > /dev/null) \
-  | vpipe-detect --onnx yolo26n.onnx | vpipe-view | vpipe-sink > /dev/null
 ```
-
-A network camera works the same way with `--rtsp rtsp://HOST/STREAM`. Tinygrad picks the GPU; set `DEV=CPU` (or `CUDA`, `METAL`, …) to choose. See [`vpipe-source`](./crates/vpipe-cli/README.md#vpipe-source), [`vpipe-detect`](./plugins/vpipe-detect/README.md), [`vpipe-view`](./crates/vpipe-cli/README.md#vpipe-view) and [`vpipe-tee`](./crates/vpipe-cli/README.md#vpipe-tee) for every option, and [Building pipelines](./crates/vpipe-cli/README.md#building-pipelines) for more shapes of pipeline.
 
 > [!WARNING]
-> Filters that drop lines (`jq select`, `grep`) go **after** `vpipe-sink`: a line dropped before it never frees its slot.
+> Filters that drop lines (`jq select`, `grep`) go **after** `vpipe-sink`. A line dropped before it never frees its slot, and the source runs out of slots.
 
-## What it can do
-
-Each capability is a stage, or a few, in the same chain. The commands below show the chain; each links to an example that runs it on real data, with its models, its settings and what it prints.
-
-### Detect objects
-
-Any YOLO model in ONNX, on the GPU, with the classes you keep (see [Run a pipeline](#run-a-pipeline)):
-
-```bash
-vpipe-source --video street.mp4 | vpipe-detect --onnx yolo26n.onnx --classes person,car \
-  | vpipe-sink | jq -c '[.detections[] | {class, score, bbox}]'
-```
-
-### Track objects across frames
-
-`vpipe-track` gives the detections of one object the same `track_id` on every frame (ByteTrack). After `vpipe-sink`, a script or `jq` turns the tracks into events: a vehicle crossed a line, entered a zone.
-
-```bash
-vpipe-source --video traffic.mp4 | vpipe-detect --onnx yolo26n.onnx --conf 0.1 --classes car,truck,bus \
-  | vpipe-track | vpipe-view | vpipe-sink | jq -c '[.detections[] | {class, track_id}]'
-```
-
-Example: [`examples/car-counting`](./examples/car-counting/README.md) counts the vehicles that cross a line, with `vpipe-view --draw` showing the line, and `events.py` and `jq` after the sink.
-
-### Read text (OCR)
-
-`vpipe-ocr` reads the text inside detections, such as license plates, in a batch of crops per frame. `vpipe-track --attach` gives each plate the track of its vehicle, so a plate read on any frame belongs to its vehicle.
-
-```bash
-vpipe-source --video traffic.mp4 \
-  | vpipe-detect --onnx yolo26n.onnx --conf 0.1 --classes car,truck,bus \
-  | vpipe-detect --onnx alpr_26n.onnx --conf 0.1 \
-  | vpipe-track --attach License_Plate:car,truck,bus \
-  | vpipe-ocr --onnx cct_s_v2_global.onnx --classes License_Plate \
-      --alphabet 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_ --pad _ \
-  | vpipe-sink | jq -c '[.detections[] | select(.attributes.text) | {parent_track_id, text: .attributes.text}]'
-```
-
-Example: [`examples/alpr`](./examples/alpr/README.md) downloads the plate detector and the OCR model, and prints each vehicle with its plate.
-
-### Classify
-
-`vpipe-classify` gives detections a label with an image classifier (`--on car`: a vehicle's kind), or a fixed region of the frame (`--roi`: a traffic light's state).
-
-```bash
-vpipe-source --video crossing.mp4 \
-  | vpipe-classify --onnx traffic_light_classifier_mobilenetv2_batch_1.onnx --labels lamp_labels.txt \
-      --mean 123.675,116.28,103.53 --std 58.395,57.12,57.375 \
-      --roi "0.91,0.03,0.97,0.30:traffic light" --attribute state \
-  | vpipe-sink | jq -c '[.detections[] | {class, state: .attributes.state}]'
-```
-
-Example: [`examples/red-light`](./examples/red-light/README.md) reports each vehicle that crosses the stop line on red, with the light's state and the vehicle's plate.
-
-### Several cameras, one pipeline
-
-Several sources feed one pipeline, each in its own arena. `vpipe-detect` runs a frame of each camera at once, in one batch, with a model exported with a variable batch (`dynamic=True`). With a calibration of the cameras (NVIDIA's format), `vpipe-track` places each box on the floor, in meters, and tracks the objects there: one `track_id` per object, the same in every camera, kept where no camera sees it. Each arena is named after its camera in the calibration.
-
-```bash
-(
-  vpipe-source --video cam0.mp4 --shm /Camera_0000 &
-  vpipe-source --video cam1.mp4 --shm /Camera_0001 &
-  exec vpipe-source --video cam2.mp4 --shm /Camera_0002
-) | vpipe-detect --onnx yolo26n_dynamic.onnx --classes person \
-  | vpipe-track --calibration calibration.json --height person=1.8 \
-  | vpipe-sink | jq -c '[.memory.shm_name, [.detections[] | {track_id, world}]]'
-```
-
-Without `--calibration`, `vpipe-track` tracks each camera on its own. Example: [`examples/forklift-tracking`](./examples/forklift-tracking/README.md) tracks a forklift and a person across the three cameras of a public synthetic warehouse, through a loading bay that no camera sees into, and draws the cameras beside the warehouse's map.
-
-`vpipe-reid` gives each person's box a Re-ID embedding, how they look, and `vpipe-track --reid` compares them: two people who cross or walk side by side keep their own ids, and a person whose track ended gets their id back. Example: [`examples/people-tracking`](./examples/people-tracking/README.md) tracks 24 people across four cameras of another synthetic warehouse, where Re-ID cuts the id switches by almost two thirds.
+Tinygrad picks the GPU: set `DEV=CPU` (or `CUDA`, `METAL`, …) to choose. To go further, add [`vpipe-track`](./plugins/vpipe-track/README.md) to follow each object from frame to frame, try one of the [examples](#examples), or see [Building pipelines](./crates/vpipe-cli/README.md#building-pipelines) for branches and several cameras.
 
 ---
 
-## Monitoring
+## Tools
 
-**The running pipelines.** `vpipe-top` shows every arena from outside the pipelines, refreshed every second until Ctrl+C: one block per source, with its busy slots, frame rate, and one line per process that maps it. An arena that no process maps was left by a source killed with `SIGKILL`: it shows the `rm` command that removes it.
+| Role | Command | What it does |
+| :--- | :--- | :--- |
+| **Start** | [`vpipe-source`](./crates/vpipe-cli/README.md#vpipe-source) | Decodes a webcam, a video file or an RTSP stream (with ffmpeg) into shared memory |
+| **Add results** | [`vpipe-detect`](./plugins/vpipe-detect/README.md) | Detects objects with a YOLO model in ONNX, such as YOLO26 or YOLO11 |
+| | [`vpipe-track`](./plugins/vpipe-track/README.md) | Gives each object the same `track_id` on every frame (ByteTrack), or in every camera, on the floor, with a calibration |
+| | [`vpipe-ocr`](./plugins/vpipe-ocr/README.md) | Reads the text inside detections, such as license plates |
+| | [`vpipe-classify`](./plugins/vpipe-classify/README.md) | Gives detections, or fixed regions of the frame, a label from an image classifier |
+| | [`vpipe-reid`](./plugins/vpipe-reid/README.md) | Describes how each detection looks (a Re-ID embedding), which `vpipe-track --reid` compares to tell people apart |
+| **Watch and branch** | [`vpipe-view`](./crates/vpipe-cli/README.md#vpipe-view) | Shows the frames with their detections drawn (`ffplay`), or records them (`--out`) |
+| | [`vpipe-probe`](./crates/vpipe-cli/README.md#vpipe-probe) | Reports the frame rate, latency, dropped frames and busy slots at its place in the pipe, on `stderr` |
+| | [`vpipe-tee`](./crates/vpipe-cli/README.md#vpipe-tee) | Splits a pipeline into branches that work on the same frames, each ending with its own `vpipe-sink` |
+| **End** | [`vpipe-sink`](./crates/vpipe-cli/README.md#vpipe-sink) | Ends every pipeline: frees the slot of each frame and prints its line |
+| **Outside** | [`vpipe-top`](./crates/vpipe-cli/README.md#vpipe-top) | Shows the running pipelines from another terminal: their arenas, busy slots, frame rates and processes |
 
-```bash
-vpipe-top            # live, Ctrl+C to quit
-vpipe-top --once     # print once (also when the output isn't a terminal)
-```
-
-```text
-vpipe-top  /dev/shm  74.7 MiB of 7.8 GiB used  ░░░░░░░░░░░░░░░░░░░░  1%
-
-/vpipe_cam1  1280×720 · 16 slots · 42.2 MiB · 25.0 fps · newest frame #116, 16 ms old
-  slots  ░░░░░█░░░░░░░░░░  1/16 busy
-    69973  vpipe-source --device /dev/video0 --shm /vpipe_cam1 --pool-size 16
-    69974  vpipe-detect --onnx yolo26n.onnx
-    69977  vpipe-sink
-
-/vpipe_clip  640×480 · 8 slots · 7.0 MiB · 30.0 fps · newest frame #150, 20 ms old
-  slots  ░░░█░░░░  1/8 busy
-    69975  vpipe-source --video clip.mp4 --realtime --loop --shm /vpipe_clip --pool-size 8
-    69978  vpipe-sink
-```
-
-**Throughput and latency at one point of a pipeline.** Put [`vpipe-probe`](./crates/vpipe-cli/README.md#vpipe-probe) anywhere in the pipe, as many times as you like. It reports every second on `stderr`, one color per `--name`. Two of them around a plugin show whether frames wait in front of it:
-
-```bash
-vpipe-source --device /dev/video0 --fps 25 --pool-size 4 \
-  | vpipe-probe --name src | vpipe-detect --onnx yolo26n.onnx | vpipe-probe --name det \
-  | vpipe-sink > /dev/null
-```
-
-```text
-vpipe-probe[src]: 10.0 fps | latency p50 0.1 ms, max 0.2 ms | 15 dropped | pool 4/4
-vpipe-probe[det]: 10.0 fps | latency p50 348 ms, max 349 ms | 15 dropped | pool 4/4
-```
-
-**Shared memory.** Each source allocates about `pool_size × W × H × 3` bytes when it starts (16 slots of 1080p take 95 MiB). On Linux, `/dev/shm` is a `tmpfs` in RAM, limited to half the RAM by default:
-
-```bash
-df -h /dev/shm                                   # used / total
-sudo mount -o remount,size=16G /dev/shm          # raise the limit until the next reboot
-```
-
-On macOS the arenas are files in `$TMPDIR`. Set `VPIPE_SHM_DIR` to put them somewhere else (a RAM disk on macOS, say: see [Linux and macOS](./crates/libvpipe-shm/README.md#linux-and-macos)). Every stage of a pipeline must see the same value.
+The binaries in Rust ([`crates/vpipe-cli`](./crates/vpipe-cli/README.md)) do the plumbing, and the plugins in Python ([`plugins/`](./plugins/README.md)) run the models. [Monitoring a pipeline](./crates/vpipe-cli/README.md#monitoring-a-pipeline) shows how to watch one at work.
 
 ---
 
-## Testing
+## Examples
+
+Each example runs one use case on a public video, with a script that downloads what it needs:
+
+| Example | What it does | Stages |
+| :--- | :--- | :--- |
+| [ALPR](./examples/alpr/README.md) | Reads the license plate of each vehicle | `vpipe-detect` twice (vehicles, then plates), `vpipe-track --attach`, `vpipe-ocr` |
+| [Car counting](./examples/car-counting/README.md) | Counts the vehicles that cross a line, in each direction | `vpipe-detect`, `vpipe-track`, `vpipe-view --draw`, then a script and `jq` after the sink |
+| [Red light](./examples/red-light/README.md) | Reports the vehicles that cross a stop line on red, with their plate | ALPR's stages, plus `vpipe-classify --roi` for the light, then a script and `jq` after the sink |
+| [Forklift tracking](./examples/forklift-tracking/README.md) | Gives each forklift and person one id across three warehouse cameras | Three sources, `vpipe-detect` twice, in batches, `vpipe-track --calibration` |
+| [People tracking](./examples/people-tracking/README.md) | Gives each of 24 people one id across four cameras, by place and by look | Four sources, `vpipe-detect`, `vpipe-reid`, `vpipe-track --calibration --reid` |
+
+---
+
+## Write your own plugin
+
+A plugin is a Python class with one method. It gets each frame as a read-only NumPy array, with its JSON line, and returns the line with its results added:
+
+```python
+class BrightnessPlugin(VPipePlugin):
+    def process_frame(self, frame: Frame, meta: Meta) -> Meta:
+        meta["brightness"] = float(frame.mean())
+        return meta
+```
+
+The SDK does the rest: it reads the pipe, maps the shared memory, frees the frames you drop, and stops with the pipeline. Your plugin is a project of its own, whose command installs next to the `vpipe-*` tools, with no fork of vpipe: [Writing a plugin](./python/vpipe/README.md#writing-a-plugin) builds one step by step.
+
+---
+
+## Run the tests
+
+Set up the development environment once. `./install.sh --dev` runs the first two commands, after checking the requirements:
+
+```bash
+uv sync --dev                                            # virtual environment + dev tools
+uv run invoke build                                      # vpipe._core and the release binaries in target/release
+export PATH="$PWD/target/release:$PWD/.venv/bin:$PATH"   # this checkout's tools and plugins, in this shell
+```
+
+Then run the tests:
 
 ```bash
 uv run invoke test          # Rust tests + Python unit tests
 uv run invoke integration   # build, then run whole pipelines (needs ffmpeg)
-uv run invoke check         # formatting, clippy, mypy, build and every test: run it before each commit
+uv run invoke check         # formatting, lint, types, build and every test: run it before each commit
 uv run invoke fmt           # format the Python and Rust code
 ```
 
-The unit tests (`tests/unit/`) need no binary. The integration tests (directly in `tests/`, one file per stage) run real pipelines of release binaries and plugins on inputs that ffmpeg generates on the fly, so no test media is needed. Every test checks that no arena file is left behind, and a pipeline still running after 60 s is killed, which fails its test instead of blocking the run.
+The unit tests (`tests/unit/`, and the `tests/` of each plugin) need no binary. The integration tests, directly in `tests/` with one file per stage, run real pipelines of release binaries and plugins on inputs that ffmpeg makes on the fly, so no test media is needed. Every test checks that no arena file is left behind, and a pipeline still running after 60 s is killed, which fails its test instead of blocking the run. Rebuild with `uv run invoke build` after changing Rust code, and `uv run invoke --list` lists every task.
 
 Read [`AGENTS.md`](./AGENTS.md) before changing code: it covers dependencies, formatting, typing, tests and the git workflow.
 
@@ -291,18 +307,15 @@ Read [`AGENTS.md`](./AGENTS.md) before changing code: it covers dependencies, fo
 
 ## Documentation
 
-| README | What it covers |
+| README | Read it to |
 | :--- | :--- |
-| [`crates/vpipe-cli`](./crates/vpipe-cli/README.md) | How a pipeline works, the JSONL message format, the rules of a stage, every `vpipe-*` tool, and building pipelines (fan-out, several cameras, backpressure) |
-| [`python/vpipe`](./python/vpipe/README.md) | The Python SDK: [writing a plugin](./python/vpipe/README.md#writing-a-plugin) as a project of its own, `VPipePlugin`'s execution loop, options, models and the Tinygrad tensor bridge |
-| [`plugins`](./plugins/README.md) | The official plugins (`vpipe-detect`, `vpipe-track`, `vpipe-ocr`, `vpipe-classify`, `vpipe-reid`), each a project like a plugin of yours, and their models |
-| [`examples/alpr`](./examples/alpr/README.md) | Reading license plates with downloaded models: the pipeline, how its stages are set, one plate per vehicle, and a watchlist |
-| [`examples/car-counting`](./examples/car-counting/README.md) | Counting the vehicles that cross a line: the places file, the event lines that `events.py` writes after `vpipe-sink`, and `jq` recipes |
-| [`examples/red-light`](./examples/red-light/README.md) | Reporting the vehicles that cross a stop line on red: a traffic light read from a fixed region, its state in each event, each vehicle's plate, and `jq` recipes |
-| [`examples/forklift-tracking`](./examples/forklift-tracking/README.md) | Tracking forklifts and people across three overlapping cameras, on the floor: a calibration, one id per object in every camera, blind zones, and a video of the cameras beside the map |
-| [`examples/people-tracking`](./examples/people-tracking/README.md) | Tracking 24 people across four overlapping cameras, on the floor and by how they look (`vpipe-reid`, `vpipe-track --reid`), measured against the scene's ground truth |
-| [`crates/libvpipe-shm`](./crates/libvpipe-shm/README.md) | The ring buffer in shared memory: memory layout, `ref_count` lifecycle, Linux and macOS |
-| [`crates/vpipe-py`](./crates/vpipe-py/README.md) | The Rust → Python binding (`vpipe._core`) |
+| [`crates/vpipe-cli`](./crates/vpipe-cli/README.md) | Understand how a pipeline works, the format of its lines and the rules of a stage, look up every `vpipe-*` tool, build pipelines of several branches or cameras, and monitor them |
+| [`plugins`](./plugins/README.md) | Use the official plugins (`vpipe-detect`, `vpipe-track`, `vpipe-ocr`, `vpipe-classify`, `vpipe-reid`), each a project like a plugin of yours |
+| [`python/vpipe`](./python/vpipe/README.md) | Write a plugin with the Python SDK, and look up `VPipePlugin`, its options, models and the Tinygrad tensor bridge |
+| [`crates/libvpipe-shm`](./crates/libvpipe-shm/README.md) | See how the ring buffer in shared memory works: its layout, the `ref_count` of a slot, Linux and macOS |
+| [`crates/vpipe-py`](./crates/vpipe-py/README.md) | See the Rust → Python binding (`vpipe._core`) |
+
+The [examples](#examples) each have their own README.
 
 ## License
 
