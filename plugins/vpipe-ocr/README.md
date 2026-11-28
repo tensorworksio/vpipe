@@ -88,3 +88,7 @@ With `JITBEAM=2`, Tinygrad searches faster kernels, once, and caches them: one p
 ## Testing
 
 [`tests/test_ocr.py`](./tests/test_ocr.py) builds a tiny text recognition model with the `onnx` package (`tiny_ocr_onnx` in the repository's [`tests/helpers.py`](../../tests/helpers.py)): it reads `BC` in bright crops and `AC` in dark ones, which checks that each box's own pixels reach the model, in every batch size and input layout. The repository's [`tests/test_vpipe_ocr.py`](../../tests/test_vpipe_ocr.py) runs the `vpipe-ocr` command after `vpipe-detect`, between `vpipe-source` and `vpipe-sink`.
+
+## Need a variant?
+
+A text model with another input or output, or another way to decode its characters, is a plugin of its own: start from [Write your first plugin](../README.md#write-your-first-plugin), then [Run a model](../README.md#run-a-model). This plugin's [`__init__.py`](./src/vpipe_ocr/__init__.py) shows how to run a model on the crops of the detections.

@@ -21,6 +21,40 @@ It reads the boxes and scores of `detections`, never the pixels, and runs no mod
 | `world` | With `--calibration` only: the object's place on the floor, `[x, y]` in meters (see [Tracking on the floor](#tracking-on-the-floor)) |
 | `parent_track_id` | With `--attach` only: added to a detection that is part of a tracked object, such as a plate in a car, with the object's `track_id`. Any other detection loses the `parent_track_id` it came with |
 
+## Options
+
+| Option | Default | Effect |
+| :--- | :--- | :--- |
+| `--track-thresh S` | 0.5 | Detections scored at least `S` are matched in the first round. Lower ones only extend tracks, in the second |
+| `--low-thresh S` | 0.1 | Detections scored at most `S` are ignored |
+| `--new-track-thresh S` | 0.6 | Score a detection needs to start a track |
+| `--match-thresh C` | 0.8 | Highest cost of a first-round match: `1 − IoU × score` |
+| `--track-buffer N` | 30 | Frames a lost object is remembered, to give it back its id when it reappears |
+| `--attach CHILD:PARENT[,PARENT...]` | — | Gives each `CHILD` detection the `track_id` of the tracked `PARENT` around it, as its `parent_track_id` (see [Attaching parts to their object](#attaching-parts-to-their-object)). Repeatable |
+| `--on-error` | `pass` | See [When a line fails](../../python/vpipe/README.md#when-a-line-fails). A line whose `detections` aren't valid fails, and leaves the tracks as they were |
+
+With `--calibration` (see [Tracking on the floor](#tracking-on-the-floor)), the ByteTrack options and `--track-buffer` don't apply, and these do:
+
+| Option | Default | Effect |
+| :--- | :--- | :--- |
+| `--calibration FILE` | — | The cameras' `calibration.json`: tracks on the floor, over all the sources, each arena named after its camera |
+| `--height CLASS=M[,CLASS=M...]` | required | The classes to track, and their height in meters: a box's center is placed at half of it |
+| `--sigma CLASS=M[,CLASS=M...]` | 0.5 for each | How far from the object a camera places it, in meters (a standard deviation) |
+| `--floor X1,Y1,X2,Y2` | everywhere | A rectangle of the floor, in meters, where the cameras detect objects. Repeatable |
+| `--margin F` | 0.05 | Part of each frame's width and height, along its edges, where objects may be missed |
+| `--cut-noise F` | 3 | How many times less a box cut by its frame's edge counts |
+| `--join S` | 0.5 | Seconds two close tracks of a class take to become one |
+| `--max-age S` | 2 | Seconds a track lasts where a camera should detect it, but doesn't |
+| `--blind-age S` | 30 | Seconds a track lasts where no camera detects objects |
+| `--accel M` | 1 | How fast the objects change speed, in m/s² (a standard deviation): the larger, the faster the place of a track that isn't detected grows uncertain, and the farther from where it was predicted a camera can find it again |
+| `--time FIELD` | `pts_ns` | The time of a frame: `pts_ns` for files that start together, `timestamp_ns` for live cameras |
+| `--reid [ATTRIBUTE]` | off | Tracks learn how their objects look, from the detections' Re-ID embeddings in this attribute (`reid`, [`vpipe-reid`](../vpipe-reid/README.md)'s, when no name is given). See [Appearance (Re-ID)](#appearance-re-id) |
+| `--reid-weight W` | 10 | With `--reid`: what a match costs per unit of cosine distance between a track's look and a detection's, against the squared standard deviations of their gap on the floor |
+| `--reid-thresh S` | 0.7 | With `--reid`: the cosine similarity over which two looks are one object. Under it, close detections or tracks stay apart, and a new track doesn't take an ended one's id |
+| `--reid-age S` | 60 | With `--reid`: seconds an ended track can be found again by its look |
+
+The defaults are those of the [reference implementation](https://github.com/ifzhang/ByteTrack) (MIT), which [`bytetrack.py`](./src/vpipe_track/bytetrack.py) ports to NumPy and SciPy.
+
 ## How a frame is processed
 
 Each track has a Kalman filter that predicts where its object is now, from its position and speed. The predictions are matched to the detections by IoU (the overlap of the boxes), with an optimal assignment ([SciPy's `linear_sum_assignment`](https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.linear_sum_assignment.html)), in two rounds:
@@ -131,40 +165,10 @@ The floor alone can't tell apart two people who walk side by side, cross, or com
 
 A detection without an embedding, or with one of another size, is tracked by its place alone. On the [people tracking example](../../examples/people-tracking/README.md)'s 24 people seen by 4 cameras, `--reid` cuts the id switches from 632 to 232 in 2 minutes, and raises the share of boxes that get their person's id (IDF1) from 0.44 to 0.49. A crowd stays hard: a person hidden behind another in one camera gets a box that lands 0.5 to 1 m off, which can still start a track of its own or take a neighbor's id.
 
-## Options
-
-| Option | Default | Effect |
-| :--- | :--- | :--- |
-| `--track-thresh S` | 0.5 | Detections scored at least `S` are matched in the first round. Lower ones only extend tracks, in the second |
-| `--low-thresh S` | 0.1 | Detections scored at most `S` are ignored |
-| `--new-track-thresh S` | 0.6 | Score a detection needs to start a track |
-| `--match-thresh C` | 0.8 | Highest cost of a first-round match: `1 − IoU × score` |
-| `--track-buffer N` | 30 | Frames a lost object is remembered, to give it back its id when it reappears |
-| `--attach CHILD:PARENT[,PARENT...]` | — | Gives each `CHILD` detection the `track_id` of the tracked `PARENT` around it, as its `parent_track_id` (see [Attaching parts to their object](#attaching-parts-to-their-object)). Repeatable |
-| `--on-error` | `pass` | See [When a line fails](../../python/vpipe/README.md#when-a-line-fails). A line whose `detections` aren't valid fails, and leaves the tracks as they were |
-
-With `--calibration` (see [Tracking on the floor](#tracking-on-the-floor)), the ByteTrack options and `--track-buffer` don't apply, and these do:
-
-| Option | Default | Effect |
-| :--- | :--- | :--- |
-| `--calibration FILE` | — | The cameras' `calibration.json`: tracks on the floor, over all the sources, each arena named after its camera |
-| `--height CLASS=M[,CLASS=M...]` | required | The classes to track, and their height in meters: a box's center is placed at half of it |
-| `--sigma CLASS=M[,CLASS=M...]` | 0.5 for each | How far from the object a camera places it, in meters (a standard deviation) |
-| `--floor X1,Y1,X2,Y2` | everywhere | A rectangle of the floor, in meters, where the cameras detect objects. Repeatable |
-| `--margin F` | 0.05 | Part of each frame's width and height, along its edges, where objects may be missed |
-| `--cut-noise F` | 3 | How many times less a box cut by its frame's edge counts |
-| `--join S` | 0.5 | Seconds two close tracks of a class take to become one |
-| `--max-age S` | 2 | Seconds a track lasts where a camera should detect it, but doesn't |
-| `--blind-age S` | 30 | Seconds a track lasts where no camera detects objects |
-| `--accel M` | 1 | How fast the objects change speed, in m/s² (a standard deviation): the larger, the faster the place of a track that isn't detected grows uncertain, and the farther from where it was predicted a camera can find it again |
-| `--time FIELD` | `pts_ns` | The time of a frame: `pts_ns` for files that start together, `timestamp_ns` for live cameras |
-| `--reid [ATTRIBUTE]` | off | Tracks learn how their objects look, from the detections' Re-ID embeddings in this attribute (`reid`, [`vpipe-reid`](../vpipe-reid/README.md)'s, when no name is given). See [Appearance (Re-ID)](#appearance-re-id) |
-| `--reid-weight W` | 10 | With `--reid`: what a match costs per unit of cosine distance between a track's look and a detection's, against the squared standard deviations of their gap on the floor |
-| `--reid-thresh S` | 0.7 | With `--reid`: the cosine similarity over which two looks are one object. Under it, close detections or tracks stay apart, and a new track doesn't take an ended one's id |
-| `--reid-age S` | 60 | With `--reid`: seconds an ended track can be found again by its look |
-
-The defaults are those of the [reference implementation](https://github.com/ifzhang/ByteTrack) (MIT), which [`bytetrack.py`](./src/vpipe_track/bytetrack.py) ports to NumPy and SciPy.
-
 ## Testing
 
 [`tests/test_bytetrack.py`](./tests/test_bytetrack.py) runs the tracker on synthetic boxes: objects that move, cross, get occluded, blurred (low scores) or seen only every third frame. [`tests/test_track.py`](./tests/test_track.py) runs the plugin on JSON lines: one source or several, `frame_id` gaps, a source that restarts, bad detections, lines without `memory`, children attached to their parent. The port was also checked against [supervision](https://github.com/roboflow/supervision)'s ByteTrack, another port of the reference: on 20 random scenes of 6 moving objects, with missed detections, low scores and false positives, both gave the same tracks to all 24,086 detections. [`tests/test_floor.py`](./tests/test_floor.py) runs the floor mode on two synthetic cameras that look down at a floor: the calibration's cameras, one object that both cameras see, a track that waits where no camera detects, boxes cut by an edge, the order of the sources' frames, a source that stops, and, with `--reid`, people told apart by their embeddings: a detection that goes to the track it looks like, two close people who stay two, and a track found again after it ended. The repository's [`tests/test_vpipe_track.py`](../../tests/test_vpipe_track.py) runs the `vpipe-track` command after `vpipe-detect`, on one source and on two, and checks that each source's object keeps one id of its own, or, with a calibration, that both cameras share it, with `vpipe-reid` before it too.
+
+## Need a variant?
+
+A tracker of another kind, or one that reads other fields, is a plugin of its own that reads only the JSON: start from [Write your first plugin](../README.md#write-your-first-plugin), and override `process_meta` (see [Pick the method to override](../README.md#pick-the-method-to-override)).
