@@ -69,7 +69,7 @@ flowchart LR
     HOST --> JSON["attributes.text, text_score"]
 ```
 
-The crops are made on the host, from the frame in shared memory, with [`crop_batch`](../../python/vpipe/README.md#from-frames-to-tinygrad-tensors-vpipetensor_bridge): only the plates are copied to the device (24 KB each), not the whole frame, and they always have the model's shape, so the model is compiled once per batch size. The copy is the first step of the model's `TinyJit` function, which replays it with the kernels.
+The crops are made on the host, from the frame in shared memory, with [`crop_batch`](../../python/vpipe/README.md#from-frames-to-tinygrad-tensors-vpipetensor_bridge): only the plates are copied to the device (24 KB each), not the whole frame, and they always have the model's shape, so the model is compiled once per batch size. The copy is the first step of the model's `TinyJit` function, which replays it with the kernels. These steps are the SDK's [`CropModel`](../../python/vpipe/README.md#models-on-crops-vpipecrop_model): this plugin adds the alphabet's check and the decoding of the text.
 
 ## Speed
 
