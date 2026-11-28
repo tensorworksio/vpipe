@@ -36,8 +36,7 @@ htmlcov/
 *.mp4
 
 # VSCode / IDEs
-.vscode/*
-!.vscode/extensions.json
+.vscode/
 .idea/
 *.swp
 
