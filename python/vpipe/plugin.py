@@ -126,11 +126,12 @@ class VPipePlugin:
       once, gives a read-only view of each frame, skips the stale frames of a leaky
       downstream source, and releases the slots of the lines it drops. The plugin
       goes before vpipe-sink, while the slots are held.
-    - `process_meta(meta)` to read only the JSON. The SDK maps nothing and
-      releases nothing, so the plugin goes anywhere, after vpipe-sink too, and
-      takes any line, with or without `memory`. It can't drop a line: before the
-      sink, its slot would never be released. It can hold lines and pass them on
-      later, by returning a list of lines.
+    - `process_meta(meta)` to read only the JSON of the frames being processed,
+      before vpipe-sink (a tracker). The SDK maps nothing and releases nothing, and
+      the plugin takes any line, with or without `memory`. It can't drop a line:
+      its slot would never be released. It can hold lines and pass them on
+      later, by returning a list of lines. What reads the finished stream after
+      vpipe-sink (counting, alerts) is a script or jq, not a plugin.
 
     A plugin that reads the pixels can override `process_frames(frames, metas)`
     instead of `process_frame`, to process one frame of each source at once (a
@@ -291,7 +292,7 @@ class VPipePlugin:
 
     def process_meta(self, meta: Meta) -> Meta | list[Meta]:
         """Override instead of `process_frame` in your plugins that read only the
-        JSON (a tracker, a counter, an LLM).
+        JSON of the frames being processed, before vpipe-sink (a tracker).
 
         `meta` is any JSON object, with or without `memory`. Returns it, enriched:
         the line can't be dropped, since the SDK doesn't know whether vpipe-sink
