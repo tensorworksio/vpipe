@@ -387,6 +387,18 @@ def test_help_lists_the_options() -> None:
     assert "nms=False" in result.stdout
 
 
+@pytest.mark.parametrize("option", ["--conf", "--iou"])
+@pytest.mark.parametrize("value", ["-0.1", "1.5"])
+def test_scores_and_overlaps_are_checked(
+    model_path: str, option: str, value: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as exit_info:
+        DetectPlugin.from_argv(["--onnx", model_path, option, value])
+
+    assert exit_info.value.code == 2
+    assert f"{value} is not between 0 and 1" in capsys.readouterr().err
+
+
 def test_the_warm_up_shows_tinygrad_s_progress_on_a_terminal(
     model_path: str,
     monkeypatch: pytest.MonkeyPatch,
