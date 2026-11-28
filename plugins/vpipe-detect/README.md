@@ -137,3 +137,7 @@ vpipe-source --video photo.jpg --drain-timeout 60 | vpipe-detect --onnx yolo26n.
 ## Testing
 
 [`tests/test_detect.py`](./tests/test_detect.py) builds tiny models with the `onnx` package (a dev dependency, see `tiny_detector_onnx` and `tiny_raw_detector_onnx` in the repository's [`tests/helpers.py`](../../tests/helpers.py)), so no model file is needed. The raw head has overlapping anchors of two classes, to check that NMS drops the right ones. Their first detection is scored with the mean of the model's input, which checks that every frame reaches the model, including when `TinyJit` replays its kernels on the CPU's zero-copy tensors. The repository's [`tests/test_vpipe_detect.py`](../../tests/test_vpipe_detect.py) runs the `vpipe-detect` command between `vpipe-source` and `vpipe-sink`, and checks the boxes in frame pixels.
+
+## Need a variant?
+
+A model with another output format, or a detector that keeps its own state across frames, is a plugin of its own: start from [Write your first plugin](../README.md#write-your-first-plugin), then [Run a model](../README.md#run-a-model). This plugin's [`__init__.py`](./src/vpipe_detect/__init__.py) shows how to run a model on whole frames, in batches.

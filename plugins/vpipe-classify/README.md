@@ -100,3 +100,7 @@ On an RTX 2070 (CUDA), `vpipe-detect` (`yolo26n`) and `vpipe-classify` (`yolo26n
 ## Testing
 
 [`tests/test_classify.py`](./tests/test_classify.py) builds a tiny image classifier with the `onnx` package (`tiny_classifier_onnx` in the repository's [`tests/helpers.py`](../../tests/helpers.py)): it scores each color channel of its input, so a red crop is `red` and a blue one `blue`, which checks that each box's own pixels reach the model, in every batch size, layout and input type, and that `--mean` and `--std` are applied. The repository's [`tests/test_vpipe_classify.py`](../../tests/test_vpipe_classify.py) runs the `vpipe-classify` command after `vpipe-detect`, between `vpipe-source` and `vpipe-sink`.
+
+## Need a variant?
+
+A classifier that needs another pre-processing, or that writes more than one label, is a plugin of its own: start from [Write your first plugin](../README.md#write-your-first-plugin), then [Run a model](../README.md#run-a-model). This plugin's [`__init__.py`](./src/vpipe_classify/__init__.py) shows how to run a model on the crops of the detections.

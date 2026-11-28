@@ -70,3 +70,7 @@ On an RTX 2070 (CUDA), NVIDIA's ResNet50 takes 2.9 ms per person in a batch of 8
 ## Testing
 
 [`tests/test_reid.py`](./tests/test_reid.py) runs the tiny image classifier of `vpipe-classify`'s tests (`tiny_classifier_onnx` in the repository's [`tests/helpers.py`](../../tests/helpers.py)) as a Re-ID model: its output, the mean of each color channel, points to the color of the crop, which checks that each box's own pixels reach the model, in every batch size, layout and input type, and that the embeddings have a length of 1. The repository's [`tests/test_vpipe_reid.py`](../../tests/test_vpipe_reid.py) runs the `vpipe-reid` command after `vpipe-detect`, between `vpipe-source` and `vpipe-sink`.
+
+## Need a variant?
+
+An embedding model with another input or output is a plugin of its own: start from [Write your first plugin](../README.md#write-your-first-plugin), then [Run a model](../README.md#run-a-model), whose sketch is a Re-ID plugin.
