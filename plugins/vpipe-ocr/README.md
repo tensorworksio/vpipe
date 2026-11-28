@@ -52,7 +52,7 @@ curl -LO https://github.com/ankandrew/fast-plate-ocr/releases/download/arg-plate
 grep -E '^(alphabet|pad_char)' cct_s_v2_global_plate_config.yaml   # what --alphabet and --pad take
 ```
 
-Models that normalize their input differently, such as PaddleOCR's (`[-1, 1]`), or that decode with an attention decoder (TrOCR), need their own plugin: see [Writing a plugin](../../python/vpipe/README.md#writing-a-plugin).
+Models that normalize their input differently, such as PaddleOCR's (`[-1, 1]`), or that decode with an attention decoder (TrOCR), need their own plugin: see [Write your first plugin](../README.md#write-your-first-plugin).
 
 ## How a frame is processed
 

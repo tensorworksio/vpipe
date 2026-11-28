@@ -1,6 +1,8 @@
 # `python/vpipe` — Python Plugin SDK
 
-This package is what plugin authors import. It provides **`VPipePlugin`**, a base class that turns one method into a complete pipeline stage: `process_frame()` for a plugin that reads the pixels, or `process_meta()` for one that reads only the JSON. It also re-exports the native **`PyShmArena`** from [`vpipe._core`](../../crates/vpipe-py/README.md). The official plugins are projects of their own in [`plugins/`](../../plugins/README.md), built like the plugin of [Writing a plugin](#writing-a-plugin).
+This package is what plugin authors import. It provides **`VPipePlugin`**, a base class that turns one method into a complete pipeline stage: `process_frame()` for a plugin that reads the pixels, or `process_meta()` for one that reads only the JSON. It also re-exports the native **`PyShmArena`** from [`vpipe._core`](../../crates/vpipe-py/README.md).
+
+This README is the SDK's reference. To write a plugin, start with [Write your first plugin](../../plugins/README.md#write-your-first-plugin), in `plugins/`: it builds one step by step, as a project of its own, like the official plugins.
 
 | File | Content |
 | :--- | :--- |
@@ -15,188 +17,9 @@ This package is what plugin authors import. It provides **`VPipePlugin`**, a bas
 
 ---
 
-## Writing a plugin
+## The plugin API
 
-A plugin is any executable that reads JSONL on `stdin` and writes JSONL on `stdout`, so it can be written in any language. In Python, subclass `VPipePlugin` and override `process_frame`, or `process_meta` for a plugin that reads only the JSON (see [Plugins that read only the JSON](#plugins-that-read-only-the-json-process_meta)): the SDK reads the lines, maps the frames, protects `stdout`, and handles errors and command-line options. A plugin needs no change to vpipe, and no fork of this repository: it is a project of its own that depends on `vpipe` and installs its command, which then goes anywhere in a pipeline, like the official plugins.
-
-### A plugin as a project of its own
-
-This one adds the mean brightness of each frame to its line, and drops the frames darker than `--min`. The plugin is a package: the plugin class in `__init__.py`, `__main__.py` to run it with `python -m`, and next to them any module that only it uses. The [official plugins](../../plugins/README.md) are built the same way.
-
-```text
-vpipe-brightness/
-├── pyproject.toml           # depends on vpipe, declares the vpipe-brightness command
-├── README.md                # the command: what it adds, its options
-├── src/vpipe_brightness/
-│   ├── __init__.py          # BrightnessPlugin(VPipePlugin)
-│   └── __main__.py          # python -m vpipe_brightness
-└── tests/
-    └── test_brightness.py   # process_frame on a NumPy frame, no pipeline needed
-```
-
-```mermaid
-flowchart LR
-    SRC["vpipe-source"] -->|"JSONL"| PLUGIN["vpipe-brightness<br/>(your process_frame)"]
-    PLUGIN -->|"JSONL + brightness"| SINK["vpipe-sink"]
-    SHM[("shared memory")] -.->|"read-only frame"| PLUGIN
-```
-
-`pyproject.toml` declares the command, as `vpipe-<name> = "<package>:<Class>.main"`:
-
-```toml
-[project]
-name = "vpipe-brightness"
-version = "0.1.0"
-description = "A vpipe plugin that adds the mean brightness of each frame"
-requires-python = ">=3.12"
-dependencies = ["vpipe"]
-
-# The commands this package installs: each one is a pipeline stage
-[project.scripts]
-vpipe-brightness = "vpipe_brightness:BrightnessPlugin.main"
-
-[dependency-groups]
-dev = ["pytest>=8.0"]
-
-[build-system]
-requires = ["uv_build>=0.10,<0.11"]
-build-backend = "uv_build"
-
-# vpipe isn't on PyPI yet: see Where vpipe comes from
-[tool.uv.sources]
-vpipe = { git = "https://github.com/tensorworksio/vpipe" }
-```
-
-`src/vpipe_brightness/__init__.py`, the plugin. Its docstring is what `--help` shows:
-
-```python
-"""A vpipe plugin: adds the mean brightness of each frame to its line."""
-
-import argparse
-
-from vpipe import Frame, Meta, VPipePlugin
-
-
-class BrightnessPlugin(VPipePlugin):
-    """Adds the mean brightness of each frame (0-255) as `brightness`.
-
-    With --min, drops the frames darker than that.
-    """
-
-    def __init__(self, min_brightness: float = 0.0) -> None:
-        super().__init__()
-        self.min_brightness = min_brightness
-
-    @classmethod
-    def add_arguments(cls, parser: argparse.ArgumentParser) -> None:
-        parser.add_argument(
-            "--min",
-            type=float,
-            default=0.0,
-            help="drop the frames darker than this (default: keep them all)",
-        )
-
-    @classmethod
-    def from_args(cls, args: argparse.Namespace) -> "BrightnessPlugin":
-        return cls(args.min)
-
-    def process_frame(self, frame: Frame, meta: Meta) -> Meta | None:
-        # frame: read-only (H, W, 3) uint8 RGB view on shared memory
-        brightness = float(frame.mean())
-        if brightness < self.min_brightness:
-            return None  # dropped: the SDK releases its slot
-        meta["brightness"] = brightness
-        return meta
-```
-
-`src/vpipe_brightness/__main__.py`:
-
-```python
-from . import BrightnessPlugin
-
-BrightnessPlugin.main()
-```
-
-`tests/test_brightness.py`. `process_frame` takes a NumPy array and a `dict`, so it is tested without a pipeline:
-
-```python
-import numpy as np
-from vpipe_brightness import BrightnessPlugin
-
-from vpipe import Frame
-
-
-def _frame(value: int) -> Frame:
-    frame = np.full((48, 64, 3), value, dtype=np.uint8)
-    frame.flags.writeable = False  # like the frames of a pipeline
-    return frame
-
-
-def test_adds_the_brightness() -> None:
-    meta = BrightnessPlugin().process_frame(_frame(100), {"frame_id": 7})
-    assert meta == {"frame_id": 7, "brightness": 100.0}
-
-
-def test_drops_dark_frames() -> None:
-    plugin = BrightnessPlugin.from_argv(["--min", "50"])
-    assert plugin.process_frame(_frame(10), {}) is None
-    assert plugin.process_frame(_frame(60), {}) is not None
-```
-
-`Frame` (the read-only `(H, W, C)` uint8 array) and `Meta` (the line, a `dict`) are exported by `vpipe` for type annotations, and the package ships a `py.typed` marker, so `mypy --strict` checks plugins against the SDK.
-
-#### Where vpipe comes from
-
-`vpipe` isn't on PyPI yet, so `[tool.uv.sources]` tells `uv` where to get it:
-
-| Source | Line in `[tool.uv.sources]` | Notes |
-| :--- | :--- | :--- |
-| Git (default) | `vpipe = { git = "https://github.com/tensorworksio/vpipe" }` | Pin a release with `tag = "..."` or `rev = "..."`. The repository is private for now: `git` must be able to clone it (an SSH key or a credential helper) |
-| A local checkout | `vpipe = { path = "../vpipe" }` | `uv` caches the build until vpipe's `pyproject.toml` changes: after a `git pull` there, rebuild it with `uv sync --reinstall-package vpipe` |
-
-Either way, `uv` builds vpipe from source, which needs Rust: run vpipe's `./install.sh` first, which also installs `vpipe-source` and `vpipe-sink`.
-
-#### Run it, test it, install it
-
-```bash
-uv run pytest                      # the tests, in .venv (created on the first run)
-uv run vpipe-brightness --help     # the docstring and the options
-```
-
-Run it on synthetic frames, where every pixel of frame N has the value N:
-
-```bash
-vpipe-source --lavfi "nullsrc=size=640x480:rate=30,format=gbrp,geq=r=N:g=N:b=N" --frames 20 --pool-size 8 \
-  | uv run vpipe-brightness --min 5 \
-  | vpipe-sink \
-  | jq -c '{frame_id, slot: .memory.slot_id, brightness}'
-```
-
-Frames 0 to 4 are darker than 5: the plugin drops them, and the SDK frees their slots. The other 15 go through only 8 slots, because `vpipe-sink` returns each slot to the pool:
-
-```json
-{"frame_id":5,"slot":5,"brightness":5.0}
-...
-{"frame_id":19,"slot":3,"brightness":19.0}
-```
-
-Then install the command, in an environment of its own:
-
-```bash
-uv tool install .                  # vpipe-brightness goes into ~/.local/bin
-uv tool install --reinstall .      # after a change
-uv tool uninstall vpipe-brightness
-```
-
-It goes anywhere in a pipeline, like the official plugins:
-
-```bash
-vpipe-source --device /dev/video0 | vpipe-detect --onnx yolo26n.onnx | vpipe-brightness | vpipe-sink
-```
-
-`main()` parses the command line (`--help`, `--on-error`, and your own options) and builds the plugin. Then `run()` reads `stdin`, checks each line, maps the arena once, and protects `stdout`: a `print()` goes to `stderr`, and can't corrupt the stream. An exception doesn't stop the pipeline: by default the line goes on with an `errors` entry (see [When a line fails](#when-a-line-fails)). `BrightnessPlugin().run()` also works, without the command-line options.
-
-To try an idea in vpipe's development environment (`./install.sh --dev`), a plugin can also be a single script that ends with `BrightnessPlugin.main()`, run with `uv run python brightness.py`.
+A plugin is any executable that reads JSONL on `stdin` and writes JSONL on `stdout`, so it can be written in any language. In Python, subclass `VPipePlugin` and override one method: `process_frame` to read the pixels, `process_frames` to read one frame of each source at once, or `process_meta` to read only the JSON. The SDK reads the lines, maps the frames, protects `stdout`, and handles errors and command-line options. [Write your first plugin](../../plugins/README.md#write-your-first-plugin) builds one step by step; this section is the reference.
 
 ### The `process_frame` contract
 
@@ -288,33 +111,9 @@ Keep the keys you don't know, in a detection as in the line. `vpipe.check_detect
 
 ### Command-line options
 
-Every plugin started with `main()` gets `--help` (which shows the class docstring) and `--on-error pass|drop|raise`, or `pass|raise` with `process_meta` (see [When a line fails](#when-a-line-fails)). To add options, override two class methods: `add_arguments` declares them on an `argparse` parser, and `from_args` builds the plugin from the parsed values.
+Every plugin started with `main()` gets `--help`, which shows the class docstring, and `--on-error pass|drop|raise`, or `pass|raise` with `process_meta` (see [When a line fails](#when-a-line-fails)). To add options, override two class methods: `add_arguments` declares them on an `argparse` parser, and `from_args` builds the plugin from the parsed values. Step 4 of the guide, [Add an option](../../plugins/README.md#4-add-an-option), adds one.
 
-```python
-class ThresholdPlugin(VPipePlugin):
-    """Keeps the frames brighter than a threshold."""
-
-    def __init__(self, threshold: float) -> None:
-        super().__init__()
-        self.threshold = threshold
-
-    @classmethod
-    def add_arguments(cls, parser: argparse.ArgumentParser) -> None:
-        parser.add_argument("--threshold", type=float, default=128.0)
-
-    @classmethod
-    def from_args(cls, args: argparse.Namespace) -> "ThresholdPlugin":
-        return cls(args.threshold)
-
-    def process_frame(self, frame: np.ndarray, meta: dict[str, Any]) -> dict[str, Any] | None:
-        return meta if frame.mean() > self.threshold else None
-```
-
-```bash
-... | python threshold.py --threshold 100 --on-error drop | vpipe-sink
-```
-
-`from_argv(argv)` does the same as `main()` without running the plugin, which is handy in tests.
+`from_argv(argv)` does the same as `main()` without running the plugin, which is handy in tests: `BrightnessPlugin.from_argv(["--min", "50"])`.
 
 Conventions, so that every plugin takes the same flags:
 
@@ -339,62 +138,9 @@ parser.add_argument("--labels", type=model_arg, help="class names, one per line"
 names = class_names(args.onnx, args.labels)  # {0: "green", 1: "left,red", ...}
 ```
 
-### Running a model with Tinygrad (sketch)
-
-Models are ONNX files, run through Tinygrad so the same plugin works on CUDA, Metal, AMD, OpenCL or CPU. Kernels are compiled on the first frame and cached. With `@TinyJit`, later frames replay the compiled kernels without going through the Python graph again.
-
-```python
-import argparse
-from typing import Any
-
-import numpy as np
-from tinygrad import Device, Tensor, TinyJit
-from tinygrad.nn.onnx import OnnxRunner
-
-from vpipe import VPipePlugin, model_arg
-from vpipe.tensor_bridge import crop_batch
-
-
-class ReIDPlugin(VPipePlugin):
-    """Adds a Re-ID embedding to every person."""
-
-    def __init__(self, model_path: str) -> None:
-        super().__init__()
-        self.runner = OnnxRunner(model_path)  # loaded once, not on every frame
-        self.embed = TinyJit(self._embed)
-
-    def _embed(self, person: Tensor) -> Tensor:
-        # The crop is copied to the GPU here, inside the JIT, then normalized
-        inp = person.to(Device.DEFAULT).permute(0, 3, 1, 2).float() / 255
-        return next(iter(self.runner({"input": inp}).values())).realize()
-
-    @classmethod
-    def add_arguments(cls, parser: argparse.ArgumentParser) -> None:
-        parser.add_argument("--onnx", required=True, type=model_arg, help="Re-ID model")
-
-    @classmethod
-    def from_args(cls, args: argparse.Namespace) -> "ReIDPlugin":
-        return cls(args.onnx)
-
-    def process_frame(self, frame: np.ndarray, meta: dict[str, Any]) -> dict[str, Any]:
-        people = [d for d in meta.get("detections", []) if d["class"] == "person"]
-        if not people:
-            return meta
-        for det in people:
-            # (1, 256, 128, 3) uint8, resized on the host: only the crop goes to the GPU
-            person = crop_batch(frame, [det["bbox"]], (256, 128))
-            emb = self.embed(person).numpy()
-            det.setdefault("attributes", {})["reid"] = emb.ravel().tolist()
-        return meta
-
-
-if __name__ == "__main__":
-    ReIDPlugin.main()
-```
-
-Model-specific normalization (mean, std) goes after the division. Every crop has the same shape, whatever the size of the person: the model then runs on fixed shapes, which `TinyJit` compiles once, on its first two calls, and replays after. See below for what each helper does, and why the copy to the GPU belongs inside the `TinyJit` function.
-
 ### From frames to Tinygrad tensors (`vpipe.tensor_bridge`)
+
+[Run a model](../../plugins/README.md#run-a-model), in the guide, gives the recipe that the official plugins follow, and a sketch of a plugin that uses these helpers.
 
 `Tensor(frame)` doesn't work on a GPU: the frame is a read-only view, and Tinygrad's copy to a device asks for a writable buffer. The bridge handles that, and prepares model inputs:
 

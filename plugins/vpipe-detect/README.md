@@ -51,7 +51,7 @@ Both kinds of model must have:
 - one `(B, 3, H, W)` input, RGB in `[0, 1]`, of a fixed size `H, W`, or of a variable one with the size it was exported at in its metadata (`imgsz`), as Ultralytics' `dynamic=True` writes it. `B` is the batch: 1, another fixed size, or variable (see [Several sources, one batch](#several-sources-one-batch)),
 - their class names in the file's metadata (`names`), as Ultralytics writes them, or in a labels file given with `--labels` (one name per line), as models exported by other tools often ship them. Without names, classes are numbers. A raw head must have one score per name.
 
-Any other model is rejected when it loads, with the shape that was found. YOLOv5's `(1, anchors, 5 + C)` output, with its objectness score, and DETR's pair of outputs, for instance, need their own plugin, which takes a few lines with the [SDK](../../python/vpipe/README.md#writing-a-plugin).
+Any other model is rejected when it loads, with the shape that was found. YOLOv5's `(1, anchors, 5 + C)` output, with its objectness score, and DETR's pair of outputs, for instance, need their own plugin, which takes a few lines with the SDK: see [Write your first plugin](../README.md#write-your-first-plugin).
 
 **Getting a model.** vpipe downloads no model itself. Download an ONNX file, or export one with [Ultralytics](https://docs.ultralytics.com/modes/export/), into the models folder, `~/.local/share/vpipe/models` (or `$VPIPE_MODELS`):
 

@@ -276,7 +276,7 @@ class BrightnessPlugin(VPipePlugin):
         return meta
 ```
 
-The SDK does the rest: it reads the pipe, maps the shared memory, frees the frames you drop, and stops with the pipeline. Your plugin is a project of its own, whose command installs next to the `vpipe-*` tools, with no fork of vpipe: [Writing a plugin](./python/vpipe/README.md#writing-a-plugin) builds one step by step.
+The SDK does the rest: it reads the pipe, maps the shared memory, frees the frames you drop, and stops with the pipeline. Your plugin is a project of its own, whose command installs next to the `vpipe-*` tools, with no fork of vpipe: [Write your first plugin](./plugins/README.md#write-your-first-plugin) builds one step by step.
 
 ---
 
@@ -310,8 +310,8 @@ Read [`AGENTS.md`](./AGENTS.md) before changing code: it covers dependencies, fo
 | README | Read it to |
 | :--- | :--- |
 | [`crates/vpipe-cli`](./crates/vpipe-cli/README.md) | Understand how a pipeline works, the format of its lines and the rules of a stage, look up every `vpipe-*` tool, build pipelines of several branches or cameras, and monitor them |
-| [`plugins`](./plugins/README.md) | Use the official plugins (`vpipe-detect`, `vpipe-track`, `vpipe-ocr`, `vpipe-classify`, `vpipe-reid`), each a project like a plugin of yours |
-| [`python/vpipe`](./python/vpipe/README.md) | Write a plugin with the Python SDK, and look up `VPipePlugin`, its options, models and the Tinygrad tensor bridge |
+| [`plugins`](./plugins/README.md) | Use the official plugins (`vpipe-detect`, `vpipe-track`, `vpipe-ocr`, `vpipe-classify`, `vpipe-reid`), and write your own, step by step |
+| [`python/vpipe`](./python/vpipe/README.md) | Look up the plugin SDK: `VPipePlugin` and its methods, options, models, the Tinygrad tensor bridge, and how a plugin runs |
 | [`crates/libvpipe-shm`](./crates/libvpipe-shm/README.md) | See how the ring buffer in shared memory works: its layout, the `ref_count` of a slot, Linux and macOS |
 | [`crates/vpipe-py`](./crates/vpipe-py/README.md) | See the Rust → Python binding (`vpipe._core`) |
 
