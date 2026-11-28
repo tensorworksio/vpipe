@@ -1,13 +1,34 @@
 [build-system]
-requires = ["maturin>=1.7,<2.0"]
+requires = ["maturin>=1.9,<2.0"]  # license-files (PEP 639)
 build-backend = "maturin"
 
 [project]
 name = "vpipe"
 version = "0.1.0"
 description = "Zero-Copy Unix Video Pipeline with Shared Memory & Tinygrad ONNX"
-readme = "README.md"
 requires-python = ">=3.12"  # numpy 2.5
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "TensorWorks" }]
+keywords = ["video", "pipeline", "shared-memory", "zero-copy", "onnx", "tinygrad", "computer-vision"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Programming Language :: Rust",
+    "Topic :: Multimedia :: Video",
+    "Topic :: Scientific/Engineering :: Image Recognition",
+    "Typing :: Typed",
+]
 dependencies = [
     "orjson>=3.10",
     "numpy>=1.26",
@@ -15,9 +36,15 @@ dependencies = [
     "tinygrad>=0.14,<0.15",
 ]
 
+[project.urls]
+Homepage = "https://github.com/tensorworksio/vpipe"
+Documentation = "https://github.com/tensorworksio/vpipe/tree/master/python/vpipe"
+Source = "https://github.com/tensorworksio/vpipe"
+Issues = "https://github.com/tensorworksio/vpipe/issues"
+
 [dependency-groups]
 dev = [
-    "maturin>=1.7,<2.0",
+    "maturin>=1.9,<2.0",
     "pytest>=8.0",
     "black>=24.0",
     "isort>=5.13",
