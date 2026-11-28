@@ -11,9 +11,9 @@ from typing import Any
 import numpy as np
 import pytest
 from tinygrad.helpers import Context
-from vpipe_classify import ClassifyPlugin, Region, probabilities
 
 from vpipe import Frame, check_detection
+from vpipe_classify import ClassifyPlugin, Region, probabilities
 
 from helpers import CLASSIFIER_GAIN, DEVICES, tiny_classifier_onnx
 
