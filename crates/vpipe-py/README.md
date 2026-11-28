@@ -74,6 +74,7 @@ remaining = arena.release_slot(14)  # 0 → the slot is free again
 | `slot_ptr_addr(slot_id)` | `int` | `ShmArena::payload_ptr` as an address (for writers and `Tensor.from_blob`) |
 | `write_frame_meta(slot_id, width, height, channels, frame_id, timestamp_ns)` | `None` | `ShmArena::write_frame_meta` |
 | `frame_meta(slot_id)` | `PyFrameMeta` (read-only `width`, `height`, `channels`, `frame_id`, `timestamp_ns`) | `ShmArena::frame_meta` |
+| `check_frame(slot_id, frame_id)` | `None`, or raises `StaleFrameError` | `ShmArena::check_frame`: does the slot still hold frame `frame_id`? |
 | `ref_count(slot_id)` | `int` | `ShmArena::ref_count` |
 | `unlink()` | `None` | `ShmArena::unlink` |
 | `retain_slot(slot_id, extra_refs)` | `None` | `ShmArena::retain_slot` |
@@ -81,8 +82,9 @@ remaining = arena.release_slot(14)  # 0 → the slot is free again
 | `vpipe.shm_dir()` *(function)* | `pathlib.Path` | `libvpipe_shm::shm_dir` |
 | `vpipe.shm_path(name)` *(function)* | `pathlib.Path` | `libvpipe_shm::shm_path` |
 | `vpipe.VPIPE_VERSION` *(constant)* | `str` | `libvpipe_shm::VPIPE_VERSION`, the protocol version of this build (`vpipe_version` field) |
+| `vpipe.NO_FRAME` *(constant)* | `int` | `libvpipe_shm::NO_FRAME`, the `frame_id` of a slot being refilled |
 
-A `slot_id` outside the arena raises `IndexError`, and a negative one raises `OverflowError`. Other Rust errors (missing arena, double free, …) are raised as `RuntimeError`.
+A `slot_id` outside the arena raises `IndexError`, and a negative one raises `OverflowError`. A slot that no longer holds the line's frame raises `vpipe.StaleFrameError`, a subclass of `RuntimeError` (see [stale lines](../libvpipe-shm/README.md#stale-lines)). Other Rust errors (missing arena, double free, …) are raised as `RuntimeError`.
 
 `PySlotBuffer` implements the buffer protocol (`memoryview`, `np.frombuffer`, `bytes`) and exports the slot **read-only**. Every view built on it holds a reference to the buffer, which holds one to its `PyShmArena`, so the arena can't be unmapped while a view exists. Readers (plugins) should always go through `slot_buffer`.
 

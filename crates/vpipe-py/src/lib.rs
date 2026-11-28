@@ -1,14 +1,24 @@
-use libvpipe_shm::{FrameMeta, ShmArena, SlotOutOfRange};
+use libvpipe_shm::{FrameMeta, ShmArena, SlotOutOfRange, StaleFrame};
 use pyo3::exceptions::{PyIndexError, PyRuntimeError};
 use pyo3::ffi;
 use pyo3::prelude::*;
 use std::os::raw::{c_int, c_void};
 use std::path::PathBuf;
 
-/// Maps core errors to Python: an unknown slot is an IndexError, anything else a RuntimeError
+pyo3::create_exception!(
+    _core,
+    StaleFrameError,
+    PyRuntimeError,
+    "A slot no longer holds the frame of a line: it was released and refilled."
+);
+
+/// Maps core errors to Python: an unknown slot is an IndexError, a stale frame a
+/// StaleFrameError, anything else a RuntimeError
 fn to_py_err(e: anyhow::Error) -> PyErr {
     if e.is::<SlotOutOfRange>() {
         PyIndexError::new_err(e.to_string())
+    } else if e.is::<StaleFrame>() {
+        StaleFrameError::new_err(e.to_string())
     } else {
         PyRuntimeError::new_err(e.to_string())
     }
@@ -120,6 +130,11 @@ impl PyShmArena {
         })
     }
 
+    /// Raises StaleFrameError unless the slot still holds frame `frame_id`
+    pub fn check_frame(&self, slot_id: usize, frame_id: u64) -> PyResult<()> {
+        self.inner.check_frame(slot_id, frame_id).map_err(to_py_err)
+    }
+
     pub fn release_slot(&self, slot_id: usize) -> PyResult<u32> {
         self.inner.release_slot(slot_id).map_err(to_py_err)
     }
@@ -195,6 +210,8 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(shm_dir, m)?)?;
     m.add_function(wrap_pyfunction!(shm_path, m)?)?;
     m.add("VPIPE_VERSION", libvpipe_shm::VPIPE_VERSION)?;
+    m.add("NO_FRAME", libvpipe_shm::NO_FRAME)?;
+    m.add("StaleFrameError", m.py().get_type::<StaleFrameError>())?;
     m.add_class::<PyShmArena>()?;
     m.add_class::<PySlotBuffer>()?;
     m.add_class::<PyFrameMeta>()?;

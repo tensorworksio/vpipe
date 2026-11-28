@@ -4,7 +4,7 @@ import os
 
 import pytest
 
-from vpipe import PyShmArena, shm_dir, shm_path
+from vpipe import NO_FRAME, PyShmArena, StaleFrameError, shm_dir, shm_path
 
 from conftest import FRAME_BYTES, NUM_SLOTS, SHAPE, Arena
 
@@ -153,6 +153,40 @@ def test_frame_meta_is_visible_through_another_mapping(arena: Arena) -> None:
     meta = reader.frame_meta(slot_id)
     assert (meta.width, meta.height, meta.channels) == (w, h, c)
     assert (meta.frame_id, meta.timestamp_ns) == (42, 1_729_248_000_123_456)
+
+
+def test_acquire_clears_the_frame_of_the_slot(arena: Arena) -> None:
+    slot_id = arena.arena.acquire_free_slot(0)
+    assert slot_id is not None
+    h, w, c = SHAPE
+    arena.arena.write_frame_meta(slot_id, w, h, c, 42, 1_729_248_000_123_456)
+    arena.arena.release_slot(slot_id)
+
+    assert arena.arena.acquire_free_slot(slot_id) == slot_id
+    meta = arena.arena.frame_meta(slot_id)
+    assert (meta.frame_id, meta.timestamp_ns) == (NO_FRAME, 0)
+
+
+def test_check_frame_raises_for_a_slot_that_holds_another_frame(arena: Arena) -> None:
+    reader = PyShmArena.open(arena.name)
+    slot_id = arena.arena.acquire_free_slot(0)
+    assert slot_id is not None
+    with pytest.raises(StaleFrameError, match="is being refilled"):
+        reader.check_frame(slot_id, 42)
+
+    h, w, c = SHAPE
+    arena.arena.write_frame_meta(slot_id, w, h, c, 42, 1_729_248_000_123_456)
+    reader.check_frame(slot_id, 42)
+    message = (
+        f"Slot 0 of {arena.name} holds frame #42, not #3: "
+        "the slot was released and refilled"
+    )
+    with pytest.raises(StaleFrameError) as error:
+        reader.check_frame(slot_id, 3)
+    assert str(error.value) == message
+    assert isinstance(error.value, RuntimeError)
+    with pytest.raises(IndexError):
+        reader.check_frame(NUM_SLOTS, 42)
 
 
 def test_write_frame_meta_rejects_free_slots_and_wrong_sizes(arena: Arena) -> None:
