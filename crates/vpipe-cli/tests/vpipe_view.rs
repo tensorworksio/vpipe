@@ -392,20 +392,30 @@ fn without_ffplay_the_lines_still_go_through() {
 fn a_slow_window_skips_frames_but_never_slows_the_lines() {
     let (shm, dir) = (ShmGuard::new("view_slow"), TempDir::new("slow"));
     let _arena = arena(&shm, 10, LARGE);
-    // Busy with the first frame for a second: the others pile up behind it
-    dir.fake_ffplay("sleep 1; cat > /dev/null");
+    // Busy for a second before it reads: the frames pile up behind the first one
+    dir.fake_ffplay(r#"sleep 1; cat > "$DIR/frames""#);
 
     let lines: Vec<Value> = (0..10).map(|i| frame_line(&shm, i, LARGE)).collect();
     let output = run_view(&[], &dir.path_env(), lines_of(&lines));
 
     assert!(output.status.success(), "{}", stderr(&output));
     assert_eq!(String::from_utf8_lossy(&output.stdout), lines_of(&lines));
-    // The first frame and the last one are shown
-    assert!(
-        stderr(&output).contains("8 frame(s) skipped, the window was behind"),
-        "{}",
-        stderr(&output)
-    );
+    // The writer thread takes the first frame, unless the next one replaces it in
+    // the mailbox before the thread starts (a loaded machine): 8 or 9 are skipped
+    let log = stderr(&output);
+    let skipped: usize = log
+        .split_once(" frame(s) skipped, the window was behind")
+        .and_then(|(before, _)| before.rsplit(' ').next()?.parse().ok())
+        .unwrap_or_else(|| panic!("no skipped frames: {log}"));
+    assert!((8..=9).contains(&skipped), "{log}");
+    // The window gets the others, and the last frame always
+    let frames = std::fs::read(dir.0.join("frames")).unwrap();
+    let frame_bytes: usize = LARGE.iter().product();
+    assert_eq!(frames.len(), (10 - skipped) * frame_bytes, "{log}");
+    // Slot 9 is gray 90, away from its box
+    let [height, width, _] = LARGE;
+    let last = &frames[frames.len() - frame_bytes..];
+    assert_eq!(pixel(last, width, (width - 1, height - 1)), [90; 3]);
 }
 
 #[test]
