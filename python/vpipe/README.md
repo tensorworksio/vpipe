@@ -15,7 +15,7 @@ This README is the SDK's reference. To write a plugin, start with [Write your fi
 | `tensor_bridge.py` | `frame_tensor()`, `crop()`, `to_nchw()`, `letterbox()`, `crop_batch()`: frames → `tinygrad.Tensor` model inputs. `InputSpec`, `batch_sizes()`: the input of a model that reads crops, and the batches to compile it for. `warming_up()`: shows Tinygrad's progress while a model compiles |
 | `crop_model.py` | `CropModel`: the base class of a model that reads crops of a frame, in batches compiled with `TinyJit` (see [Models on crops](#models-on-crops-vpipecrop_model)) |
 | `_core.pyi` | Type stub for the compiled Rust module |
-| `_core.*.so` | Compiled Rust module (build output, not committed) |
+| `_core.abi3.so` | Compiled Rust module, for every Python from 3.12 (build output, not committed) |
 
 ---
 

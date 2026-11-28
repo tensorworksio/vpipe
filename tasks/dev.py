@@ -47,6 +47,11 @@ def typecheck(c: Context) -> None:
 def build(c: Context, debug: bool = False) -> None:
     """Build the native Python module (vpipe._core) and the Rust CLI binaries."""
     profile = "" if debug else " --release"
+    # The module is built for the stable ABI (_core.abi3.so), which Python loads
+    # after a module of its own version: remove those of older builds, or the
+    # stale one would run
+    for module in Path("python/vpipe").glob("_core.*.so"):
+        module.unlink()
     c.run(f"maturin develop{profile}", echo=True)
     c.run(f"cargo build --workspace{profile}", echo=True)
 

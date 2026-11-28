@@ -10,7 +10,7 @@ This crate uses [PyO3](https://pyo3.rs/) to compile [`libvpipe-shm`](../libvpipe
 
 ```mermaid
 flowchart LR
-    RS["crates/vpipe-py/src/lib.rs<br/>#[pymodule] fn _core"] -->|"uv run invoke build"| SO["_core.cpython-3XX-*.so<br/>(cdylib)"]
+    RS["crates/vpipe-py/src/lib.rs<br/>#[pymodule] fn _core"] -->|"uv run invoke build"| SO["_core.abi3.so<br/>(cdylib)"]
     SO -->|"installed into"| PKG["python/vpipe/"]
     PKG -->|"from ._core import PyShmArena"| PYCODE["vpipe/__init__.py<br/>vpipe/plugin.py"]
     PYI["python/vpipe/_core.pyi<br/>(type stub)"] -.->|"types for mypy / IDE"| PYCODE
@@ -23,6 +23,9 @@ The wiring comes from three settings:
 | `crates/vpipe-py/Cargo.toml` | `[lib] name = "_core"`, `crate-type = ["cdylib"]` | Builds a C-ABI shared library named `_core` |
 | `pyproject.toml` | `[tool.maturin] module-name = "vpipe._core"`, `python-source = "python"` | Maturin places the `.so` inside the `vpipe` package |
 | `lib.rs` | `#[pymodule] fn _core(...)` | The init function Python calls on `import` |
+| `crates/vpipe-py/Cargo.toml` | PyO3's `abi3-py312` feature | Builds for Python's stable ABI: one module, and one wheel per platform, for Python 3.12 and every later version. The buffer protocol that NumPy reads the slots through is part of it since Python 3.11 |
+
+`uv run invoke build` removes the modules of older builds first (`_core.cpython-314-*.so`): Python would load one of those before `_core.abi3.so`.
 
 Because the `.so` can't be introspected by type checkers, **`python/vpipe/_core.pyi`** describes its interface for `mypy`, Pylance and autocompletion. Keep it in sync with `lib.rs`.
 
