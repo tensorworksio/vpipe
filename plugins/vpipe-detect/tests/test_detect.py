@@ -414,14 +414,6 @@ def test_the_warm_up_shows_tinygrad_s_progress_on_a_terminal(
     assert DEBUG.value == before
 
 
-def test_the_warm_up_is_quiet_when_stderr_is_not_a_terminal(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # A log file would fill up with the redraws of the "compiling" bar
-    monkeypatch.setattr(sys.stderr, "isatty", lambda: False)
-    assert DetectPlugin._warmup_debug() == DEBUG.value
-
-
 def test_vpipe_detect_reports_a_missing_model_without_a_traceback(
     tmp_path: Path,
 ) -> None:

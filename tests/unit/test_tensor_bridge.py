@@ -1,9 +1,11 @@
 import ctypes
+import sys
 
 import numpy as np
 import pytest
 from tinygrad.dtype import DType, dtypes
 from tinygrad.engine.jit import TinyJit
+from tinygrad.helpers import DEBUG
 from tinygrad.tensor import Tensor
 
 from vpipe import VPipePlugin
@@ -18,6 +20,7 @@ from vpipe.tensor_bridge import (
     frame_tensor,
     letterbox,
     to_nchw,
+    warming_up,
 )
 
 from conftest import FRAME_BYTES, SHAPE, Arena
@@ -286,3 +289,25 @@ def test_batch_sizes_double_up_to_the_largest_or_keep_a_fixed_one() -> None:
     assert batch_sizes(6, 4) == [6]
     with pytest.raises(ValueError, match="at least 1"):
         batch_sizes(None, 0)
+
+
+def test_warming_up_shows_tinygrad_s_progress_on_a_terminal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    before = DEBUG.value
+    monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
+    with warming_up():
+        assert DEBUG.value == max(before, 1)
+    # Only while the model compiles: it would print on every frame after
+    assert DEBUG.value == before
+
+
+def test_warming_up_is_quiet_when_stderr_is_not_a_terminal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A log file would fill up with the redraws of the "compiling" bar
+    before = DEBUG.value
+    monkeypatch.setattr(sys.stderr, "isatty", lambda: False)
+    with warming_up():
+        assert DEBUG.value == before
+    assert DEBUG.value == before

@@ -12,7 +12,7 @@ This README is the SDK's reference. To write a plugin, start with [Write your fi
 | `args.py` | `positive_int()`, `fraction()`, `name_list()`, `per_channel()`, `attribute_name()`: argparse types for the options of plugins (see [Command-line options](#command-line-options)) |
 | `models.py` | `models_dir()`, `find_model()`, `model_arg()`: where plugins find their models. `class_names()`, `read_labels()`, `onnx_metadata()`: their class names |
 | `protocol.py` | `check_line()`: checks that a JSONL line points at a frame the SDK can read. `Detection` and `check_detection()`: one entry of `detections` |
-| `tensor_bridge.py` | `frame_tensor()`, `crop()`, `to_nchw()`, `letterbox()`, `crop_batch()`: frames → `tinygrad.Tensor` model inputs. `InputSpec`, `batch_sizes()`: the input of a model that reads crops, and the batches to compile it for |
+| `tensor_bridge.py` | `frame_tensor()`, `crop()`, `to_nchw()`, `letterbox()`, `crop_batch()`: frames → `tinygrad.Tensor` model inputs. `InputSpec`, `batch_sizes()`: the input of a model that reads crops, and the batches to compile it for. `warming_up()`: shows Tinygrad's progress while a model compiles |
 | `_core.pyi` | Type stub for the compiled Rust module |
 | `_core.*.so` | Compiled Rust module (build output, not committed) |
 

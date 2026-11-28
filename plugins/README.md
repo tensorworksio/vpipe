@@ -284,7 +284,7 @@ Models are standard ONNX files, run with [Tinygrad](https://github.com/tinygrad/
 2. **Load it once, in `__init__`**, never on each frame.
 3. **Build its input with `vpipe.tensor_bridge`.** `frame_tensor` wraps the whole frame, for a detector that resizes it on the device with `letterbox`. `crop_batch` cuts out the boxes, for a model that reads small parts of the frame (OCR, Re-ID, classifiers). `Tensor(frame)` fails on GPUs, since frames are read-only. See [From frames to Tinygrad tensors](../python/vpipe/README.md#from-frames-to-tinygrad-tensors-vpipetensor_bridge).
 4. **Run it in a `TinyJit` function that copies its input to the device itself**, with `.to(Device.DEFAULT)`: the copy is then replayed with the model's kernels. A copy outside of a JIT costs milliseconds per frame once a model is loaded.
-5. **Warm it up in `__init__`**, on a black frame or black crops. The first runs compile the kernels, for seconds: that stays out of the pipeline.
+5. **Warm it up in `__init__`**, on a black frame or black crops. The first runs compile the kernels, for seconds: that stays out of the pipeline. Wrap the warm-up in `with vpipe.tensor_bridge.warming_up():` to show Tinygrad's progress on a terminal meanwhile.
 6. **Leave the device to Tinygrad.** It reads `DEV` (`DEV=CUDA`, `DEV=METAL`, `DEV=CPU`, …), so a plugin has no `--device` flag.
 
 A sketch of a plugin that gives each person a Re-ID embedding:
