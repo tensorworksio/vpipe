@@ -56,7 +56,14 @@ target-version = ["py312", "py313", "py314"]
 [tool.isort]
 profile = "black"
 line_length = 88
-known_first_party = ["vpipe", "vpipe_detect", "vpipe_ocr", "vpipe_track"]
+known_first_party = [
+    "vpipe",
+    "vpipe_classify",
+    "vpipe_detect",
+    "vpipe_ocr",
+    "vpipe_reid",
+    "vpipe_track",
+]
 # The modules the tests share, in tests/
 known_local_folder = ["conftest", "helpers"]
 

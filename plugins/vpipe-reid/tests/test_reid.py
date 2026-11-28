@@ -8,9 +8,9 @@ from typing import Any
 import numpy as np
 import pytest
 from tinygrad.helpers import Context
-from vpipe_reid import MEAN, STD, ReidPlugin
 
 from vpipe import Frame, check_detection
+from vpipe_reid import MEAN, STD, ReidPlugin
 
 from helpers import DEVICES, tiny_classifier_onnx
 
