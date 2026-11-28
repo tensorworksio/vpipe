@@ -5,7 +5,7 @@
 
 mod common;
 
-use common::ShmGuard;
+use common::{write_frame_id, ShmGuard};
 use libvpipe_shm::ShmArena;
 use serde_json::{json, Value};
 use std::io::Write;
@@ -72,12 +72,14 @@ impl Drop for TempDir {
 }
 
 /// An arena whose slots are all acquired, slot `i` filled with the gray level `10 * i`
+/// and holding frame `i`
 fn arena(shm: &ShmGuard, num_slots: usize, shape: [usize; 3]) -> ShmArena {
     let arena = ShmArena::create(&shm.0, num_slots, shape.iter().product()).unwrap();
     for i in 0..num_slots {
         let slot = arena.acquire_free_slot(0).unwrap();
         // SAFETY: the slot was just acquired, and nothing else views it
         unsafe { arena.payload_mut(slot).unwrap() }.fill(10 * i as u8);
+        write_frame_id(&arena, slot, slot as u64);
     }
     arena
 }
@@ -260,6 +262,42 @@ fn a_recording_keeps_every_frame() {
     assert!(output.status.success(), "{}", stderr(&output));
     assert_eq!(stderr(&output), "");
     check_frames(&out, &[0, 10, 20, 30]);
+}
+
+#[test]
+fn a_frame_whose_slot_was_refilled_is_not_shown() {
+    require!("ffmpeg");
+    let (shm, dir) = (ShmGuard::new("view_stale"), TempDir::new("stale"));
+    let arena = arena(&shm, 4, SMALL);
+    // The slot of frame 2 was released too early, then refilled with frame 9
+    arena.release_slot(2).unwrap();
+    assert_eq!(arena.acquire_free_slot(2), Some(2));
+    write_frame_id(&arena, 2, 9);
+    let out = dir.0.join("frames.rgb");
+
+    let input = lines_of(
+        &(0..4)
+            .map(|i| frame_line(&shm, i, SMALL))
+            .collect::<Vec<_>>(),
+    );
+    let output = run_view(
+        &["--out", out.to_str().unwrap(), "--", "-f", "rawvideo"],
+        &std::env::var("PATH").unwrap(),
+        &input,
+    );
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(
+        stderr(&output),
+        format!(
+            "vpipe-view: line 3: Slot 2 of {} holds frame #9, not #2: the slot was released and refilled\n",
+            shm.0
+        )
+    );
+    // The line still goes on, for the sink to report it
+    assert_eq!(String::from_utf8_lossy(&output.stdout), input);
+    check_frames(&out, &[0, 10, 30]);
+    assert_eq!(arena.ref_count(2).unwrap(), 1);
 }
 
 /// The times of the frames of a video, in milliseconds

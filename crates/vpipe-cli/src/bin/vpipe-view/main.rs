@@ -161,13 +161,22 @@ fn capture(
         view.shape
     );
 
+    // A slot refilled since the line holds another frame (a stage released it too
+    // early): checked before the copy, and after, in case it was refilled meanwhile
+    let check_frame = || match slot.frame_id {
+        Some(frame_id) => view.arena.check_frame(slot.slot_id, frame_id),
+        None => Ok(()),
+    };
+    check_frame()?;
     let payload = view.arena.payload_ptr(slot.slot_id)?;
     // SAFETY: the line holds a reference to the slot, which the source doesn't write
-    // to until the sink releases it, and the sink only sees the line after this copy
+    // to until the sink releases it, and the sink only sees the line after this copy.
+    // If a stage broke that rule, the check below finds it.
     let pixels = unsafe { std::slice::from_raw_parts(payload, view.arena.frame_bytes()) };
     let mut copy = view.output.buffer();
     copy.clear();
     copy.extend_from_slice(pixels);
+    check_frame()?;
 
     let mut detections = Vec::new();
     match protocol::detections(&meta) {
