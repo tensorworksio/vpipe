@@ -24,7 +24,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from vpipe import Detection, Meta, ProtocolError, VPipePlugin, check_detection
-from vpipe.args import fraction, positive_int
+from vpipe.args import UsageError, fraction, positive_int
 from vpipe.protocol import _is_uint
 
 from .bytetrack import ByteTracker
@@ -368,9 +368,9 @@ class TrackPlugin(VPipePlugin):
         floor = None
         if args.calibration is not None:
             if args.height is None:
-                raise SystemExit(
-                    "vpipe-track: --calibration needs --height: the classes to track "
-                    "on the floor, and their height (--height person=1.8)"
+                raise UsageError(
+                    "--calibration needs --height: the classes to track on the floor, "
+                    "and their height (--height person=1.8)"
                 )
             cameras = load_calibration(args.calibration)
             floor = FloorOptions(
@@ -389,9 +389,7 @@ class TrackPlugin(VPipePlugin):
                 reid_age=args.reid_age,
             )
         elif args.height is not None or args.floor or args.reid is not None:
-            raise SystemExit(
-                "vpipe-track: --height, --floor and --reid need --calibration"
-            )
+            raise UsageError("--height, --floor and --reid need --calibration")
         return cls(
             args.track_thresh,
             args.low_thresh,

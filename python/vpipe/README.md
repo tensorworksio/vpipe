@@ -9,7 +9,7 @@ This README is the SDK's reference. To write a plugin, start with [Write your fi
 | `__init__.py` | Public API: `PyShmArena`, `VPipePlugin`, `Frame`, `Meta`, `Detection`, `check_detection`, `ProtocolError`, `find_model`, `model_arg`, `models_dir`, `class_names`, `read_labels`, `onnx_metadata`, `VPIPE_VERSION`, `shm_dir`, `shm_path` |
 | `py.typed` | Tells type checkers that the package has type annotations |
 | `plugin.py` | `VPipePlugin`: stdio loop, `stdout` protection, zero-copy frame view, `process_frames`, `process_meta`, `emit`, `finish` |
-| `args.py` | `positive_int()`, `fraction()`, `name_list()`, `per_channel()`, `attribute_name()`: argparse types for the options of plugins (see [Command-line options](#command-line-options)) |
+| `args.py` | `positive_int()`, `fraction()`, `name_list()`, `per_channel()`, `attribute_name()`: argparse types for the options of plugins. `UsageError`: options that don't go together (see [Command-line options](#command-line-options)) |
 | `models.py` | `models_dir()`, `find_model()`, `model_arg()`: where plugins find their models. `class_names()`, `read_labels()`, `onnx_metadata()`: their class names |
 | `protocol.py` | `check_line()`: checks that a JSONL line points at a frame the SDK can read. `Detection` and `check_detection()`: one entry of `detections` |
 | `tensor_bridge.py` | `frame_tensor()`, `crop()`, `to_nchw()`, `letterbox()`, `crop_batch()`: frames → `tinygrad.Tensor` model inputs. `InputSpec`, `batch_sizes()`: the input of a model that reads crops, and the batches to compile it for. `warming_up()`: shows Tinygrad's progress while a model compiles |
@@ -132,6 +132,14 @@ from vpipe.args import name_list, positive_int
 
 parser.add_argument("--on", type=name_list, help="comma-separated classes")
 parser.add_argument("--batch", type=positive_int, default=4)
+```
+
+Options that are wrong together, such as one that needs another, are checked in `from_args`: raise `vpipe.args.UsageError` there. The SDK reports it as argparse reports a bad value, with the usage, the message and status 2:
+
+```text
+$ vpipe-track --reid
+usage: vpipe-track [-h] [--on-error {pass,raise}] ...
+vpipe-track: error: --height, --floor and --reid need --calibration
 ```
 
 Conventions, so that every plugin takes the same flags:

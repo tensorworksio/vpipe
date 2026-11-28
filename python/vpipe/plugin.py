@@ -16,6 +16,7 @@ import numpy.typing as npt
 import orjson
 
 from ._core import PyShmArena
+from .args import UsageError
 from .protocol import ProtocolError, check_line
 
 Frame = npt.NDArray[np.uint8]
@@ -183,7 +184,11 @@ class VPipePlugin:
 
     @classmethod
     def from_args(cls: type[P], args: argparse.Namespace) -> P:
-        """Override to build the plugin from its parsed options. Calls `cls()`."""
+        """Override to build the plugin from its parsed options. Calls `cls()`.
+
+        Raise `vpipe.args.UsageError` for options that don't go together: the SDK
+        prints the message and the usage, and exits with status 2.
+        """
         return cls()
 
     @classmethod
@@ -193,10 +198,11 @@ class VPipePlugin:
         Every plugin gets `--on-error`, plus the options of `add_arguments`. The
         class docstring is the description shown by `--help`.
         """
-        return cls._build(cls._parse_args(argv))
+        parser = cls._parser()
+        return cls._build(parser, parser.parse_args(argv))
 
     @classmethod
-    def _parse_args(cls, argv: Sequence[str] | None) -> argparse.Namespace:
+    def _parser(cls) -> argparse.ArgumentParser:
         parser = argparse.ArgumentParser(description=cls.__doc__)
         if _reads_meta(cls):
             # Dropping would leave the slot held, before vpipe-sink
@@ -212,11 +218,16 @@ class VPipePlugin:
             help=f"what to do with a line that fails: {what} (default: %(default)s)",
         )
         cls.add_arguments(parser)
-        return parser.parse_args(argv)
+        return parser
 
     @classmethod
-    def _build(cls: type[P], args: argparse.Namespace) -> P:
-        plugin = cls.from_args(args)
+    def _build(
+        cls: type[P], parser: argparse.ArgumentParser, args: argparse.Namespace
+    ) -> P:
+        try:
+            plugin = cls.from_args(args)
+        except UsageError as error:
+            parser.error(str(error))  # exits with status 2
         plugin.on_error = args.on_error
         return plugin
 
@@ -230,10 +241,11 @@ class VPipePlugin:
         # --help and usage errors still print to stdout. From here on, stdout is
         # protected, so that what the plugin prints while it builds (a library
         # loading or compiling a model, say) can't reach the pipe
-        args = cls._parse_args(argv)
+        parser = cls._parser()
+        args = parser.parse_args(argv)
         _protect_stdout(cls.__name__)
         try:
-            plugin = cls._build(args)
+            plugin = cls._build(parser, args)
         except KeyboardInterrupt:
             sys.exit(130)
         plugin.run()
