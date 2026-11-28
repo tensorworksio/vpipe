@@ -31,6 +31,7 @@ from vpipe import (
     model_arg,
     models_dir,
 )
+from vpipe.args import name_list, positive_int
 from vpipe.tensor_bridge import InputSpec, batch_sizes, crop_batch
 
 from .decode import decode, probabilities
@@ -157,13 +158,6 @@ class OcrModel:
         return texts
 
 
-def _positive(text: str) -> int:
-    value = int(text)
-    if value < 1:
-        raise argparse.ArgumentTypeError(f"{text} is not a positive integer")
-    return value
-
-
 class OcrPlugin(VPipePlugin):
     """Reads the text inside detections, such as license plates, with an ONNX model.
 
@@ -228,7 +222,7 @@ class OcrPlugin(VPipePlugin):
         )
         parser.add_argument(
             "--classes",
-            type=lambda s: [c.strip() for c in s.split(",") if c.strip()],
+            type=name_list,
             help="comma-separated classes of the detections to read (default: all)",
         )
         parser.add_argument(
@@ -252,7 +246,7 @@ class OcrPlugin(VPipePlugin):
         )
         parser.add_argument(
             "--batch",
-            type=_positive,
+            type=positive_int,
             default=4,
             help="most crops read at once: batches of 1, 2, 4, ... up to it are "
             "compiled when the plugin starts (default: %(default)s)",

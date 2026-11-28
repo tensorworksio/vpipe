@@ -34,6 +34,7 @@ from vpipe import (
     model_arg,
     models_dir,
 )
+from vpipe.args import attribute_name, name_list, per_channel, positive_int
 from vpipe.tensor_bridge import InputSpec, batch_sizes, crop_batch
 
 # A float input's pixels by default: normalized with ImageNet's mean and standard
@@ -170,32 +171,6 @@ class ReidModel:
         return np.concatenate(chunks)
 
 
-def _positive(text: str) -> int:
-    value = int(text)
-    if value < 1:
-        raise argparse.ArgumentTypeError(f"{text} is not a positive integer")
-    return value
-
-
-def _per_channel(text: str) -> tuple[float, float, float]:
-    """`R,G,B`, or one value for the three channels."""
-    try:
-        values = [float(v) for v in text.split(",")]
-    except ValueError:
-        values = []
-    if len(values) == 1:
-        values *= 3
-    if len(values) != 3:
-        raise argparse.ArgumentTypeError(f"{text!r} is not R,G,B or one number")
-    return values[0], values[1], values[2]
-
-
-def _attribute(text: str) -> str:
-    if not text:
-        raise argparse.ArgumentTypeError("the attribute name is empty")
-    return text
-
-
 class ReidPlugin(VPipePlugin):
     """Gives detections a Re-ID embedding, a vector that describes how an object
     looks, with an ONNX model (NVIDIA's ReIdentificationNet, OSNet, ...).
@@ -253,33 +228,33 @@ class ReidPlugin(VPipePlugin):
         )
         parser.add_argument(
             "--on",
-            type=lambda s: [c.strip() for c in s.split(",") if c.strip()],
+            type=name_list,
             help="comma-separated classes of the detections to describe "
             "(default: all)",
         )
         parser.add_argument(
             "--attribute",
-            type=_attribute,
+            type=attribute_name,
             default="reid",
             help="the attribute that receives the embedding (default: %(default)s)",
         )
         parser.add_argument(
             "--mean",
-            type=_per_channel,
+            type=per_channel,
             default=MEAN,
             help="R,G,B (or one value) subtracted from the pixels, in [0, 255], of "
             "a float input (default: ImageNet's, %s)" % ",".join(map(str, MEAN)),
         )
         parser.add_argument(
             "--std",
-            type=_per_channel,
+            type=per_channel,
             default=STD,
             help="R,G,B (or one value) the pixels of a float input are then divided "
             "by (default: ImageNet's, %s)" % ",".join(map(str, STD)),
         )
         parser.add_argument(
             "--batch",
-            type=_positive,
+            type=positive_int,
             default=8,
             help="most crops run at once, for a model without a fixed batch size: "
             "batches of 1, 2, 4, ... up to it are compiled when the plugin starts "

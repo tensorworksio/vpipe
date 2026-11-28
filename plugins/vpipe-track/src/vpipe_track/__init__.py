@@ -24,6 +24,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from vpipe import Detection, Meta, ProtocolError, VPipePlugin, check_detection
+from vpipe.args import fraction, positive_int
 from vpipe.protocol import _is_uint
 
 from .bytetrack import ByteTracker
@@ -38,24 +39,10 @@ SOURCE_TIMEOUT = 1.0
 CHECK_EVERY = 0.1
 
 
-def _fraction(text: str) -> float:
-    value = float(text)
-    if not 0 <= value <= 1:
-        raise argparse.ArgumentTypeError(f"{text} is not between 0 and 1")
-    return value
-
-
 def _similarity(text: str) -> float:
     value = float(text)
     if not -1 <= value <= 1:
         raise argparse.ArgumentTypeError(f"{text} is not a similarity in [-1, 1]")
-    return value
-
-
-def _positive(text: str) -> int:
-    value = int(text)
-    if value < 1:
-        raise argparse.ArgumentTypeError(f"{text} is not a positive integer")
     return value
 
 
@@ -216,33 +203,33 @@ class TrackPlugin(VPipePlugin):
     def add_arguments(cls, parser: argparse.ArgumentParser) -> None:
         parser.add_argument(
             "--track-thresh",
-            type=_fraction,
+            type=fraction,
             default=0.5,
             help="score of the detections matched first; lower ones only extend "
             "tracks (default: %(default)s)",
         )
         parser.add_argument(
             "--low-thresh",
-            type=_fraction,
+            type=fraction,
             default=0.1,
             help="detections scored at most this are ignored (default: %(default)s)",
         )
         parser.add_argument(
             "--new-track-thresh",
-            type=_fraction,
+            type=fraction,
             default=0.6,
             help="score a detection needs to start a track (default: %(default)s)",
         )
         parser.add_argument(
             "--match-thresh",
-            type=_fraction,
+            type=fraction,
             default=0.8,
             help="highest cost (1 - IoU, weighted by score) of a match "
             "(default: %(default)s)",
         )
         parser.add_argument(
             "--track-buffer",
-            type=_positive,
+            type=positive_int,
             default=30,
             help="frames a lost object is remembered, to give it back its id "
             "(default: %(default)s)",
@@ -293,7 +280,7 @@ class TrackPlugin(VPipePlugin):
         )
         floor.add_argument(
             "--margin",
-            type=_fraction,
+            type=fraction,
             default=0.05,
             help="part of each frame's width and height, along its edges, where "
             "objects may be missed (default: %(default)s)",

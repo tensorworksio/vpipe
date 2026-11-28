@@ -43,6 +43,7 @@ from vpipe import (
     models_dir,
     onnx_metadata,
 )
+from vpipe.args import fraction, name_list, positive_int
 from vpipe.tensor_bridge import Letterbox, frame_tensor, letterbox
 
 from .nms import nms
@@ -50,20 +51,6 @@ from .nms import nms
 Detections = npt.NDArray[np.float32]  # (N, 6): x1, y1, x2, y2, score, class
 # What the model outputs: its final detections, or a raw YOLO head that needs NMS
 Head = Literal["end-to-end", "raw"]
-
-
-def _fraction(text: str) -> float:
-    value = float(text)
-    if not 0 <= value <= 1:
-        raise argparse.ArgumentTypeError(f"{text} is not between 0 and 1")
-    return value
-
-
-def _positive(text: str) -> int:
-    value = int(text)
-    if value < 1:
-        raise argparse.ArgumentTypeError(f"{text} is not a positive integer")
-    return value
 
 
 class DetectionModel:
@@ -421,38 +408,38 @@ class DetectPlugin(VPipePlugin):
         )
         parser.add_argument(
             "--conf",
-            type=_fraction,
+            type=fraction,
             default=0.25,
             help="minimum score of a detection (default: %(default)s)",
         )
         parser.add_argument(
             "--classes",
-            type=lambda s: [c.strip() for c in s.split(",") if c.strip()],
+            type=name_list,
             help="comma-separated classes to keep, by name or number (default: all)",
         )
         parser.add_argument(
             "--iou",
-            type=_fraction,
+            type=fraction,
             default=0.7,
             help="NMS of a raw head: drop a box that overlaps a better one of its "
             "class by more than this intersection over union (default: %(default)s)",
         )
         parser.add_argument(
             "--max-det",
-            type=_positive,
+            type=positive_int,
             default=300,
             help="most detections per frame (default: %(default)s)",
         )
         parser.add_argument(
             "--max-candidates",
-            type=_positive,
+            type=positive_int,
             default=1000,
             help="best anchors of a raw head that NMS considers (default: "
             "%(default)s)",
         )
         parser.add_argument(
             "--batch",
-            type=_positive,
+            type=positive_int,
             help="frames per run of a model exported with a variable batch "
             "(dynamic=True): one frame of each source runs at once (default: the "
             "number of sources seen, each size compiled when it first comes). A "
