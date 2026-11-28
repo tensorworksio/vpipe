@@ -13,6 +13,7 @@ This README is the SDK's reference. To write a plugin, start with [Write your fi
 | `models.py` | `models_dir()`, `find_model()`, `model_arg()`: where plugins find their models. `class_names()`, `read_labels()`, `onnx_metadata()`: their class names |
 | `protocol.py` | `check_line()`: checks that a JSONL line points at a frame the SDK can read. `Detection` and `check_detection()`: one entry of `detections` |
 | `tensor_bridge.py` | `frame_tensor()`, `crop()`, `to_nchw()`, `letterbox()`, `crop_batch()`: frames → `tinygrad.Tensor` model inputs. `InputSpec`, `batch_sizes()`: the input of a model that reads crops, and the batches to compile it for. `warming_up()`: shows Tinygrad's progress while a model compiles |
+| `crop_model.py` | `CropModel`: the base class of a model that reads crops of a frame, in batches compiled with `TinyJit` (see [Models on crops](#models-on-crops-vpipecrop_model)) |
 | `_core.pyi` | Type stub for the compiled Rust module |
 | `_core.*.so` | Compiled Rust module (build output, not committed) |
 
@@ -193,6 +194,46 @@ Resizing in the plugin rather than in `vpipe-source` (`--width/--height`) keeps 
 `Device.DEFAULT` is Tinygrad's default device, set with the `DEV` environment variable. `frame_tensor` takes whole frames only: to work on a part of the frame on the device, crop the tensor once it is there. For small parts that a model takes at a fixed size, prefer `crop_batch`: copying a 1080p frame (6 MB) to read a few plates of 25 KB wastes time, and `crop`'s shape changes with every box, so Tinygrad compiles new kernels for each new size, while `crop_batch`'s doesn't.
 
 Tinygrad's CPU device needs `clang` to compile its kernels (`apt install clang` on Linux, the Xcode command line tools on macOS).
+
+### Models on crops (`vpipe.crop_model`)
+
+`CropModel` runs an ONNX model on the boxes of a frame: an image classifier, a text recognition model, a Re-ID model. It does steps 2 to 5 of [Run a model](../../plugins/README.md#run-a-model) for you. A subclass says what output it expects, and turns the rows into its results. `vpipe-classify`, `vpipe-ocr` and `vpipe-reid` are built on it.
+
+```python
+from vpipe.crop_model import CropModel
+from vpipe.tensor_bridge import warming_up
+
+
+class ColorModel(CropModel):
+    """A classifier whose output is (N, 3): one score per color."""
+
+    def check_output(self, shape: tuple[int, ...]) -> None:
+        if shape[1] != 3:
+            raise ValueError(f"{self.model_path}: expected 3 scores, found {shape[1]}")
+
+
+model = ColorModel("colors.onnx", batch=4)
+with warming_up():
+    model.warmup()                              # compiles batches of 1, 2 and 4
+scores = model.run(frame, [d["bbox"] for d in detections])   # (N, 3) NumPy array
+```
+
+What it does with each frame's boxes:
+
+1. **Crops on the host.** `crop_batch` cuts the boxes out of the frame and stretches them to the model's input size, so that only the crops go to the device.
+2. **Batches of fixed sizes.** A model exported with a fixed batch size runs batches of that size. Any other runs batches of 1, 2, 4, … up to `batch`, each compiled with `TinyJit` by `warmup`. A frame's boxes go to the smallest batch they fit in, so one box doesn't pay for four.
+3. **The model's input, on the device.** Inside the compiled function, the crops are copied to the device, turned to gray for a 1-channel input (BT.601 luma, rounded), normalized as `(pixel - mean) / std` for a float input, and permuted for an NCHW input. A uint8 input is the model's to normalize: it refuses another `mean` or `std` than the class's.
+4. **One output.** The first output of rank `OUTPUT_RANK` is kept, one row per crop. `finish` runs on it, still on the device.
+
+| Class attribute or method | Default | Override it to |
+| :--- | :--- | :--- |
+| `OUTPUT_RANK`, `OUTPUT` | `2`, `"(N, values)"` | Use another output: `3` and `"(N, positions, characters)"` for an OCR model. `OUTPUT` is the shape in the error message |
+| `CHANNELS` | `(3,)` | Take gray inputs too: `(1, 3)` |
+| `MEAN`, `STD` | `(0, 0, 0)`, `(255, 255, 255)`: pixels in [0, 1] | Change the normalization by default, such as ImageNet's. `mean` and `std` change it for one model |
+| `check_output(shape)` | Accepts any shape | Check the output's shape on the first runs, and keep its sizes (the number of classes): raise `ValueError` when it doesn't fit |
+| `finish(output)` | `output.float()` | Post-process the output on the device, inside the compiled function: `vpipe-reid` scales each embedding to a length of 1 |
+
+`run(frame, boxes)` returns the rows, `(N, ...)`, in the order of the boxes: `(0, ...)` for no box. `describe(details)` gives the line for the plugin's log: `64x128 NHWC uint8 input, <details>, batches of 1, 2, 4, on CUDA`.
 
 ---
 
