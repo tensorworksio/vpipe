@@ -18,6 +18,7 @@ This file defines the architecture rules, tooling, formatting, typing and testin
 | `pytest.ini` | — | The pytest config: the test folders (`tests/`, `plugins/`), the path that makes `helpers` importable, and the `integration` marker | — |
 | `install.sh` | Bash | Installs the requirements (after asking) and the `vpipe-*` tools into `<prefix>/bin`; `--plugins` the official plugins, `--dev` sets up a development environment, `--check` only reports. Must run on macOS's bash 3.2 | [README](./README.md#install) |
 | `tasks/` | Python | invoke tasks: `dev.py` (format, lint, type-check, build, test), `release.py` (one version for the repository: `bump`, `release-check`) | [§4](#4-task-runner-tasks) |
+| `CHANGELOG.md` | — | What each release changes, starting with the protocol and layout it speaks. One version for the whole repository: `uv run invoke bump` writes it, `release-check` checks it ([§4](#4-task-runner-tasks)) | — |
 | `Cargo.toml` | — | Rust workspace and shared dependency versions | — |
 | `pyproject.toml` | — | Python package `vpipe` (maturin backend), the uv workspace of the plugins, and the black / isort / mypy configs | — |
 | `.python-version` | — | Python version used by `uv` for the dev environment (3.14) | — |
@@ -173,7 +174,7 @@ Keep each file to one theme: a test goes in the file of the stage or module it i
 
 1. Both headers must stay exactly **64 bytes**. Adjust `_padding` to compensate, and bump `LAYOUT_VERSION` in `crates/libvpipe-shm` on any binary layout change.
 2. Update the layout table and the diagrams in `crates/libvpipe-shm/README.md`, and the message format in `crates/vpipe-cli/README.md`.
-3. On a breaking change (any binary layout change, or a JSONL field that changes meaning or disappears), bump `vpipe_version` in the protocol, then rebuild both Python and the CLI (`uv run invoke build`). Mixing old and new layouts corrupts memory. A new **optional** JSONL field keeps the version, since stages pass unknown fields through: add it when the first stage that writes it lands.
+3. On a breaking change (any binary layout change, or a JSONL field that changes meaning or disappears), bump `vpipe_version` in the protocol (and the next release is a minor one: note it under `[Unreleased]` in `CHANGELOG.md`), then rebuild both Python and the CLI (`uv run invoke build`). Mixing old and new layouts corrupts memory. A new **optional** JSONL field keeps the version, since stages pass unknown fields through: add it when the first stage that writes it lands.
 4. A field read by both languages is checked by both: `python/vpipe/protocol.py` and `crates/vpipe-cli/src/protocol.rs` (`check_line` / `Memory::from_line`, `check_detection` / `Detection::from_value`). Give them the same error messages, and add cases to `tests/fixtures/`, which both test suites read.
 
 ### Changing the Python binding
