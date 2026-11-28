@@ -2,7 +2,7 @@
 
 This crate holds the native binaries that do the **plumbing** of a pipeline: they bring frames into shared memory, route JSONL lines between parallel branches, and give slots back to the pool. They run no inference, start in milliseconds, and only touch shared memory through [`libvpipe-shm`](../libvpipe-shm/README.md).
 
-This README also explains [how a pipeline works](#how-a-pipeline-works), the [message format](#the-message-format-jsonl) every stage reads and writes, the [rules](#rules-every-stage-must-follow) every stage follows, how to [build pipelines](#building-pipelines) of several branches or cameras, and how to [monitor](#monitoring-a-pipeline) them.
+This README defines the [words used here](#words-used-here), and explains [how a pipeline works](#how-a-pipeline-works), the [message format](#the-message-format-jsonl) every stage reads and writes, the [rules](#rules-every-stage-must-follow) every stage follows, how to [build pipelines](#building-pipelines) of several branches or cameras, and how to [monitor](#monitoring-a-pipeline) them.
 
 | Binary | Status | Role | `ref_count` effect |
 | :--- | :--- | :--- | :--- |
@@ -12,6 +12,20 @@ This README also explains [how a pipeline works](#how-a-pipeline-works), the [me
 | [`vpipe-view`](#vpipe-view) | ✅ Available | Passes lines through and shows their frames with the detections drawn (ffplay), or records them (ffmpeg) | none |
 | [`vpipe-top`](#vpipe-top) | ✅ Available | Shows every arena from outside the pipelines: busy slots, frame rate, processes | none |
 | [`vpipe-tee`](#vpipe-tee) | ✅ Available | Copies each line to `stdout` and to each FILE given: one branch each, ending with its own sink | +1 per FILE |
+
+## Words used here
+
+| Word | Meaning |
+| :--- | :--- |
+| **Stage** | A process of a pipeline: it reads JSON lines on `stdin` and writes them on `stdout`. A `vpipe-*` binary, a [plugin](../../plugins/README.md), or any tool that keeps the lines whole |
+| **Line** | One JSON object on one line of a pipe, for one frame: where its pixels are (`memory`) and what the stages found in it (`detections`). See [The message format](#the-message-format-jsonl) |
+| **Arena** | A file in shared memory that one source creates and names (`--shm /vpipe_cam`): a header, then a ring of slots. It lives in `/dev/shm` on Linux, `$TMPDIR` on macOS |
+| **Slot** | One frame's place in an arena: a 64-byte header, then the raw pixels. It is used again once its frame is released |
+| **`ref_count`** | The number of references to a slot still in the pipeline, an atomic counter in its header. The source sets it to 1, `vpipe-tee` adds one per branch, each sink takes one away: at 0, the slot is free |
+| **Source** | `vpipe-source`: it decodes a video, a webcam or a stream into its arena, and writes one line per frame |
+| **Sink** | `vpipe-sink`, at the end of each branch: it releases the line's slot and writes the line on. After it, the frame is gone, but every field of its line is kept |
+| **Frame lifecycle** | From the source to the sink, while the slot holds the frame: where stages work. What reads the lines after the sink (`jq`, a script) is not a stage |
+| **Leaky** | What gives way when the pipeline is slower than its input (`vpipe-source --leaky`): `no` waits, `upstream` drops the new frames, `downstream` lets the stages skip the stale ones. See *Backpressure* in [`vpipe-source`](#vpipe-source) |
 
 ---
 
@@ -522,7 +536,7 @@ The kernel guarantees that a `write()` of at most `PIPE_BUF` bytes to a pipe is 
   | vpipe-sink
 ```
 
-`vpipe-detect` runs the frames one at a time, whatever arena they come from. Batching frames from several cameras into one model call is planned.
+`vpipe-detect` runs one frame of each arena at once, as a batch, when its model was exported with a variable batch (`dynamic=True`), and the frames one at a time otherwise: see [Several sources, one batch](../../plugins/vpipe-detect/README.md#several-sources-one-batch).
 
 ### Topology summary
 

@@ -205,10 +205,11 @@ All atomic operations use `AcqRel` ordering, so the pixel writes made before an 
 ## Development
 
 ```bash
-cargo test   --package libvpipe-shm
+cargo test   --package libvpipe-shm                  # this crate only, while you work
 cargo clippy --package libvpipe-shm -- -D warnings
+uv run invoke check                                 # every check, before a commit
 ```
 
 The unit tests (`#[cfg(test)]` module in `src/lib.rs`) cover the 64-byte header layout, slot offsets, cross-mapping visibility, acquire wrap-around and backpressure, retain/release balance, double-free detection and concurrent acquires. Each test arena file is removed by a `Drop` guard.
 
-After any change to the public API, rebuild the Python module (`uv run maturin develop --release`) and update [`vpipe-py`](../vpipe-py/README.md) and `python/vpipe/_core.pyi`. See [`AGENTS.md`](../../AGENTS.md).
+After any change to the public API, rebuild the Python module (`uv run invoke build`) and update [`vpipe-py`](../vpipe-py/README.md) and `python/vpipe/_core.pyi`. See [`AGENTS.md`](../../AGENTS.md).
