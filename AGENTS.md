@@ -219,6 +219,14 @@ Users write their plugins as projects of their own, following [Write your first 
 - **Split the work into sub-phases and make one commit per sub-phase.** Each commit is self-contained: code, tests, `_core.pyi` and README updates for that sub-phase only, and `uv run invoke check` passes on it. Don't mix unrelated changes in a commit.
 - **Commit messages**: a subject of at most 72 characters, `<scope>: <imperative summary>`, where the scope is the crate, package or area touched (`libvpipe-shm`, `vpipe-py`, `vpipe-sink`, `sdk`, `docs`, `agents`, …). When the work follows a numbered plan, start the subject with the sub-phase number (`0.1 libvpipe-shm: bounds-check slot_id`). The body explains *why*, and any protocol or API break.
 - The branch is merged into `develop` after review: `uv run invoke check` on it is the only check, since CI doesn't run there. Don't push or open a pull request unless asked.
+- **How each branch is merged:**
+
+  | Into | From | How | Why |
+  | :--- | :--- | :--- | :--- |
+  | `develop` | a `features/` or `bugfix/` branch | **Rebase** ("Rebase and merge"), then delete the branch | `develop` stays linear, one commit per sub-phase. GitHub rewrites the commits, which is fine for a branch that goes away |
+  | `master` | `develop` only | **Merge commit** ("Create a merge commit"), through a pull request whose CI passed | `develop`'s commits reach `master` unchanged, so the two branches never diverge. Rebase or squash would copy them under new hashes, and the next pull request would show them again |
+
+  Nothing reaches `master` but such a pull request: no direct push, no other branch. No GitHub rule enforces it while the repository is private, so keep to it.
 
 ---
 
