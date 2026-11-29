@@ -18,6 +18,7 @@ This file defines the architecture rules, tooling, formatting, typing and testin
 | `pytest.ini` | — | The pytest config: the test folders (`tests/`, `plugins/`), the path that makes `helpers` importable, and the `integration` marker | — |
 | `install.sh` | Bash | Installs the requirements (after asking) and the `vpipe-*` tools into `<prefix>/bin`; `--plugins` the official plugins, `--dev` sets up a development environment, `--check` only reports. Must run on macOS's bash 3.2 | [README](./README.md#install) |
 | `.github/workflows/` | YAML | CI (`ci.yml`): `uv run invoke check` on Linux and macOS, `install.sh` from a bare runner, and the Rust minimum, only for `master` (§9) | — |
+| `.github/copilot-instructions.md` | — | Points GitHub Copilot to this file: the rules live here only | — |
 | `tasks/` | Python | invoke tasks: `dev.py` (format, lint, type-check, build, test), `release.py` (one version for the repository: `bump`, `release-check`), `package.py` (the packages of vpipe and its plugins: `wheels`) | [§4](#4-task-runner-tasks) |
 | `CHANGELOG.md` | — | What each release changes, starting with the protocol and layout it speaks. One version for the whole repository: `uv run invoke bump` writes it, `release-check` checks it ([§4](#4-task-runner-tasks)) | — |
 | `Cargo.toml` | — | Rust workspace and shared dependency versions | — |
