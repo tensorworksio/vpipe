@@ -50,8 +50,16 @@ jobs:
         run: brew install ffmpeg
       - run: uv sync --dev --locked
       - run: uv run invoke check
+      # Fails through an if: macOS's bash 3.2 exits under -e on a failing grep even
+      # when ! negates it, so `| (! grep ...)` failed with no arena left
       - name: No test arena left
-        run: ./target/release/vpipe-top --once | (! grep vpipe_test_)
+        run: |
+          arenas=$(./target/release/vpipe-top --once)
+          echo "$arenas"
+          if echo "$arenas" | grep vpipe_test_; then
+            echo "test arenas were left in the shared memory folder" >&2
+            exit 1
+          fi
 
   # rust-version in Cargo.toml must stay true
   msrv:
@@ -85,4 +93,7 @@ jobs:
       - name: Uninstall
         run: |
           ./install.sh --uninstall --prefix "$RUNNER_TEMP/vpipe"
-          ! ls "$RUNNER_TEMP/vpipe/bin" | grep vpipe
+          if ls "$RUNNER_TEMP/vpipe/bin" | grep vpipe; then
+            echo "--uninstall left these in the prefix" >&2
+            exit 1
+          fi
