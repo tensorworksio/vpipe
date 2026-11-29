@@ -13,8 +13,7 @@ edition = "2021"
 rust-version = "1.95"
 license = "MIT"
 repository = "https://github.com/tensorworksio/vpipe"
-# The tools ship as release archives, a .deb and a Homebrew formula, and vpipe-py as
-# the vpipe wheel: crates.io isn't a channel
+# vpipe is installed from a checkout, with install.sh: crates.io isn't a channel
 publish = false
 
 [workspace.dependencies]

@@ -1,5 +1,5 @@
-"""The metadata of the packages published from this repository: vpipe on PyPI, its
-plugins, and the crates (which aren't published)."""
+"""The metadata of the packages of this repository: vpipe, its plugins, and the
+crates, which aren't published."""
 
 import io
 import tarfile
@@ -43,7 +43,7 @@ def test_each_package_ships_the_mit_license(project: Path) -> None:
 
 
 @pytest.mark.parametrize("project", PROJECTS, ids=lambda p: p.name)
-def test_each_package_has_its_page_on_pypi(project: Path) -> None:
+def test_each_package_describes_itself(project: Path) -> None:
     meta = _toml(project / "pyproject.toml")["project"]
     assert (project / meta["readme"]).is_file()
     assert meta["authors"] == [{"name": "TensorWorks"}]
@@ -144,39 +144,3 @@ def test_a_plugin_s_wheel_and_sdist_hold_its_tracked_files(tmp_path: Path) -> No
     ]
     sdist = _sdist(tmp_path / "vpipe-0.1.0.tar.gz", ["vpipe-0.1.0/Cargo.toml"])
     assert package.archive_errors(sdist, TRACKED) == []
-
-
-def test_pypi_readmes_point_at_github_at_the_tag() -> None:
-    text = (
-        "[the CLI](./crates/vpipe-cli/README.md#vpipe-sink), [a folder](examples), "
-        "![demo](./examples/car-counting/demo.gif), [ok](https://example.com), "
-        '[here](#install), <img src="docs/logo.png">'
-    )
-    blob = f"https://github.com/{package.REPO}/blob/v0.1.0"
-    assert package.absolute_links(text, "README.md", "v0.1.0", package.ROOT) == (
-        f"[the CLI]({blob}/crates/vpipe-cli/README.md#vpipe-sink), "
-        f"[a folder](https://github.com/{package.REPO}/tree/v0.1.0/examples), "
-        f"![demo](https://raw.githubusercontent.com/{package.REPO}/v0.1.0/"
-        "examples/car-counting/demo.gif), [ok](https://example.com), "
-        f'[here](#install), <img src="https://raw.githubusercontent.com/'
-        f'{package.REPO}/v0.1.0/docs/logo.png">'
-    )
-    # From a plugin's README, relative to its folder
-    plugin = package.absolute_links(
-        "[the guide](../README.md#run-a-model)",
-        "plugins/vpipe-detect/README.md",
-        "v0.1.0",
-        package.ROOT,
-    )
-    assert plugin == f"[the guide]({blob}/plugins/README.md#run-a-model)"
-    with pytest.raises(ValueError, match="outside the repository"):
-        package.absolute_links("[x](../../x)", "plugins/README.md", "v0", package.ROOT)
-
-
-def test_every_pypi_readme_has_only_absolute_links_once_rewritten() -> None:
-    for readme in package.pypi_readmes(ROOT):
-        name = str(readme.relative_to(ROOT))
-        text = package.absolute_links(readme.read_text(), name, "v0.1.0", ROOT)
-        for match in package._LINK.finditer(text):
-            target = match.group(2) or match.group(5)
-            assert target.startswith(("https://", "#", "mailto:")), (name, target)
