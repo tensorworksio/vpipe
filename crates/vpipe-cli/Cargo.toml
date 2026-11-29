@@ -3,6 +3,10 @@ name = "vpipe-cli"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+description = "The vpipe command-line tools: vpipe-source, vpipe-sink, vpipe-tee, vpipe-probe, vpipe-view and vpipe-top"
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
 
 [dependencies]
 libvpipe-shm = { path = "../libvpipe-shm" }

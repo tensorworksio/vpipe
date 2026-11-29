@@ -9,13 +9,14 @@ import time
 import traceback
 from collections import deque
 from collections.abc import Sequence
+from importlib import metadata
 from typing import Any, BinaryIO, Literal, NamedTuple, NoReturn, TypeVar, get_args
 
 import numpy as np
 import numpy.typing as npt
 import orjson
 
-from ._core import PyShmArena, StaleFrameError
+from ._core import VPIPE_VERSION, PyShmArena, StaleFrameError
 from .args import UsageError
 from .protocol import ProtocolError, check_line
 
@@ -119,6 +120,25 @@ def _exit_for_closed_stdout(name: str) -> NoReturn:
     os._exit(1)
 
 
+class _Version(argparse.Action):
+    """`--version`, which looks the versions up only when it's given: finding the
+    plugin's package can take a while."""
+
+    def __init__(self, plugin: "type[VPipePlugin]", **kwargs: Any) -> None:
+        super().__init__(nargs=0, **kwargs)
+        self.plugin = plugin
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: object,
+        option_string: str | None = None,
+    ) -> NoReturn:
+        print(f"{parser.prog} {self.plugin.version()}")
+        parser.exit()
+
+
 class VPipePlugin:
     """A stage of a pipeline: it reads JSON lines on stdin and writes them on stdout.
 
@@ -219,8 +239,32 @@ class VPipePlugin:
             default=cls.on_error,
             help=f"what to do with a line that fails: {what} (default: %(default)s)",
         )
+        parser.add_argument(
+            "-V", "--version", action=_Version, plugin=cls, help="print the version"
+        )
         cls.add_arguments(parser)
         return parser
+
+    @classmethod
+    def version(cls) -> str:
+        """What `--version` prints after the command's name: the release of the
+        package that holds the plugin, then vpipe's and the protocol it speaks.
+
+        The package is the one named after the plugin's top-level module
+        (`vpipe_detect` is `vpipe-detect`), or else the one that installed it. A
+        plugin that no package holds, such as a script, prints vpipe's alone.
+        """
+        sdk = f"vpipe {metadata.version('vpipe')}, protocol {VPIPE_VERSION}"
+        module = cls.__module__.partition(".")[0]
+        if module == "__main__":
+            return f"({sdk})"
+        names = [module, *metadata.packages_distributions().get(module, [])]
+        for name in names:
+            try:
+                return f"{metadata.version(name)} ({sdk})"
+            except metadata.PackageNotFoundError:
+                pass
+        return f"({sdk})"
 
     @classmethod
     def _build(

@@ -17,7 +17,7 @@ use view::{Monitor, Style};
 #[derive(Parser, Debug)]
 #[command(
     name = "vpipe-top",
-    version,
+    version = vpipe_cli::long_version(),
     about = "Show the vpipe arenas: busy slots, frame rate, and the processes that map \
              them. Refreshes until Ctrl+C on a terminal, prints once otherwise"
 )]

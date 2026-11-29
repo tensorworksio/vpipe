@@ -3,11 +3,36 @@ name = "vpipe-track"
 version = "0.1.0"
 description = "A vpipe plugin that follows each detected object across frames, with ByteTrack"
 requires-python = ">=3.12"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "TensorWorks" }]
+keywords = ["vpipe", "video", "computer-vision", "tracking", "bytetrack", "multi-camera"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Multimedia :: Video",
+    "Topic :: Scientific/Engineering :: Image Recognition",
+]
 dependencies = [
-    "vpipe",
+    "vpipe>=0.1.0,<0.2",
     # linear_sum_assignment (1.11: the first with Python 3.12 wheels)
     "scipy>=1.11",
 ]
+
+[project.urls]
+Homepage = "https://github.com/tensorworksio/vpipe"
+Documentation = "https://github.com/tensorworksio/vpipe/tree/master/plugins/vpipe-track"
+Source = "https://github.com/tensorworksio/vpipe"
+Issues = "https://github.com/tensorworksio/vpipe/issues"
 
 # The commands this package installs: each one is a pipeline stage
 [project.scripts]

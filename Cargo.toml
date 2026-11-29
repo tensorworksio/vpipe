@@ -12,6 +12,9 @@ edition = "2021"
 # AtomicU32::try_update is stable since 1.95
 rust-version = "1.95"
 license = "MIT"
+repository = "https://github.com/tensorworksio/vpipe"
+# vpipe is installed from a checkout, with install.sh: crates.io isn't a channel
+publish = false
 
 [workspace.dependencies]
 memmap2 = "0.9"

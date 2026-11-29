@@ -6,7 +6,7 @@ This README is the SDK's reference. To write a plugin, start with [Write your fi
 
 | File | Content |
 | :--- | :--- |
-| `__init__.py` | Public API: `PyShmArena`, `StaleFrameError`, `NO_FRAME`, `VPipePlugin`, `Frame`, `Meta`, `Detection`, `check_detection`, `ProtocolError`, `find_model`, `model_arg`, `models_dir`, `class_names`, `read_labels`, `onnx_metadata`, `VPIPE_VERSION`, `shm_dir`, `shm_path` |
+| `__init__.py` | Public API: `PyShmArena`, `StaleFrameError`, `NO_FRAME`, `VPipePlugin`, `Frame`, `Meta`, `Detection`, `check_detection`, `ProtocolError`, `find_model`, `model_arg`, `models_dir`, `class_names`, `read_labels`, `onnx_metadata`, `VPIPE_VERSION`, `shm_dir`, `shm_path`, and `__version__`, the release of the installed package |
 | `py.typed` | Tells type checkers that the package has type annotations |
 | `plugin.py` | `VPipePlugin`: stdio loop, `stdout` protection, zero-copy frame view, `process_frames`, `process_meta`, `emit`, `finish` |
 | `args.py` | `positive_int()`, `fraction()`, `name_list()`, `per_channel()`, `attribute_name()`: argparse types for the options of plugins. `UsageError`: options that don't go together (see [Command-line options](#command-line-options)) |
@@ -15,7 +15,7 @@ This README is the SDK's reference. To write a plugin, start with [Write your fi
 | `tensor_bridge.py` | `frame_tensor()`, `crop()`, `to_nchw()`, `letterbox()`, `crop_batch()`: frames → `tinygrad.Tensor` model inputs. `InputSpec`, `batch_sizes()`: the input of a model that reads crops, and the batches to compile it for. `warming_up()`: shows Tinygrad's progress while a model compiles |
 | `crop_model.py` | `CropModel`: the base class of a model that reads crops of a frame, in batches compiled with `TinyJit` (see [Models on crops](#models-on-crops-vpipecrop_model)) |
 | `_core.pyi` | Type stub for the compiled Rust module |
-| `_core.*.so` | Compiled Rust module (build output, not committed) |
+| `_core.abi3.so` | Compiled Rust module, for every Python from 3.12 (build output, not committed) |
 
 ---
 
@@ -113,7 +113,7 @@ Keep the keys you don't know, in a detection as in the line. `vpipe.check_detect
 
 ### Command-line options
 
-Every plugin started with `main()` gets `--help`, which shows the class docstring, and `--on-error pass|drop|raise`, or `pass|raise` with `process_meta` (see [When a line fails](#when-a-line-fails)). To add options, override two class methods: `add_arguments` declares them on an `argparse` parser, and `from_args` builds the plugin from the parsed values. Step 4 of the guide, [Add an option](../../plugins/README.md#4-add-an-option), adds one.
+Every plugin started with `main()` gets `--help`, which shows the class docstring, `--on-error pass|drop|raise`, or `pass|raise` with `process_meta` (see [When a line fails](#when-a-line-fails)), and `--version` (`-V`). That prints the release of the plugin's package, then vpipe's and the protocol it speaks: `vpipe-detect 0.1.0 (vpipe 0.1.0, protocol 1.1)`. The package is the one named after the plugin's top-level module (`vpipe_detect` is `vpipe-detect`), or else the one that installed it. A plugin run as a script prints vpipe's alone. Override the class method `version()` to print something else. To add options, override two class methods: `add_arguments` declares them on an `argparse` parser, and `from_args` builds the plugin from the parsed values. Step 4 of the guide, [Add an option](../../plugins/README.md#4-add-an-option), adds one.
 
 `from_argv(argv)` does the same as `main()` without running the plugin, which is handy in tests: `BrightnessPlugin.from_argv(["--min", "50"])`.
 

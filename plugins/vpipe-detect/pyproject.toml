@@ -3,9 +3,34 @@ name = "vpipe-detect"
 version = "0.1.0"
 description = "A vpipe plugin that detects objects with a YOLO model in ONNX, such as YOLO26 or YOLO11"
 requires-python = ">=3.12"
-dependencies = [
-    "vpipe",  # with Tinygrad and NumPy
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "TensorWorks" }]
+keywords = ["vpipe", "video", "computer-vision", "object-detection", "yolo", "onnx"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Multimedia :: Video",
+    "Topic :: Scientific/Engineering :: Image Recognition",
 ]
+dependencies = [
+    "vpipe>=0.1.0,<0.2",  # with Tinygrad and NumPy
+]
+
+[project.urls]
+Homepage = "https://github.com/tensorworksio/vpipe"
+Documentation = "https://github.com/tensorworksio/vpipe/tree/master/plugins/vpipe-detect"
+Source = "https://github.com/tensorworksio/vpipe"
+Issues = "https://github.com/tensorworksio/vpipe/issues"
 
 # The commands this package installs: each one is a pipeline stage
 [project.scripts]

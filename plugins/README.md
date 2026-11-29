@@ -414,9 +414,10 @@ plugins/
         └── test_track.py
 ```
 
-Living in vpipe's repository makes two differences with a plugin of yours:
+Living in vpipe's repository makes three differences with a plugin of yours:
 
 - **vpipe comes from this checkout.** The plugins are members of the uv workspace that the repository's `pyproject.toml` declares, and take `vpipe = { workspace = true }` instead of a Git source. `uv sync --dev` installs them in the development environment, editable: run them with `uv run vpipe-detect ...`, or put `.venv/bin` on your `PATH`.
+- **They ship vpipe's license.** Each one holds a copy of the repository's `LICENSE`, since a package can only include the files of its own folder. `tests/unit/test_packaging.py` checks that the copies match, along with their metadata.
 - **Their tests run with vpipe's.** They import what they share with vpipe's tests from the repository's [`tests/helpers.py`](../tests/helpers.py) (test arena names, Tinygrad devices, tiny ONNX models), and `uv run invoke test` runs them. The pipelines that run their commands are in the repository's [`tests/`](../tests), one file per command (`test_vpipe_detect.py`, `test_vpipe_ocr.py`, `test_vpipe_classify.py`, `test_vpipe_reid.py`, `test_vpipe_track.py`).
 
 `./install.sh --plugins` installs each one as you would install yours, with `uv tool install plugins/<name>`: in an environment of its own, with its command linked into `~/.local/bin` (`<prefix>/bin`), next to the `vpipe-*` tools. vpipe and the plugins go into these environments as wheels built from this checkout, not as links to it, so run `./install.sh --plugins` again after a `git pull`: it rebuilds them.

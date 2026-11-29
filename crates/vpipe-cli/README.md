@@ -123,6 +123,8 @@ The schema grows with the stages that produce its fields: a field is added when 
 
 Stages that read pixels (Python plugins, `vpipe-view`) check each line before reading its frame: a missing `memory` field, another `vpipe_version`, or a pixel format other than `posix_shm` / `uint8` / `HWC` / `RGB` is an error (`vpipe.ProtocolError` in Python). Python and Rust apply the same rules with the same messages, tested on the shared cases of `tests/fixtures/`. See the [SDK README](../../python/vpipe/README.md#which-lines-are-accepted). Stages that only release slots read `memory.shm_name`, `memory.slot_id` and `frame_id` alone, so that a line no stage could read is still released.
 
+Every tool and plugin prints the protocol and layout it speaks with `--version`: `vpipe-source 0.1.0 (protocol 1.1, layout 1)`, or `vpipe-detect 0.1.0 (vpipe 0.1.0, protocol 1.1)` for a plugin, whose layout is vpipe's. Stages of different releases can share a pipeline as long as these match: [`CHANGELOG.md`](../../CHANGELOG.md) names them for each release.
+
 ---
 
 ## Rules every stage must follow
@@ -344,7 +346,7 @@ flowchart TD
 | `--fps F` | 25 | Frame rate of the lines without `pts_ns`, in a recording: each of their frames comes 1/F after the previous one. The frames of `vpipe-source` have a `pts_ns`, and keep their time in the video. The last frame of a recording lasts 1/F |
 | `-- OPTIONS…` | — | `ffmpeg` output options, placed before `OUTPUT`: a codec, `-y` to overwrite, … For an MP4 that every player reads, add `-c:v libx264 -pix_fmt yuv420p` |
 
-**A recording keeps the video's timing.** `ffmpeg` gets the frames in a Matroska stream, each with its time: its `pts_ns`, counted from the first frame recorded. It writes them with `-fps_mode vfr -enc_time_base -1`, before the `-- OPTIONS`, so each frame keeps its time: the frames skipped before `vpipe-view` (by `--leaky`, or by `mpdecimate`, on by default for live inputs) leave a frame on screen longer, and the recording lasts as long as the capture. Without these options, ffmpeg would write an MP4 at a constant frame rate guessed from the first frames, and fill the gaps with copies. For a constant frame rate anyway, add `-- -fps_mode cfr -r 25`: ffmpeg then repeats the previous frame to fill each gap.
+**A recording keeps the video's timing.** `ffmpeg` gets the frames in a Matroska stream, each with its time: its `pts_ns`, counted from the first frame recorded. It writes them with `-fps_mode vfr -enc_time_base demux`, before the `-- OPTIONS`, so each frame keeps its time: the frames skipped before `vpipe-view` (by `--leaky`, or by `mpdecimate`, on by default for live inputs) leave a frame on screen longer, and the recording lasts as long as the capture. Without these options, ffmpeg would write an MP4 at a constant frame rate guessed from the first frames, and fill the gaps with copies. For a constant frame rate anyway, add `-- -fps_mode cfr -r 25`: ffmpeg then repeats the previous frame to fill each gap.
 
 So a frame is found in the recording at its `pts_ns`. The picture of an event of `pts_ns` 4 200 000 000, say:
 

@@ -7,10 +7,10 @@ task only has to be defined in one of these modules.
 
 from invoke.collection import Collection
 
-from . import dev
+from . import dev, package, release
 
 ns = Collection()
-for module in (dev,):
+for module in (dev, package, release):
     for module_task in Collection.from_module(module).tasks.values():
         ns.add_task(module_task)
 

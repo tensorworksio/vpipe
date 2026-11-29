@@ -3,6 +3,10 @@ name = "libvpipe-shm"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+description = "The ring buffer of frames in shared memory that every vpipe stage maps"
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
 
 [dependencies]
 memmap2.workspace = true

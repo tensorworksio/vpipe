@@ -20,7 +20,7 @@ use vpipe_cli::protocol::{self, Memory};
 #[derive(Parser, Debug)]
 #[command(
     name = "vpipe-view",
-    version,
+    version = vpipe_cli::long_version(),
     about = "Pass JSONL lines through unchanged and show their frames, with the \
              detections drawn on them, in an ffplay window (or record them with ffmpeg)"
 )]

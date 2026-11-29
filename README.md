@@ -319,4 +319,4 @@ The [examples](./examples/README.md) each have their own README, and an index.
 
 ## License
 
-MIT (see `Cargo.toml`).
+MIT, © 2026 TensorWorks: see [`LICENSE`](./LICENSE). The models and videos that the examples download keep their own licenses, listed in each example's README.
