@@ -17,6 +17,7 @@ This file defines the architecture rules, tooling, formatting, typing and testin
 | `tests/` | Python | `pytest` tests, one file per theme, in plain folders (no `__init__.py`): `unit/` needs no binary, and the files directly in `tests/` run whole pipelines, one per stage (`test_vpipe_<stage>.py`). `conftest.py` holds their fixtures (arenas, the pipeline runner) and marks the tests directly in `tests/` `integration`; `helpers.py` holds what the plugins' tests need too (test arena names, Tinygrad devices, tiny ONNX detectors). `fixtures/` holds protocol cases that the Rust tests read too | — |
 | `pytest.ini` | — | The pytest config: the test folders (`tests/`, `plugins/`), the path that makes `helpers` importable, and the `integration` marker | — |
 | `install.sh` | Bash | Installs the requirements (after asking) and the `vpipe-*` tools into `<prefix>/bin`; `--plugins` the official plugins, `--dev` sets up a development environment, `--check` only reports. Must run on macOS's bash 3.2 | [README](./README.md#install) |
+| `.github/workflows/` | YAML | CI (`ci.yml`): `uv run invoke check` on Linux and macOS, `install.sh` from a bare runner, and the Rust minimum, only for `master` (§9) | — |
 | `tasks/` | Python | invoke tasks: `dev.py` (format, lint, type-check, build, test), `release.py` (one version for the repository: `bump`, `release-check`), `package.py` (the PyPI packages: `wheels`, `pypi-readme`) | [§4](#4-task-runner-tasks) |
 | `CHANGELOG.md` | — | What each release changes, starting with the protocol and layout it speaks. One version for the whole repository: `uv run invoke bump` writes it, `release-check` checks it ([§4](#4-task-runner-tasks)) | — |
 | `Cargo.toml` | — | Rust workspace and shared dependency versions | — |
@@ -103,7 +104,7 @@ uv run invoke                  # default task: fmt, lint, typecheck, build, test
 | `uv run invoke build [--debug]` | `maturin develop --release` (→ `vpipe._core`) + `cargo build --workspace --release` | build outputs |
 | `uv run invoke test` | `cargo test --workspace` + `pytest -m "not integration"` | — |
 | `uv run invoke integration` | `build`, then `pytest -m integration`: whole pipelines with the release binaries (needs `ffmpeg`) | build outputs |
-| `uv run invoke check` | `fmt --check`, `lint`, `typecheck`, `build`, `test`, integration tests. Use it in CI and before every commit | — |
+| `uv run invoke check` | `fmt --check`, `lint`, `typecheck`, `build`, `test`, integration tests. Use it before every commit. CI runs it on Linux and macOS (`.github/workflows/ci.yml`), with a test of `install.sh`, only for `master` (§9) | — |
 | `uv run invoke wheels` | Builds every package (`vpipe`, for this platform, and each plugin) into `target/wheels`, fails if one holds a file Git doesn't track, then installs them all in a new environment and runs each command | build outputs |
 | `uv run invoke pypi-readme --ref vX.Y.Z` | Makes the relative links of the packages' READMEs absolute, at that tag, since PyPI can't follow them. **Modifies the READMEs:** the release job runs it in its own checkout | ✅ |
 | `uv run invoke bump X.Y.Z` | Writes the version in every project (the Cargo workspace, `vpipe`, each plugin and its `vpipe>=X.Y.Z,<X.Y+1` requirement), then refreshes `Cargo.lock` and `uv.lock`. `X.Y.ZrcN` for a pre-release | ✅ |
@@ -211,13 +212,14 @@ Users write their plugins as projects of their own, following [Write your first 
 
 ## 9. Git workflow
 
-- **Never commit to `master` directly.** Each piece of work gets its own branch, created from an up-to-date `master`:
+- **Two long-lived branches.** `develop` gathers the work as it's merged. `master` gets `develop` now and then, through a pull request, once the work makes a coherent step: CI runs only for `master` (§4), on that pull request and on its pushes.
+- **Never commit to `master` or `develop` directly.** Each piece of work gets its own branch, created from an up-to-date `develop`:
   - `features/<name>` for new features (e.g. `features/vpipe-source`),
   - `bugfix/<name>` for fixes and hardening (e.g. `bugfix/core-hardening`).
   - `<name>` is short kebab-case.
 - **Split the work into sub-phases and make one commit per sub-phase.** Each commit is self-contained: code, tests, `_core.pyi` and README updates for that sub-phase only, and `uv run invoke check` passes on it. Don't mix unrelated changes in a commit.
 - **Commit messages**: a subject of at most 72 characters, `<scope>: <imperative summary>`, where the scope is the crate, package or area touched (`libvpipe-shm`, `vpipe-py`, `vpipe-sink`, `sdk`, `docs`, `agents`, …). When the work follows a numbered plan, start the subject with the sub-phase number (`0.1 libvpipe-shm: bounds-check slot_id`). The body explains *why*, and any protocol or API break.
-- The branch is merged into `master` after review. Don't push or open a pull request unless asked.
+- The branch is merged into `develop` after review: `uv run invoke check` on it is the only check, since CI doesn't run there. Don't push or open a pull request unless asked.
 
 ---
 

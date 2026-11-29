@@ -1,10 +1,14 @@
-# uv run invoke check on Linux and macOS, on each pull request and push to master
+# uv run invoke check on Linux and macOS, install.sh, and the Rust minimum. Only for
+# master, to save the minutes of a private repository (a macOS minute counts as 10):
+# on the pull requests that merge develop into it, on its pushes, and on demand.
+# Work merged into develop is checked locally, with uv run invoke check (AGENTS.md §9)
 name: CI
 
 on:
   push:
     branches: [master]
   pull_request:
+    branches: [master]
   workflow_dispatch:
 
 permissions:
@@ -62,3 +66,23 @@ jobs:
           toolchain: ${{ steps.msrv.outputs.version }}
       - uses: Swatinem/rust-cache@v2
       - run: cargo check --workspace --all-targets --locked
+
+  # install.sh is how vpipe is installed: from a bare runner, with its requirements,
+  # the tools and the plugins, then a pipeline, then --uninstall
+  install:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - run: ./install.sh -y --plugins --prefix "$RUNNER_TEMP/vpipe"
+      - name: Run the installed tools and a plugin
+        run: |
+          export PATH="$RUNNER_TEMP/vpipe/bin:$PATH"
+          vpipe-source --version
+          vpipe-detect --version
+          lines=$(vpipe-source --lavfi testsrc2=size=64x48:rate=10 --frames 3 | vpipe-track | vpipe-sink | wc -l)
+          test "$lines" -eq 3
+      - name: Uninstall
+        run: |
+          ./install.sh --uninstall --prefix "$RUNNER_TEMP/vpipe"
+          ! ls "$RUNNER_TEMP/vpipe/bin" | grep vpipe
