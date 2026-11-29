@@ -147,8 +147,10 @@ impl Output {
                     // Each frame keeps its time. ffmpeg would otherwise give formats
                     // such as MP4 a constant frame rate, guessed from the first frames
                     // (a million fps for 1080p ones), and fill the gaps with copies.
-                    // Before `options`, which can ask for that: -fps_mode cfr -r 25
-                    .args(["-fps_mode", "vfr", "-enc_time_base", "-1"])
+                    // Before `options`, which can ask for that: -fps_mode cfr -r 25.
+                    // `demux` keeps the input's time base: ffmpeg 6.1 deprecated its
+                    // old spelling, -1, and ffmpeg 9 refuses it
+                    .args(["-fps_mode", "vfr", "-enc_time_base", "demux"])
                     .args(options)
                     .arg(out);
                 command
