@@ -1,13 +1,11 @@
-"""Packaging tasks: the wheels and sdists of PyPI, and their READMEs.
+"""Packaging tasks: the wheels and sdists of vpipe and its plugins.
 
 `wheels` builds every package into target/wheels, checks that each holds only
 files tracked by Git (and vpipe's compiled module), then installs them all in a
-new environment and runs each command. `pypi-readme` makes the READMEs' relative
-links absolute, since PyPI can't follow them: the release job runs it in its own
-checkout, never in yours.
+new environment and runs each command: what a stray build output or a missing
+file would break, before install.sh or a user's project builds them.
 """
 
-import posixpath
 import re
 import subprocess
 import tarfile
@@ -20,12 +18,6 @@ from invoke.tasks import task
 
 ROOT = Path(__file__).resolve().parent.parent
 WHEELS = ROOT / "target/wheels"
-REPO = "tensorworksio/vpipe"
-# What PyPI shows as images: the raw file, not GitHub's page for it
-IMAGES = (".gif", ".png", ".jpg", ".jpeg", ".svg", ".webp")
-
-# A Markdown link or image target, or an HTML src or href
-_LINK = re.compile(r"(\]\()([^)\s]+)(\))|((?:src|href)=\")([^\"]+)(\")")
 
 
 def tracked_files(root: Path) -> set[str]:
@@ -79,48 +71,6 @@ def archive_errors(path: Path, tracked: set[str]) -> list[str]:
     return errors
 
 
-def absolute_links(text: str, readme: str, ref: str, root: Path) -> str:
-    """The README `readme` (a path from the repository's root) with every relative
-    link pointing at GitHub, at `ref`: images at their raw file, folders at their
-    tree, files at their page. Absolute links and anchors are kept."""
-
-    def rewrite(target: str) -> str:
-        if re.match(r"[a-z][a-z0-9+.-]*:|#|/", target):
-            return target
-        path, hash_, anchor = target.partition("#")
-        resolved = posixpath.normpath(posixpath.join(posixpath.dirname(readme), path))
-        if resolved.startswith(".."):
-            raise ValueError(f"{readme}: {target} is outside the repository")
-        if resolved.lower().endswith(IMAGES):
-            url = f"https://raw.githubusercontent.com/{REPO}/{ref}/{resolved}"
-        else:
-            kind = "tree" if (root / resolved).is_dir() else "blob"
-            url = f"https://github.com/{REPO}/{kind}/{ref}/{resolved}"
-        return url + hash_ + anchor
-
-    def replace(match: re.Match[str]) -> str:
-        if match.group(1) is not None:
-            return match.group(1) + rewrite(match.group(2)) + match.group(3)
-        return match.group(4) + rewrite(match.group(5)) + match.group(6)
-
-    return _LINK.sub(replace, text)
-
-
-def pypi_readmes(root: Path) -> list[Path]:
-    """The README of each package: the repository's for vpipe, then each plugin's."""
-    return [root / "README.md", *sorted(root.glob("plugins/*/README.md"))]
-
-
-@task(help={"ref": "The Git tag or commit the links point at, such as v0.1.0."})
-def pypi_readme(c: Context, ref: str) -> None:
-    """Make the links of the packages' READMEs absolute, for PyPI (in a release
-    checkout only: it modifies them)."""
-    for readme in pypi_readmes(ROOT):
-        name = str(readme.relative_to(ROOT))
-        readme.write_text(absolute_links(readme.read_text(), name, ref, ROOT))
-        print(f"pypi-readme: {name} points at {ref}")
-
-
 @task
 def wheels(c: Context) -> None:
     """Build every package into target/wheels, check what each one holds, then
@@ -128,7 +78,7 @@ def wheels(c: Context) -> None:
     WHEELS.mkdir(parents=True, exist_ok=True)
     for old in [*WHEELS.glob("vpipe*.whl"), *WHEELS.glob("vpipe*.tar.gz")]:
         old.unlink()
-    # --no-sources: built as on PyPI, without the workspace
+    # --no-sources: built as a user's project builds them, without the workspace
     c.run(f"uv build --all-packages --no-sources -o {WHEELS}", echo=True)
 
     built = sorted([*WHEELS.glob("vpipe*.whl"), *WHEELS.glob("vpipe*.tar.gz")])

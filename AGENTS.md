@@ -18,7 +18,7 @@ This file defines the architecture rules, tooling, formatting, typing and testin
 | `pytest.ini` | — | The pytest config: the test folders (`tests/`, `plugins/`), the path that makes `helpers` importable, and the `integration` marker | — |
 | `install.sh` | Bash | Installs the requirements (after asking) and the `vpipe-*` tools into `<prefix>/bin`; `--plugins` the official plugins, `--dev` sets up a development environment, `--check` only reports. Must run on macOS's bash 3.2 | [README](./README.md#install) |
 | `.github/workflows/` | YAML | CI (`ci.yml`): `uv run invoke check` on Linux and macOS, `install.sh` from a bare runner, and the Rust minimum, only for `master` (§9) | — |
-| `tasks/` | Python | invoke tasks: `dev.py` (format, lint, type-check, build, test), `release.py` (one version for the repository: `bump`, `release-check`), `package.py` (the PyPI packages: `wheels`, `pypi-readme`) | [§4](#4-task-runner-tasks) |
+| `tasks/` | Python | invoke tasks: `dev.py` (format, lint, type-check, build, test), `release.py` (one version for the repository: `bump`, `release-check`), `package.py` (the packages of vpipe and its plugins: `wheels`) | [§4](#4-task-runner-tasks) |
 | `CHANGELOG.md` | — | What each release changes, starting with the protocol and layout it speaks. One version for the whole repository: `uv run invoke bump` writes it, `release-check` checks it ([§4](#4-task-runner-tasks)) | — |
 | `Cargo.toml` | — | Rust workspace and shared dependency versions | — |
 | `pyproject.toml` | — | Python package `vpipe` (maturin backend), the uv workspace of the plugins, and the black / isort / mypy configs | — |
@@ -106,7 +106,6 @@ uv run invoke                  # default task: fmt, lint, typecheck, build, test
 | `uv run invoke integration` | `build`, then `pytest -m integration`: whole pipelines with the release binaries (needs `ffmpeg`) | build outputs |
 | `uv run invoke check` | `fmt --check`, `lint`, `typecheck`, `build`, `test`, integration tests. Use it before every commit. CI runs it on Linux and macOS (`.github/workflows/ci.yml`), with a test of `install.sh`, only for `master` (§9) | — |
 | `uv run invoke wheels` | Builds every package (`vpipe`, for this platform, and each plugin) into `target/wheels`, fails if one holds a file Git doesn't track, then installs them all in a new environment and runs each command | build outputs |
-| `uv run invoke pypi-readme --ref vX.Y.Z` | Makes the relative links of the packages' READMEs absolute, at that tag, since PyPI can't follow them. **Modifies the READMEs:** the release job runs it in its own checkout | ✅ |
 | `uv run invoke bump X.Y.Z` | Writes the version in every project (the Cargo workspace, `vpipe`, each plugin and its `vpipe>=X.Y.Z,<X.Y+1` requirement), then refreshes `Cargo.lock` and `uv.lock`. `X.Y.ZrcN` for a pre-release | ✅ |
 | `uv run invoke release-check [--tag vX.Y.Z]` | Fails unless every project has the same version, the lock files match, and `CHANGELOG.md` has a dated section for it that starts with the code's protocol and layout | — |
 
