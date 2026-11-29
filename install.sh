@@ -83,6 +83,13 @@ BIN_DIR="${PREFIX%/}/bin"
 
 has() { command -v "$1" >/dev/null 2>&1; }
 
+# uv's installer puts it in ~/.local/bin, which a new shell may not have on its PATH:
+# without it, --uninstall wouldn't find the plugins, and a second run would install
+# uv again
+if ! has uv && [[ -x "$HOME/.local/bin/uv" ]]; then
+    export PATH="$HOME/.local/bin:$PATH"
+fi
+
 # Prints a command, then runs it
 run() {
     printf '+ %s\n' "$*"
@@ -314,6 +321,18 @@ install_uv() {
     fi
 }
 
+# The plugins run on any Python that uv finds from PYTHON_MIN on, since vpipe's wheel
+# uses the stable ABI: not only the version of .python-version, which is the
+# development environment's. uv finds one, or installs one (it never downloads one
+# to find it)
+PYTHON_MIN=3.12
+check_python() {
+    has uv || return 1
+    (cd "$REPO" && uv python find --show-version ">=$PYTHON_MIN" 2>/dev/null)
+}
+how_python() { echo "uv python install"; }
+install_python() { (cd "$REPO" && run uv python install); }
+
 check_clang() {
     has clang || return 1
     clang --version | head -n 1
@@ -342,6 +361,10 @@ if ((PLUGINS || DEV)); then
         "uv|uv|Python plugins and dev environment|1"
         "clang|clang|Tinygrad's CPU device (the GPUs don't need it)|0"
     )
+fi
+if ((PLUGINS)); then
+    # After uv, which installs it
+    REQUIREMENTS+=("python|Python|$PYTHON_MIN+, runs the plugins|1")
 fi
 
 # Prints one line per requirement and fills MISSING (required) and OPTIONAL
@@ -443,7 +466,7 @@ install_plugins() {
     # Each plugin is rebuilt too: uv would reuse the wheel it cached at the first
     # install, since it rebuilds a folder only when its pyproject.toml changes
     local python wheels name
-    python=$(cd "$REPO" && uv python find --show-version) || die "uv found no Python for vpipe: run uv python install"
+    python=$(check_python) || die "uv found no Python $PYTHON_MIN+ for the plugins: run uv python install"
     wheels=$(mktemp -d)
     (cd "$REPO" && run uv build --wheel --package vpipe --python "$python" --out-dir "$wheels")
     for name in $(plugin_names); do
