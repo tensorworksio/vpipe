@@ -33,9 +33,7 @@ def _touch(path: Path) -> Path:
     return path
 
 
-def test_the_folder_is_in_the_user_data_directory(
-    home: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_the_folder_is_in_the_user_data_directory(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert models_dir() == home / ".local" / "share" / "vpipe" / "models"
     monkeypatch.setenv("XDG_DATA_HOME", str(home / "data"))
     assert models_dir() == home / "data" / "vpipe" / "models"
@@ -58,9 +56,7 @@ def test_an_existing_path_wins_over_the_folder(home: Path) -> None:
 
 def test_a_path_with_a_directory_is_not_looked_up_in_the_folder(home: Path) -> None:
     _touch(models_dir() / "yolo26n.onnx")
-    with pytest.raises(
-        FileNotFoundError, match=r"^model other/yolo26n.onnx not found$"
-    ):
+    with pytest.raises(FileNotFoundError, match=r"^model other/yolo26n.onnx not found$"):
         find_model("other/yolo26n.onnx")
 
 
@@ -132,9 +128,7 @@ def test_a_labels_file_without_a_final_newline_is_read(tmp_path: Path) -> None:
     "content, error",
     [("", "no class names"), ("\n \n", "no class names"), ("a\n\nb\n", "line 2")],
 )
-def test_a_labels_file_without_a_name_on_a_line_is_rejected(
-    tmp_path: Path, content: str, error: str
-) -> None:
+def test_a_labels_file_without_a_name_on_a_line_is_rejected(tmp_path: Path, content: str, error: str) -> None:
     labels = tmp_path / "labels.txt"
     labels.write_text(content)
     with pytest.raises(ValueError, match=f"labels.txt: {error}"):

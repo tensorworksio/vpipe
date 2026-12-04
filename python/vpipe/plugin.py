@@ -10,7 +10,7 @@ import traceback
 from collections import deque
 from collections.abc import Sequence
 from importlib import metadata
-from typing import Any, BinaryIO, Literal, NamedTuple, NoReturn, TypeVar, get_args
+from typing import Any, BinaryIO, Literal, NamedTuple, NoReturn, Self, get_args
 
 import numpy as np
 import numpy.typing as npt
@@ -23,7 +23,6 @@ from .protocol import ProtocolError, check_line
 Frame = npt.NDArray[np.uint8]
 Meta = dict[str, Any]
 OnError = Literal["pass", "drop", "raise"]
-P = TypeVar("P", bound="VPipePlugin")
 
 # The pipe, once _protect_stdout() has moved it off fd 1
 _pipe_fd: int | None = None
@@ -53,9 +52,7 @@ def _protect_stdout(name: str) -> int:
         # what's printed shows up in order with the logs
         if isinstance(sys.stdout, io.TextIOWrapper):
             sys.stdout.reconfigure(line_buffering=True)
-        threading.Thread(
-            target=_watch_stdout, args=(_pipe_fd, name), name="vpipe-watch", daemon=True
-        ).start()
+        threading.Thread(target=_watch_stdout, args=(_pipe_fd, name), name="vpipe-watch", daemon=True).start()
     return _pipe_fd
 
 
@@ -205,7 +202,7 @@ class VPipePlugin:
         """
 
     @classmethod
-    def from_args(cls: type[P], args: argparse.Namespace) -> P:
+    def from_args(cls, args: argparse.Namespace) -> Self:
         """Override to build the plugin from its parsed options. Calls `cls()`.
 
         Raise `vpipe.args.UsageError` for options that don't go together: the SDK
@@ -214,7 +211,7 @@ class VPipePlugin:
         return cls()
 
     @classmethod
-    def from_argv(cls: type[P], argv: Sequence[str] | None = None) -> P:
+    def from_argv(cls, argv: Sequence[str] | None = None) -> Self:
         """Builds the plugin from a command line (`sys.argv[1:]` by default).
 
         Every plugin gets `--on-error`, plus the options of `add_arguments`. The
@@ -239,9 +236,7 @@ class VPipePlugin:
             default=cls.on_error,
             help=f"what to do with a line that fails: {what} (default: %(default)s)",
         )
-        parser.add_argument(
-            "-V", "--version", action=_Version, plugin=cls, help="print the version"
-        )
+        parser.add_argument("-V", "--version", action=_Version, plugin=cls, help="print the version")
         cls.add_arguments(parser)
         return parser
 
@@ -267,9 +262,7 @@ class VPipePlugin:
         return f"({sdk})"
 
     @classmethod
-    def _build(
-        cls: type[P], parser: argparse.ArgumentParser, args: argparse.Namespace
-    ) -> P:
+    def _build(cls, parser: argparse.ArgumentParser, args: argparse.Namespace) -> Self:
         try:
             plugin = cls.from_args(args)
         except UsageError as error:
@@ -335,9 +328,7 @@ class VPipePlugin:
         """
         return meta
 
-    def process_frames(
-        self, frames: list[Frame], metas: list[Meta]
-    ) -> list[Meta | None]:
+    def process_frames(self, frames: list[Frame], metas: list[Meta]) -> list[Meta | None]:
         """Override instead of `process_frame` to process several frames at once,
         such as a model's batch.
 
@@ -409,10 +400,7 @@ class VPipePlugin:
             self._process_lines(pipe_out)
             _close_pipe(pipe_out)
             if self._skipped_lines:
-                self._log(
-                    f"{self._skipped_lines} frame(s) skipped for newer ones "
-                    "(leaky downstream)"
-                )
+                self._log(f"{self._skipped_lines} frame(s) skipped for newer ones (leaky downstream)")
             if self._failed_lines:
                 self._log(f"{self._failed_lines} line(s) failed")
                 sys.exit(1)
@@ -498,9 +486,7 @@ class VPipePlugin:
         """Leaky downstream: skips the waiting frames of an arena that has a newer
         frame waiting too, and releases their slots, so the plugin works on the
         freshest frame. The lines of other arenas, or other modes, stay in order."""
-        newest = {
-            line.leaky_arena: line.line_no for line in waiting if line.leaky_arena
-        }
+        newest = {line.leaky_arena: line.line_no for line in waiting if line.leaky_arena}
         if len(newest) == sum(line.leaky_arena is not None for line in waiting):
             return  # at most one leaky line per arena: nothing to skip
         kept: list[_Waiting] = []
@@ -567,14 +553,9 @@ class VPipePlugin:
         if not ready:
             return results
         try:
-            updated = self.process_frames(
-                [frame for _, frame, _ in ready], [meta for _, _, meta in ready]
-            )
+            updated = self.process_frames([frame for _, frame, _ in ready], [meta for _, _, meta in ready])
             if len(updated) != len(ready):
-                raise TypeError(
-                    f"process_frames returned {len(updated)} entries for "
-                    f"{len(ready)} frames"
-                )
+                raise TypeError(f"process_frames returned {len(updated)} entries for {len(ready)} frames")
         except BrokenPipeError:
             raise
         except Exception as error:
@@ -599,9 +580,7 @@ class VPipePlugin:
             results[index] = updated_meta
         return results
 
-    def _on_failure(
-        self, line_no: int, raw_line: bytes, error: Exception
-    ) -> Meta | None:
+    def _on_failure(self, line_no: int, raw_line: bytes, error: Exception) -> Meta | None:
         self._failed_lines += 1
         message = f"{type(error).__name__}: {error}"
         if isinstance(error, (orjson.JSONDecodeError, ProtocolError, StaleFrameError)):
@@ -649,7 +628,8 @@ class VPipePlugin:
         except StaleFrameError as error:
             self._failed_lines += 1
             self._log(f"line {line_no}: {error}; its slot isn't released")
-        except Exception as error:
+        # Whatever failed, the line was handled: log it and go on
+        except Exception as error:  # noqa: BLE001
             self._log(f"line {line_no}: could not release the slot: {error}")
 
 

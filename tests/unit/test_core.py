@@ -1,6 +1,7 @@
 import ctypes
 import gc
 import os
+from itertools import pairwise
 
 import pytest
 
@@ -36,7 +37,7 @@ def test_open_rejects_a_file_that_is_not_an_arena(shm_name: str) -> None:
 def test_payloads_are_spaced_by_the_slot_stride(arena: Arena) -> None:
     addrs = [arena.arena.slot_ptr_addr(i) for i in range(NUM_SLOTS)]
     assert all(addr % 64 == 0 for addr in addrs)
-    assert all(b - a == 64 + FRAME_BYTES for a, b in zip(addrs, addrs[1:]))
+    assert all(b - a == 64 + FRAME_BYTES for a, b in pairwise(addrs))
 
 
 def test_writes_are_visible_through_another_mapping(arena: Arena) -> None:
@@ -177,10 +178,7 @@ def test_check_frame_raises_for_a_slot_that_holds_another_frame(arena: Arena) ->
     h, w, c = SHAPE
     arena.arena.write_frame_meta(slot_id, w, h, c, 42, 1_729_248_000_123_456)
     reader.check_frame(slot_id, 42)
-    message = (
-        f"Slot 0 of {arena.name} holds frame #42, not #3: "
-        "the slot was released and refilled"
-    )
+    message = f"Slot 0 of {arena.name} holds frame #42, not #3: the slot was released and refilled"
     with pytest.raises(StaleFrameError) as error:
         reader.check_frame(slot_id, 3)
     assert str(error.value) == message

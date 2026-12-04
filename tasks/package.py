@@ -21,9 +21,7 @@ WHEELS = ROOT / "target/wheels"
 
 
 def tracked_files(root: Path) -> set[str]:
-    out = subprocess.run(
-        ["git", "ls-files"], cwd=root, capture_output=True, text=True, check=True
-    ).stdout
+    out = subprocess.run(["git", "ls-files"], cwd=root, capture_output=True, text=True, check=True).stdout
     return set(out.splitlines())
 
 
@@ -47,9 +45,7 @@ def archive_errors(path: Path, tracked: set[str]) -> list[str]:
         errors = []
         for name in names:
             # uv_build writes folders too
-            if name.endswith("/") or (
-                name.startswith(f"{package}-") and ".dist-info/" in name
-            ):
+            if name.endswith("/") or (name.startswith(f"{package}-") and ".dist-info/" in name):
                 continue
             if package == "vpipe" and re.fullmatch(r"vpipe/_core\.[\w.-]+\.so", name):
                 continue

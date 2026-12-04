@@ -107,9 +107,7 @@ PIPELINE_TIMEOUT = 60.0
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     """The tests directly in tests/ run whole pipelines: they are integration tests,
     skipped when ffmpeg or the binaries are missing."""
-    missing = [
-        Path(b).name for b in (SOURCE, SINK, PROBE, VIEW, TEE) if not Path(b).exists()
-    ]
+    missing = [Path(b).name for b in (SOURCE, SINK, PROBE, VIEW, TEE) if not Path(b).exists()]
     for item in items:
         if item.path.parent != TESTS:
             continue
@@ -119,8 +117,7 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
         if missing:
             item.add_marker(
                 pytest.mark.skip(
-                    reason=f"{', '.join(missing)} not built in {BIN_DIR}: "
-                    "run `uv run invoke integration`"
+                    reason=f"{', '.join(missing)} not built in {BIN_DIR}: run `uv run invoke integration`"
                 )
             )
 
@@ -225,7 +222,8 @@ class Pipeline:
         stdout: int,
         env: dict[str, str],
     ) -> "subprocess.Popen[bytes]":
-        stderr = open(tmp_path / f"stderr_{len(self.procs)}.log", "w+b")
+        # Kept open: stderr() reads it back after the pipeline ends
+        stderr = open(tmp_path / f"stderr_{len(self.procs)}.log", "w+b")  # noqa: SIM115
         self.stderr_files.append(stderr)
         leader = self.procs[0].pid if self.procs else 0
         proc = subprocess.Popen(
@@ -235,7 +233,7 @@ class Pipeline:
             stderr=stderr,
             env=env,
             # The first process leads a new group, the others join it
-            preexec_fn=lambda: os.setpgid(0, leader),
+            process_group=leader,
         )
         self.procs.append(proc)
         return proc

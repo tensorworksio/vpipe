@@ -1,17 +1,39 @@
 import re
 import shutil
 from pathlib import Path
+from typing import Any
 
 import pytest
+from invoke.context import Context
+from invoke.runners import Result
 
 import tasks
-from tasks import release
+from tasks import dev, release
 from vpipe import VPIPE_VERSION
 
 
 def test_tasks_do_not_forward_stdin() -> None:
     # invoke crashes on Python 3.14 when it forwards a key press (see tasks/__init__.py)
     assert tasks.ns.configuration()["run"]["in_stream"] is False
+
+
+@pytest.mark.parametrize("integration", [True, False])
+def test_check_skips_the_integration_tests_when_told_to(
+    monkeypatch: pytest.MonkeyPatch, integration: bool
+) -> None:
+    commands: list[str] = []
+
+    class Recording(Context):
+        def run(self, command: str, **kwargs: Any) -> Result:
+            commands.append(command)
+            return Result()
+
+    # The real build would replace vpipe._core, which the tests are running
+    monkeypatch.setattr(dev, "build", lambda c: None)
+    dev.check(Recording(), integration=integration)
+    assert "ty check" in commands
+    assert 'pytest -m "not integration"' in commands
+    assert ("pytest -m integration -v" in commands) is integration
 
 
 # The files that hold the version, copied into tmp_path by the `repo` fixture
@@ -45,9 +67,7 @@ def repo(tmp_path: Path) -> Path:
 
 
 def _changelog(root: Path, version: str, protocol: str = VPIPE_VERSION) -> None:
-    (root / "CHANGELOG.md").write_text(
-        CHANGELOG.format(version=version, protocol=protocol, layout=1)
-    )
+    (root / "CHANGELOG.md").write_text(CHANGELOG.format(version=version, protocol=protocol, layout=1))
 
 
 def _lock(root: Path, version: str) -> None:
@@ -61,7 +81,7 @@ def _lock(root: Path, version: str) -> None:
             r'^(name = "(?:vpipe|libvpipe-shm)[^"]*"\nversion = ")[^"]*"',
             rf'\g<1>{written}"',
             text,
-            flags=re.M,
+            flags=re.MULTILINE,
         )
         (root / name).write_text(text)
 
@@ -84,9 +104,7 @@ def test_this_repository_has_one_version() -> None:
         ("1.0.0", "1.0.0", "vpipe>=1.0.0,<2"),
     ],
 )
-def test_versions_as_cargo_and_the_plugins_write_them(
-    version: str, cargo: str, required: str
-) -> None:
+def test_versions_as_cargo_and_the_plugins_write_them(version: str, cargo: str, required: str) -> None:
     assert release.cargo_version(version) == cargo
     assert release.requirement(version) == required
 
@@ -120,9 +138,7 @@ def test_bump_writes_nothing_when_a_plugin_has_no_vpipe_dependency(repo: Path) -
     ocr.write_text(re.sub(r'"vpipe>=[^"]*"', '"numpy"', ocr.read_text(), count=1))
     before = (repo / "Cargo.toml").read_text()
 
-    with pytest.raises(
-        release.ReleaseError, match="vpipe-ocr/pyproject.toml: no vpipe"
-    ):
+    with pytest.raises(release.ReleaseError, match="vpipe-ocr/pyproject.toml: no vpipe"):
         release.set_version(repo, "0.2.0")
     assert (repo / "Cargo.toml").read_text() == before
 
@@ -141,22 +157,13 @@ def test_release_check_finds_every_disagreement(repo: Path) -> None:
     release.set_version(repo, "0.2.0")
     _changelog(repo, "0.2.0", protocol="9.9")
     detect = repo / "plugins/vpipe-detect/pyproject.toml"
-    detect.write_text(
-        detect.read_text().replace('version = "0.2.0"', 'version = "0.1.0"')
-    )
+    detect.write_text(detect.read_text().replace('version = "0.2.0"', 'version = "0.1.0"'))
     track = repo / "plugins/vpipe-track/pyproject.toml"
-    track.write_text(
-        track.read_text().replace("vpipe>=0.2.0,<0.3", "vpipe>=0.1.0,<0.2")
-    )
+    track.write_text(track.read_text().replace("vpipe>=0.2.0,<0.3", "vpipe>=0.1.0,<0.2"))
 
     errors = release.release_errors(repo)
-    assert (
-        "plugins/vpipe-detect/pyproject.toml: version 0.1.0, expected 0.2.0" in errors
-    )
-    assert (
-        "plugins/vpipe-track/pyproject.toml: doesn't require vpipe>=0.2.0,<0.3"
-        in errors
-    )
+    assert "plugins/vpipe-detect/pyproject.toml: version 0.1.0, expected 0.2.0" in errors
+    assert "plugins/vpipe-track/pyproject.toml: doesn't require vpipe>=0.2.0,<0.3" in errors
     # Not locked yet
     assert "Cargo.lock: vpipe-cli isn't 0.2.0: run cargo update" in errors
     assert "uv.lock: vpipe-ocr isn't 0.2.0: run uv lock" in errors
@@ -172,6 +179,4 @@ def test_release_check_wants_a_dated_section(repo: Path) -> None:
     _lock(repo, "0.2.0")
     (repo / "CHANGELOG.md").write_text("# Changelog\n\n## [0.2.0]\n\nProtocol 1.1\n")
 
-    assert release.release_errors(repo) == [
-        "CHANGELOG.md: no section '## [0.2.0] - YYYY-MM-DD'"
-    ]
+    assert release.release_errors(repo) == ["CHANGELOG.md: no section '## [0.2.0] - YYYY-MM-DD'"]

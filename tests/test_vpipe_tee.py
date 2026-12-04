@@ -54,18 +54,14 @@ def test_each_branch_of_a_tee_gets_every_frame_and_releases_it(
     assert not shm_path(shm_name).exists()
 
 
-def test_a_branch_that_exits_stops_the_tee(
-    tmp_path: Path, shm_name: str, plugin: list[str]
-) -> None:
+def test_a_branch_that_exits_stops_the_tee(tmp_path: Path, shm_name: str, plugin: list[str]) -> None:
     fifo, branch = _fifo_branch(
         tmp_path,
         [plugin + ["--on-error", "raise"], [SINK]],
         env={"PLUGIN_CRASH_AFTER": "5"},
     )
     # A live input: the pipeline only stops because the branch does
-    src = source(
-        shm_name, "--lavfi", TESTSRC, "--pool-size", "4", "--drain-timeout", "0.5"
-    )
+    src = source(shm_name, "--lavfi", TESTSRC, "--pool-size", "4", "--drain-timeout", "0.5")
     _, codes, pipeline = run_pipeline(tmp_path, [src], [[TEE, str(fifo)], [SINK]])
     branch_codes = branch.wait()
 

@@ -71,9 +71,7 @@ class CropModel:
         self.model_path = model_path
         probe = OnnxRunner(model_path)
         if len(probe.graph_inputs) != 1:
-            raise ValueError(
-                f"{model_path}: expected one input, found {list(probe.graph_inputs)}"
-            )
+            raise ValueError(f"{model_path}: expected one input, found {list(probe.graph_inputs)}")
         ((self.input_name, spec),) = probe.graph_inputs.items()
         self.input = InputSpec.read(model_path, spec.shape, spec.dtype)
         if self.input.channels not in self.CHANNELS:
@@ -100,10 +98,7 @@ class CropModel:
         sizes = batch_sizes(self.input.batch, batch)
         self.batch = sizes[-1]
         self.batch_sizes = sizes
-        self._runners = {
-            size: probe if size == sizes[0] else OnnxRunner(model_path)
-            for size in sizes
-        }
+        self._runners = {size: probe if size == sizes[0] else OnnxRunner(model_path) for size in sizes}
         self._jits = {size: TinyJit(self._compiled(size)) for size in sizes}
         self.output_name: str | None = None
         # The shape of the output, known once the model has run (warmup)
@@ -154,10 +149,7 @@ class CropModel:
             ranked = [n for n, out in outputs.items() if out.ndim == self.OUTPUT_RANK]
             if not ranked:
                 shapes = {name: tuple(out.shape) for name, out in outputs.items()}
-                raise ValueError(
-                    f"{self.model_path}: expected an {self.OUTPUT} output, found "
-                    f"{shapes}"
-                )
+                raise ValueError(f"{self.model_path}: expected an {self.OUTPUT} output, found {shapes}")
             self.output_name = ranked[0]
         output = outputs[self.output_name]
         shape = tuple(int(n) for n in output.shape)
@@ -177,16 +169,12 @@ class CropModel:
             for _ in range(2):
                 self._run(black, np.zeros((size, 4)), size)
 
-    def _run(
-        self, frame: Frame, boxes: npt.NDArray[np.float64], size: int
-    ) -> npt.NDArray[np.float32]:
+    def _run(self, frame: Frame, boxes: npt.NDArray[np.float64], size: int) -> npt.NDArray[np.float32]:
         crops = crop_batch(frame, boxes, self.input.size, batch=size)
         rows: npt.NDArray[np.float32] = self._jits[size](crops).numpy()
         return rows[: len(boxes)]
 
-    def run(
-        self, frame: Frame, boxes: Sequence[Sequence[float]]
-    ) -> npt.NDArray[np.float32]:
+    def run(self, frame: Frame, boxes: Sequence[Sequence[float]]) -> npt.NDArray[np.float32]:
         """The output of the model for each box of the frame: one row per box,
         (N, ...), in the order of `boxes`. Each box is [x1, y1, x2, y2] in pixels
         of the frame, like a detection's `bbox`."""
@@ -198,11 +186,7 @@ class CropModel:
             chunks.append(self._run(frame, chunk, size))
         if chunks:
             return np.concatenate(chunks)
-        tail = (
-            self.output_shape[1:]
-            if self.output_shape is not None
-            else (0,) * (self.OUTPUT_RANK - 1)
-        )
+        tail = self.output_shape[1:] if self.output_shape is not None else (0,) * (self.OUTPUT_RANK - 1)
         return np.zeros((0, *tail), dtype=np.float32)
 
     def describe(self, details: str) -> str:

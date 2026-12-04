@@ -18,7 +18,7 @@ import itertools
 import threading
 import time
 from collections import deque
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 
 import numpy as np
@@ -195,7 +195,7 @@ class TrackPlugin(VPipePlugin):
         self._waiting: dict[str, deque[_Held]] = {}
         self._last_line: dict[str, float] = {}
         self._unknown: set[str] = set()
-        self._clock = time.monotonic
+        self._clock: Callable[[], float] = time.monotonic
         self._lock = threading.Lock()
         self._finished = False
 
@@ -224,15 +224,13 @@ class TrackPlugin(VPipePlugin):
             "--match-thresh",
             type=fraction,
             default=0.8,
-            help="highest cost (1 - IoU, weighted by score) of a match "
-            "(default: %(default)s)",
+            help="highest cost (1 - IoU, weighted by score) of a match (default: %(default)s)",
         )
         parser.add_argument(
             "--track-buffer",
             type=positive_int,
             default=30,
-            help="frames a lost object is remembered, to give it back its id "
-            "(default: %(default)s)",
+            help="frames a lost object is remembered, to give it back its id (default: %(default)s)",
         )
         parser.add_argument(
             "--attach",
@@ -245,8 +243,7 @@ class TrackPlugin(VPipePlugin):
         )
         floor = parser.add_argument_group(
             "floor mode",
-            "with --calibration: one track per object over all the sources, on the "
-            "floor, in meters",
+            "with --calibration: one track per object over all the sources, on the floor, in meters",
         )
         floor.add_argument(
             "--calibration",
@@ -296,22 +293,19 @@ class TrackPlugin(VPipePlugin):
             "--join",
             type=_non_negative,
             default=0.5,
-            help="seconds two tracks of a class must stay close to become one "
-            "(default: %(default)s)",
+            help="seconds two tracks of a class must stay close to become one (default: %(default)s)",
         )
         floor.add_argument(
             "--max-age",
             type=_non_negative,
             default=2.0,
-            help="seconds a track lasts where a camera should detect it but doesn't "
-            "(default: %(default)s)",
+            help="seconds a track lasts where a camera should detect it but doesn't (default: %(default)s)",
         )
         floor.add_argument(
             "--blind-age",
             type=_non_negative,
             default=30.0,
-            help="seconds a track lasts where no camera detects objects "
-            "(default: %(default)s)",
+            help="seconds a track lasts where no camera detects objects (default: %(default)s)",
         )
         floor.add_argument(
             "--accel",
@@ -350,8 +344,7 @@ class TrackPlugin(VPipePlugin):
             "--reid-age",
             type=_non_negative,
             default=60.0,
-            help="with --reid: seconds an ended track can be found again by its "
-            "look (default: %(default)s)",
+            help="with --reid: seconds an ended track can be found again by its look (default: %(default)s)",
         )
         floor.add_argument(
             "--time",
@@ -407,10 +400,7 @@ class TrackPlugin(VPipePlugin):
         restarted with the same name)."""
         tracker = self._trackers.get(shm_name)
         if tracker is not None and tracker.frame is not None and frame <= tracker.frame:
-            self._log(
-                f"{shm_name}: frame {frame} after frame {tracker.frame}, "
-                "its tracks start over"
-            )
+            self._log(f"{shm_name}: frame {frame} after frame {tracker.frame}, its tracks start over")
             tracker = None
         if tracker is None:
             tracker = self._trackers[shm_name] = ByteTracker(
@@ -451,9 +441,7 @@ class TrackPlugin(VPipePlugin):
         scores = np.array([d["score"] for d in detections], dtype=np.float64)
 
         number = self._frame_number(meta, shm_name)
-        track_ids = self._tracker(shm_name, number).update(
-            boxes.reshape(-1, 4), scores, number
-        )
+        track_ids = self._tracker(shm_name, number).update(boxes.reshape(-1, 4), scores, number)
         for detection, track_id in zip(detections, track_ids):
             if track_id is None:
                 # A track_id from an earlier tracker would be wrong now
@@ -465,9 +453,7 @@ class TrackPlugin(VPipePlugin):
 
     # The floor mode -----------------------------------------------------------
 
-    def _hold(
-        self, meta: Meta, shm_name: str, detections: list[Detection]
-    ) -> list[Meta]:
+    def _hold(self, meta: Meta, shm_name: str, detections: list[Detection]) -> list[Meta]:
         """Holds the line until every source that is still sending has a frame
         waiting, then tracks the waiting frames in the order of their times, and
         writes them with `emit`: the thread that checks the lines held writes
@@ -515,9 +501,7 @@ class TrackPlugin(VPipePlugin):
         queue = min((q for q in self._waiting.values() if q), key=lambda q: q[0].time)
         held = queue.popleft()
         assert self.floor is not None
-        self.floor.update(
-            held.time, held.camera, _frame_size(held.meta["memory"]), held.detections
-        )
+        self.floor.update(held.time, held.camera, _frame_size(held.meta["memory"]), held.detections)
         attach(held.detections, self.attach)
         return held.meta
 
@@ -533,9 +517,7 @@ class TrackPlugin(VPipePlugin):
 
     def run(self) -> None:
         if self.floor is not None:
-            threading.Thread(
-                target=self._check_held_lines, name="vpipe-track-floor", daemon=True
-            ).start()
+            threading.Thread(target=self._check_held_lines, name="vpipe-track-floor", daemon=True).start()
         super().run()
 
     def finish(self) -> None:
@@ -549,11 +531,7 @@ class TrackPlugin(VPipePlugin):
 def _frame_size(memory: dict[str, object]) -> tuple[int, int]:
     """The (width, height) of a line's frame."""
     shape = memory.get("shape")
-    if (
-        not isinstance(shape, list)
-        or len(shape) != 3
-        or not all(isinstance(n, int) and n > 0 for n in shape)
-    ):
+    if not isinstance(shape, list) or len(shape) != 3 or not all(isinstance(n, int) and n > 0 for n in shape):
         raise ProtocolError("memory.shape is missing or not [height, width, channels]")
     return shape[1], shape[0]
 

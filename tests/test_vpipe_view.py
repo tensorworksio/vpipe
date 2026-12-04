@@ -18,9 +18,7 @@ from conftest import (
 from helpers import tiny_detector_onnx
 
 
-def test_vpipe_view_records_the_detections_drawn_on_the_frames(
-    tmp_path: Path, shm_name: str
-) -> None:
+def test_vpipe_view_records_the_detections_drawn_on_the_frames(tmp_path: Path, shm_name: str) -> None:
     model = tiny_detector_onnx(tmp_path / "tiny.onnx")
     video = tmp_path / "view.mkv"
     src = source(shm_name, "--lavfi", GRAY_RAMP, "--frames", "30", "--pool-size", "4")
@@ -54,9 +52,7 @@ def test_vpipe_view_records_the_detections_drawn_on_the_frames(
     assert not (box_color == frames[0, 45, 0]).all()
 
 
-def test_a_recording_with_skipped_frames_keeps_the_timing_of_its_input(
-    tmp_path: Path, shm_name: str
-) -> None:
+def test_a_recording_with_skipped_frames_keeps_the_timing_of_its_input(tmp_path: Path, shm_name: str) -> None:
     # A still scene: one new image per second, which mpdecimate keeps once
     still = "testsrc2=size=64x48:rate=1:duration=4,fps=25"
     video = tmp_path / "still.mkv"
@@ -70,8 +66,7 @@ def test_a_recording_with_skipped_frames_keeps_the_timing_of_its_input(
 
     # Each frame at its time in the input, instead of 1/25 s after the previous one
     times = subprocess.run(
-        ["ffprobe", "-v", "error", "-show_entries", "frame=pts_time"]
-        + ["-of", "csv=p=0", str(video)],
+        ["ffprobe", "-v", "error", "-show_entries", "frame=pts_time"] + ["-of", "csv=p=0", str(video)],
         check=True,
         capture_output=True,
         text=True,

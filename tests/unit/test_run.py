@@ -160,6 +160,7 @@ def test_a_closed_stdout_exits_without_a_traceback(arena: Arena) -> None:
             stdout=write_end,
             stderr=subprocess.PIPE,
             timeout=30,
+            check=False,
         )
     finally:
         os.close(write_end)
@@ -188,6 +189,7 @@ def test_the_watch_stops_when_run_closes_the_pipe(arena: Arena) -> None:
         input=line,
         capture_output=True,
         timeout=30,
+        check=False,
     )
 
     assert result.returncode == 0, result.stderr.decode()

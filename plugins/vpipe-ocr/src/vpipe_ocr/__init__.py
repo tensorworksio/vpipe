@@ -105,10 +105,7 @@ class OcrPlugin(VPipePlugin):
         with warming_up():
             self.model.warmup()
         details = f"{self.model.positions} positions of {len(alphabet)} characters"
-        self._log(
-            f"{model_path}: {self.model.describe(details)}, "
-            f"ready in {time.monotonic() - start:.1f}s"
-        )
+        self._log(f"{model_path}: {self.model.describe(details)}, ready in {time.monotonic() - start:.1f}s")
 
     @classmethod
     def add_arguments(cls, parser: argparse.ArgumentParser) -> None:
@@ -116,8 +113,7 @@ class OcrPlugin(VPipePlugin):
             "--onnx",
             required=True,
             type=model_arg,
-            help="text recognition model (.onnx): a path, or a file name in "
-            f"{models_dir()}",
+            help=f"text recognition model (.onnx): a path, or a file name in {models_dir()}",
         )
         parser.add_argument(
             "--alphabet",
@@ -139,8 +135,7 @@ class OcrPlugin(VPipePlugin):
         parser.add_argument(
             "--ctc",
             action="store_true",
-            help="a CTC model: a character repeated on the next positions is read "
-            "once",
+            help="a CTC model: a character repeated on the next positions is read once",
         )
         parser.add_argument(
             "--min-width",

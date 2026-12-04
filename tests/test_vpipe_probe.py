@@ -8,9 +8,7 @@ from vpipe import shm_path
 from conftest import PROBE, SINK, TESTSRC, probe_summary, run_pipeline, source
 
 
-def test_probes_show_where_frames_wait(
-    tmp_path: Path, shm_name: str, plugin: list[str]
-) -> None:
+def test_probes_show_where_frames_wait(tmp_path: Path, shm_name: str, plugin: list[str]) -> None:
     # A camera at 25 fps and a plugin that only manages 10 fps
     camera = ["--lavfi", TESTSRC, "--realtime", "--frames", "40"]
     src = source(shm_name, *camera, "--pool-size", "4", "--leaky", "upstream")
@@ -37,5 +35,5 @@ def test_probes_show_where_frames_wait(
     # Frames wait in front of the slow plugin (up to 4 of them at 10 fps), not
     # between the source and the first vpipe-probe
     assert float(at_src.group(3)) < 50 < float(at_det.group(3))
-    assert re.search(r"fps \| latency p50 .* \| pool \d/4$", pipeline.stderr(3), re.M)
+    assert re.search(r"fps \| latency p50 .* \| pool \d/4$", pipeline.stderr(3), re.MULTILINE)
     assert not shm_path(shm_name).exists()

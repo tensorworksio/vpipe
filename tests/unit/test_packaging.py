@@ -139,8 +139,6 @@ def test_a_plugin_s_wheel_and_sdist_hold_its_tracked_files(tmp_path: Path) -> No
             "vpipe_track-0.1.0/.env",
         ],
     )
-    assert package.archive_errors(sdist, TRACKED) == [
-        "vpipe_track-0.1.0.tar.gz: .env isn't a tracked file"
-    ]
+    assert package.archive_errors(sdist, TRACKED) == ["vpipe_track-0.1.0.tar.gz: .env isn't a tracked file"]
     sdist = _sdist(tmp_path / "vpipe-0.1.0.tar.gz", ["vpipe-0.1.0/Cargo.toml"])
     assert package.archive_errors(sdist, TRACKED) == []

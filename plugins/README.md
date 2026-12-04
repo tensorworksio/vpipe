@@ -121,7 +121,7 @@ from . import BrightnessPlugin
 BrightnessPlugin.main()
 ```
 
-`Frame` and `Meta` are exported by `vpipe` for type annotations, and the package ships a `py.typed` marker, so `mypy --strict` checks your plugin against the SDK.
+`Frame` and `Meta` are exported by `vpipe` for type annotations, and the package ships a `py.typed` marker, so a type checker (ty, mypy) checks your plugin against the SDK.
 
 ### 3. Run it
 
