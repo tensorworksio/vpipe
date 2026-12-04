@@ -29,8 +29,9 @@ def decode(
     dropped. The score is the mean probability of the characters kept, or 0 for an
     empty text.
     """
-    best = probs.argmax(axis=-1)
-    confidence = probs.max(axis=-1)
+    # (N, T): each row is an array of T positions
+    best: np.ndarray[tuple[int, int], np.dtype[np.intp]] = probs.argmax(axis=-1)
+    confidence: np.ndarray[tuple[int, int], np.dtype[np.float32]] = probs.max(axis=-1)
     texts: list[tuple[str, float]] = []
     for indices, scores in zip(best, confidence):
         keep = np.ones(len(indices), dtype=bool)

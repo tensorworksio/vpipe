@@ -39,9 +39,7 @@ def test_valid_detections_are_accepted(detection: dict[str, Any]) -> None:
     assert check_detection(detection) is detection
 
 
-@pytest.mark.parametrize(
-    "case", DETECTIONS["invalid"], ids=lambda case: str(case["detection"])
-)
+@pytest.mark.parametrize("case", DETECTIONS["invalid"], ids=lambda case: str(case["detection"]))
 def test_invalid_detections_are_rejected_with_the_rust_message(
     case: dict[str, Any],
 ) -> None:

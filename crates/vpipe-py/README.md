@@ -13,7 +13,7 @@ flowchart LR
     RS["crates/vpipe-py/src/lib.rs<br/>#[pymodule] fn _core"] -->|"uv run invoke build"| SO["_core.abi3.so<br/>(cdylib)"]
     SO -->|"installed into"| PKG["python/vpipe/"]
     PKG -->|"from ._core import PyShmArena"| PYCODE["vpipe/__init__.py<br/>vpipe/plugin.py"]
-    PYI["python/vpipe/_core.pyi<br/>(type stub)"] -.->|"types for mypy / IDE"| PYCODE
+    PYI["python/vpipe/_core.pyi<br/>(type stub)"] -.->|"types for ty / IDE"| PYCODE
 ```
 
 The wiring comes from three settings:
@@ -27,7 +27,7 @@ The wiring comes from three settings:
 
 `uv run invoke build` removes the modules of older builds first (`_core.cpython-314-*.so`): Python would load one of those before `_core.abi3.so`.
 
-Because the `.so` can't be introspected by type checkers, **`python/vpipe/_core.pyi`** describes its interface for `mypy`, Pylance and autocompletion. Keep it in sync with `lib.rs`.
+Because the `.so` can't be introspected by type checkers, **`python/vpipe/_core.pyi`** describes its interface for `ty`, Pylance and autocompletion. Keep it in sync with `lib.rs`.
 
 ---
 
@@ -103,5 +103,5 @@ A `slot_id` outside the arena raises `IndexError`, and a negative one raises `Ov
 3. Rebuild and check:
 
 ```bash
-uv run invoke build typecheck    # maturin develop --release, cargo build, then mypy
+uv run invoke build typecheck    # maturin develop --release, cargo build, then ty
 ```

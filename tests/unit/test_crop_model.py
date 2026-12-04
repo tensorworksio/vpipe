@@ -2,6 +2,7 @@
 
 import math
 from pathlib import Path
+from typing import ClassVar
 
 import numpy as np
 import pytest
@@ -36,7 +37,7 @@ def _ready[M: CropModel](model: M) -> M:
 
 @pytest.mark.parametrize("device", DEVICES)
 def test_each_box_gets_the_row_of_its_own_pixels(tmp_path: Path, device: str) -> None:
-    with Context(DEV=device):  # type: ignore[no-untyped-call]
+    with Context(DEV=device):
         model = _ready(CropModel(tiny_classifier_onnx(tmp_path / "m.onnx")))
         # Enough calls for TinyJit to capture then replay: every call reads its
         # own boxes
@@ -111,7 +112,7 @@ def test_a_gray_input_gets_the_luma_of_the_crops(tmp_path: Path, dtype: str) -> 
 
 def test_the_hooks_check_and_finish_the_output(tmp_path: Path) -> None:
     class Doubled(CropModel):
-        shapes: list[tuple[int, ...]] = []
+        shapes: ClassVar[list[tuple[int, ...]]] = []
 
         def check_output(self, shape: tuple[int, ...]) -> None:
             self.shapes.append(shape)

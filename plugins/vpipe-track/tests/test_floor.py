@@ -101,9 +101,7 @@ def test_a_homography_places_points_on_the_floor_only(tmp_path: Path) -> None:
     assert pinhole.k is not None and pinhole.rotation is not None
     assert pinhole.translation is not None
     # From the floor (x, y, 1) to the image: K [r1 r2 t]
-    homography = pinhole.k @ np.column_stack(
-        [pinhole.rotation[:, :2], pinhole.translation]
-    )
+    homography = pinhole.k @ np.column_stack([pinhole.rotation[:, :2], pinhole.translation])
     floor_only = sensor("CamA", homography=homography.tolist())
     del floor_only["intrinsicMatrix"], floor_only["extrinsicMatrix"]
     camera = load_calibration(write(tmp_path / "h.json", floor_only))["CamA"]
@@ -121,9 +119,7 @@ def test_a_camera_sees_its_frame_but_its_margin_and_its_areas(tmp_path: Path) ->
     area = [{"x": -1, "y": -3}, {"x": 1, "y": -3}, {"x": 1, "y": 3}, {"x": -1, "y": 3}]
     plain, limited = (
         load_calibration(write(tmp_path / f"{n}.json", s))["CamA"]
-        for n, s in enumerate(
-            [sensor("CamA"), sensor("CamA", rois=[{"roiCoordinates": area}])]
-        )
+        for n, s in enumerate([sensor("CamA"), sensor("CamA", rois=[{"roiCoordinates": area}])])
     )
 
     def sees(camera: Camera, x: float, margin: float = 0.05) -> bool:
@@ -148,9 +144,7 @@ def test_a_camera_sees_its_frame_but_its_margin_and_its_areas(tmp_path: Path) ->
         ),
     ],
 )
-def test_a_bad_calibration_is_rejected(
-    tmp_path: Path, data: dict[str, Any], error: str
-) -> None:
+def test_a_bad_calibration_is_rejected(tmp_path: Path, data: dict[str, Any], error: str) -> None:
     path = tmp_path / "bad.json"
     path.write_text(json.dumps(data))
     with pytest.raises(ValueError, match=error):
@@ -285,9 +279,7 @@ def test_a_homography_camera_places_the_bottom_of_the_box(tmp_path: Path) -> Non
     pinhole = load_calibration(write(tmp_path / "pinhole.json"))["CamA"]
     assert pinhole.k is not None and pinhole.rotation is not None
     assert pinhole.translation is not None
-    homography = pinhole.k @ np.column_stack(
-        [pinhole.rotation[:, :2], pinhole.translation]
-    )
+    homography = pinhole.k @ np.column_stack([pinhole.rotation[:, :2], pinhole.translation])
     floor_only = sensor("CamA", homography=homography.tolist())
     del floor_only["intrinsicMatrix"], floor_only["extrinsicMatrix"]
     cameras = load_calibration(write(tmp_path / "h.json", floor_only))
@@ -388,12 +380,8 @@ def test_a_track_learns_its_appearance_from_whole_boxes(
     assert track.appearance == pytest.approx(expected)
 
 
-@pytest.mark.parametrize(
-    "reid", [None, [], [0.0, 0.0, 0.0], [1.0, "a"], [[1.0], [0.0]], {"x": 1.0}]
-)
-def test_a_missing_or_bad_embedding_is_ignored(
-    cameras: dict[str, Camera], reid: Any
-) -> None:
+@pytest.mark.parametrize("reid", [None, [], [0.0, 0.0, 0.0], [1.0, "a"], [[1.0], [0.0]], {"x": 1.0}])
+def test_a_missing_or_bad_embedding_is_ignored(cameras: dict[str, Camera], reid: Any) -> None:
     a = cameras["CamA"]
     tracker = floor_tracker(cameras, reid="reid")
     det = person(a, 0.0)
@@ -447,10 +435,7 @@ def test_a_new_track_that_looks_like_an_ended_one_takes_back_its_id(
     ended_red_track(tracker, camera)
 
     # Back 4 m further, with someone in blue
-    frames = [
-        [looking(person(camera, 4.0), "red"), looking(person(camera, -4.0), "blue")]
-        for _ in range(3)
-    ]
+    frames = [[looking(person(camera, 4.0), "red"), looking(person(camera, -4.0), "blue")] for _ in range(3)]
     for n, frame in enumerate(frames):
         tracker.update(6.0 + 0.2 * n, camera, SIZE, frame)
 
@@ -473,9 +458,7 @@ def test_an_ended_track_is_forgotten_after_reid_age(
 # --- The plugin -------------------------------------------------------------------
 
 
-def frame_line(
-    arena: str, time_s: float, detections: list[Detection], size: tuple[int, int] = SIZE
-) -> Meta:
+def frame_line(arena: str, time_s: float, detections: list[Detection], size: tuple[int, int] = SIZE) -> Meta:
     return {
         "frame_id": round(time_s * 5),
         "pts_ns": round(time_s * 1e9),
@@ -508,11 +491,9 @@ def written() -> list[Meta]:
 @pytest.fixture
 def plugin(tmp_path: Path, clock: Clock, written: list[Meta]) -> TrackPlugin:
     path = write(tmp_path / "calibration.json")
-    plugin = TrackPlugin.from_argv(
-        ["--calibration", path, "--height", "person=1.8", "--sigma", "person=0.3"]
-    )
+    plugin = TrackPlugin.from_argv(["--calibration", path, "--height", "person=1.8", "--sigma", "person=0.3"])
     plugin._clock = clock
-    plugin.emit = written.append  # type: ignore[method-assign, assignment]
+    plugin.emit = lambda meta: written.append(meta)
     return plugin
 
 
@@ -583,9 +564,7 @@ def test_a_source_that_stops_doesn_t_hold_the_others_back(
 def test_a_source_without_a_camera_passes_untracked(
     plugin: TrackPlugin, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    detections: list[Detection] = [
-        {"class": "person", "score": 0.9, "bbox": [0, 0, 9, 9]}
-    ]
+    detections: list[Detection] = [{"class": "person", "score": 0.9, "bbox": [0, 0, 9, 9]}]
     for n in range(2):
         meta = frame_line("/CamC", 0.2 * n, list(detections))
         assert _out(plugin, meta) == [meta]
@@ -624,7 +603,7 @@ def test_the_time_of_live_cameras_is_when_their_frames_were_read(
     )
     meta = frame_line("/CamA", 0.0, [person(plugin.cameras["CamA"], 0)])
     meta["timestamp_ns"] = 1_700_000_000_000_000_000
-    plugin.emit = lambda meta: None  # type: ignore[method-assign]
+    plugin.emit = lambda meta: None
 
     _out(plugin, meta)
 
@@ -661,9 +640,7 @@ def test_the_floor_options_go_together(
         (["--reid-thresh", "2"], "is not a similarity in [-1, 1]"),
     ],
 )
-def test_floor_options_are_checked(
-    argv: list[str], error: str, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_floor_options_are_checked(argv: list[str], error: str, capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit):
         TrackPlugin.from_argv(argv)
     assert error in capsys.readouterr().err

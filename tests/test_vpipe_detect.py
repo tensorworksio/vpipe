@@ -27,20 +27,14 @@ def test_detections_flow_from_source_to_sink(tmp_path: Path, shm_name: str) -> N
             {"id": "det_0", "class": "car", "score": 0.4, "bbox": [16, 8, 48, 40]},
         ]
         assert line["memory"]["shape"] == [48, 64, 3]
-    assert "32x32 input, 1x3x6 output (final detections), 2 class names" in (
-        pipeline.stderr(1)
-    )
+    assert "32x32 input, 1x3x6 output (final detections), 2 class names" in (pipeline.stderr(1))
     assert not shm_path(shm_name).exists()
 
 
-def test_a_raw_head_goes_through_nms_in_a_pipeline(
-    tmp_path: Path, shm_name: str
-) -> None:
+def test_a_raw_head_goes_through_nms_in_a_pipeline(tmp_path: Path, shm_name: str) -> None:
     model = tiny_raw_detector_onnx(tmp_path / "raw.onnx")
     src = source(shm_name, "--lavfi", GRAY_RAMP, "--frames", "20", "--pool-size", "4")
-    lines, codes, pipeline = run_pipeline(
-        tmp_path, [src], [[DETECT, "--onnx", model], [SINK]]
-    )
+    lines, codes, pipeline = run_pipeline(tmp_path, [src], [[DETECT, "--onnx", model], [SINK]])
 
     assert codes == [0, 0, 0], [pipeline.stderr(i) for i in range(3)]
     assert len(lines) == 20
@@ -55,18 +49,11 @@ def test_a_raw_head_goes_through_nms_in_a_pipeline(
     assert not shm_path(shm_name).exists()
 
 
-def test_a_variable_batch_runs_a_frame_of_each_source_at_once(
-    tmp_path: Path, shm_name: str
-) -> None:
+def test_a_variable_batch_runs_a_frame_of_each_source_at_once(tmp_path: Path, shm_name: str) -> None:
     model = tiny_detector_onnx(tmp_path / "batch.onnx", input_shape=["n", 3, 32, 32])
     names = [shm_name, f"{shm_name}_b"]
-    sources = [
-        source(name, "--lavfi", GRAY_RAMP, "--frames", "80", "--pool-size", "4")
-        for name in names
-    ]
-    lines, codes, pipeline = run_pipeline(
-        tmp_path, sources, [[DETECT, "--onnx", model], [SINK]]
-    )
+    sources = [source(name, "--lavfi", GRAY_RAMP, "--frames", "80", "--pool-size", "4") for name in names]
+    lines, codes, pipeline = run_pipeline(tmp_path, sources, [[DETECT, "--onnx", model], [SINK]])
 
     assert codes == [0, 0, 0, 0], [pipeline.stderr(i) for i in range(4)]
     for name in names:

@@ -23,7 +23,6 @@ from .protocol import Detection, ProtocolError, check_detection
 __version__ = _metadata.version("vpipe")
 
 __all__ = [
-    "__version__",
     "NO_FRAME",
     "VPIPE_VERSION",
     "Detection",
@@ -33,6 +32,7 @@ __all__ = [
     "PyShmArena",
     "StaleFrameError",
     "VPipePlugin",
+    "__version__",
     "check_detection",
     "class_names",
     "find_model",

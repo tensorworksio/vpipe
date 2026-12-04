@@ -18,9 +18,7 @@ from conftest import (
 )
 
 
-def test_frames_flow_from_source_to_sink(
-    tmp_path: Path, shm_name: str, plugin: list[str]
-) -> None:
+def test_frames_flow_from_source_to_sink(tmp_path: Path, shm_name: str, plugin: list[str]) -> None:
     src = source(shm_name, "--lavfi", GRAY_RAMP, "--frames", "50", "--pool-size", "4")
     lines, codes, pipeline = run_pipeline(tmp_path, [src], [plugin, [SINK]])
 
@@ -37,15 +35,11 @@ def test_frames_flow_from_source_to_sink(
     assert not shm_path(shm_name).exists(), "the source must remove its arena"
 
 
-def test_two_sources_share_one_plugin(
-    tmp_path: Path, shm_name: str, plugin: list[str]
-) -> None:
+def test_two_sources_share_one_plugin(tmp_path: Path, shm_name: str, plugin: list[str]) -> None:
     second = shm_name + "_cam2"
     try:
         sources = [
-            source(
-                shm_name, "--lavfi", GRAY_RAMP, "--frames", "20", "--pool-size", "3"
-            ),
+            source(shm_name, "--lavfi", GRAY_RAMP, "--frames", "20", "--pool-size", "3"),
             source(second, "--lavfi", TESTSRC, "--frames", "20", "--pool-size", "3"),
         ]
         lines, codes, _ = run_pipeline(tmp_path, sources, [plugin, [SINK]])
@@ -90,9 +84,7 @@ def test_leaky_downstream_keeps_a_slow_plugin_on_fresh_frames(
     (tmp_path / "upstream").mkdir()
     (tmp_path / "downstream").mkdir()
     _, queued, _ = _latency_behind_a_slow_plugin(tmp_path, shm_name, plugin, "upstream")
-    at_src, fresh, plugin_stderr = _latency_behind_a_slow_plugin(
-        tmp_path, shm_name, plugin, "downstream"
-    )
+    at_src, fresh, plugin_stderr = _latency_behind_a_slow_plugin(tmp_path, shm_name, plugin, "downstream")
 
     # Upstream: each frame waits for the whole pool in front of the plugin (8
     # frames at 10 fps). Downstream: at most for the frame being processed
@@ -105,12 +97,8 @@ def test_leaky_downstream_keeps_a_slow_plugin_on_fresh_frames(
     assert "frame(s) skipped for newer ones (leaky downstream)" in plugin_stderr
 
 
-def test_a_crashing_plugin_does_not_leak_the_arena(
-    tmp_path: Path, shm_name: str, plugin: list[str]
-) -> None:
-    src = source(
-        shm_name, "--lavfi", TESTSRC, "--pool-size", "4", "--drain-timeout", "0.5"
-    )
+def test_a_crashing_plugin_does_not_leak_the_arena(tmp_path: Path, shm_name: str, plugin: list[str]) -> None:
+    src = source(shm_name, "--lavfi", TESTSRC, "--pool-size", "4", "--drain-timeout", "0.5")
     lines, codes, pipeline = run_pipeline(
         tmp_path,
         [src],
@@ -131,9 +119,7 @@ def test_failing_frames_flow_to_the_sink_with_their_error(
     tmp_path: Path, shm_name: str, plugin: list[str]
 ) -> None:
     src = source(shm_name, "--lavfi", TESTSRC, "--frames", "20", "--pool-size", "4")
-    lines, codes, pipeline = run_pipeline(
-        tmp_path, [src], [plugin, [SINK]], env={"PLUGIN_CRASH_AFTER": "5"}
-    )
+    lines, codes, pipeline = run_pipeline(tmp_path, [src], [plugin, [SINK]], env={"PLUGIN_CRASH_AFTER": "5"})
 
     # The plugin kept going and reports the failures, the sink released every slot
     assert codes == [0, 1, 0], [pipeline.stderr(i) for i in range(3)]
@@ -141,9 +127,7 @@ def test_failing_frames_flow_to_the_sink_with_their_error(
     assert all("plugin" in line and "errors" not in line for line in lines[:5])
     for line in lines[5:]:
         assert "plugin" not in line
-        assert line["errors"] == [
-            {"stage": "TestPlugin", "error": "RuntimeError: plugin crashed on purpose"}
-        ]
+        assert line["errors"] == [{"stage": "TestPlugin", "error": "RuntimeError: plugin crashed on purpose"}]
     assert "15 line(s) failed" in pipeline.stderr(1)
     assert "20 frame(s), 0 dropped" in pipeline.stderr(0)
     assert not shm_path(shm_name).exists()
@@ -172,15 +156,11 @@ EarlyRelease.main()
 """
 
 
-def test_a_slot_released_too_early_is_caught_and_never_released_twice(
-    tmp_path: Path, shm_name: str
-) -> None:
+def test_a_slot_released_too_early_is_caught_and_never_released_twice(tmp_path: Path, shm_name: str) -> None:
     script = tmp_path / "early_release.py"
     script.write_text(EARLY_RELEASE)
     src = source(shm_name, "--lavfi", GRAY_RAMP, "--frames", "20", "--pool-size", "2")
-    lines, codes, pipeline = run_pipeline(
-        tmp_path, [src], [[sys.executable, str(script)], [SINK]]
-    )
+    lines, codes, pipeline = run_pipeline(tmp_path, [src], [[sys.executable, str(script)], [SINK]])
 
     # The plugin saw the refill once it had read the frame, and the sink refused the
     # line: releasing its slot would have taken the reference of the frame that

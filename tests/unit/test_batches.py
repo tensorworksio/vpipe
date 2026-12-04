@@ -48,23 +48,18 @@ def arenas(shm_name: str) -> Iterator[list[Arena]]:
     """Three arenas, named ..._a, ..._b and ..._c: one per source."""
     names = [f"{shm_name}_{suffix}" for suffix in "abc"]
     try:
-        yield [
-            Arena(name, PyShmArena.create(name, NUM_SLOTS, FRAME_BYTES))
-            for name in names
-        ]
+        yield [Arena(name, PyShmArena.create(name, NUM_SLOTS, FRAME_BYTES)) for name in names]
     finally:
         for name in names:
             shm_path(name).unlink(missing_ok=True)
 
 
-def _line(arena: Arena, frame_id: int, **fields: object) -> dict[str, object]:
+def _line(arena: Arena, frame_id: int, **fields: object) -> Meta:
     slot = acquire(arena, 10 * frame_id + "abc".index(arena.name[-1]), frame_id)
     return {"frame_id": frame_id, "memory": arena.memory(slot), **fields}
 
 
-def _run(
-    first: dict[str, object], backlog: list[dict[str, object]]
-) -> tuple[list[dict[str, object]], list[str], str]:
+def _run(first: Meta, backlog: list[Meta]) -> tuple[list[Meta], list[str], str]:
     """Runs the plugin on `first`, writes `backlog` while it processes it, and
     returns the lines out, the batches it got, and its stderr."""
     proc = subprocess.Popen(
@@ -96,7 +91,7 @@ def test_a_batch_takes_one_waiting_frame_of_each_source(arenas: list[Arena]) -> 
     assert status.startswith("0\n"), status
     # c:1 passes a:2, which waits behind a:1. Each source keeps its order
     assert batches == ["a:1 b:1 c:1", "a:2 b:2"]
-    ids = [(line["memory"]["shm_name"][-1], line["frame_id"]) for line in out]  # type: ignore[index]
+    ids = [(line["memory"]["shm_name"][-1], line["frame_id"]) for line in out]
     assert ids == [("a", 0), ("a", 1), ("b", 1), ("c", 1), ("a", 2), ("b", 2)]
     # Each frame is its own, and the sources were all read before the batch
     assert [line["pixel"] for line in out] == [0, 10, 11, 12, 20, 21]
@@ -112,7 +107,7 @@ def test_a_frame_returned_as_none_is_dropped_and_released(arenas: list[Arena]) -
 
     assert status.startswith("0\n"), status
     assert [line["frame_id"] for line in out] == [0, 1]
-    slot = dropped["memory"]["slot_id"]  # type: ignore[index]
+    slot = dropped["memory"]["slot_id"]
     assert b.arena.ref_count(slot) == 0
 
 
@@ -148,7 +143,7 @@ def test_a_bad_line_fails_alone_and_the_others_make_a_batch(
     assert status.startswith("1\n"), status
     assert batches == ["a:1"]
     assert out[1]["frame_id"] == 1 and "pixel" in out[1]
-    assert out[2]["errors"][0]["error"].startswith("ProtocolError")  # type: ignore[index]
+    assert out[2]["errors"][0]["error"].startswith("ProtocolError")
 
 
 def test_by_default_process_frames_calls_process_frame() -> None:
@@ -165,9 +160,7 @@ def test_a_plugin_cant_batch_frames_and_read_only_the_json() -> None:
     with pytest.raises(TypeError, match="overrides both process_frame"):
 
         class Plugin(VPipePlugin):
-            def process_frames(
-                self, frames: list[Frame], metas: list[Meta]
-            ) -> list[Meta | None]:
+            def process_frames(self, frames: list[Frame], metas: list[Meta]) -> list[Meta | None]:
                 return list(metas)
 
             def process_meta(self, meta: Meta) -> Meta:
@@ -175,9 +168,7 @@ def test_a_plugin_cant_batch_frames_and_read_only_the_json() -> None:
 
 
 def _waiting(*arenas: str | None) -> "deque[vpipe.plugin._Waiting]":
-    return deque(
-        vpipe.plugin._Waiting(n, b"{}", arena, None) for n, arena in enumerate(arenas)
-    )
+    return deque(vpipe.plugin._Waiting(n, b"{}", arena, None) for n, arena in enumerate(arenas))
 
 
 def test_one_per_arena_takes_the_first_line_of_each_source() -> None:

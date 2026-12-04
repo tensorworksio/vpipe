@@ -46,9 +46,9 @@ Issues = "https://github.com/tensorworksio/vpipe/issues"
 dev = [
     "maturin>=1.9,<2.0",
     "pytest>=8.0",
-    "black>=24.0",
-    "isort>=5.13",
-    "mypy>=1.11",
+    "ruff>=0.17.6",
+    "ty>=1.1.0",
+    "pre-commit>=4.7.0",
     "invoke>=3.0.3",
     "shellcheck-py>=0.11.0.1",
     "onnx>=1.23.2",
@@ -76,14 +76,28 @@ manifest-path = "crates/vpipe-py/Cargo.toml"
 python-source = "python"
 module-name = "vpipe._core"
 
-[tool.black]
-line-length = 88
-target-version = ["py312", "py313", "py314"]
+# ruff format is black's style; ruff check runs its default rules, isort's black
+# profile (I) and the annotations that mypy --strict required (ANN)
+[tool.ruff]
+line-length = 110
+target-version = "py312"
 
-[tool.isort]
-profile = "black"
-line_length = 88
-known_first_party = [
+[tool.ruff.format]
+# The READMEs' code blocks align their comments, which black never formatted
+exclude = ["*.md"]
+
+[tool.ruff.lint]
+extend-select = ["I", "ANN"]
+ignore = [
+    # Any stays allowed where it is written out, as under mypy --strict
+    "ANN401",
+    # A malformed input file (a model, a calibration) raises ValueError, whatever
+    # is wrong in it: the callers catch that
+    "TRY004",
+]
+
+[tool.ruff.lint.isort]
+known-first-party = [
     "vpipe",
     "vpipe_classify",
     "vpipe_detect",
@@ -92,11 +106,28 @@ known_first_party = [
     "vpipe_track",
 ]
 # The modules the tests share, in tests/
-known_local_folder = ["conftest", "helpers"]
+known-local-folder = ["conftest", "helpers"]
 
-[tool.mypy]
-python_version = "3.12"
-strict = true
-ignore_missing_imports = true
+[tool.ty.src]
+include = ["python", "tests", "tasks", "plugins", "examples"]
+
+[tool.ty.environment]
+python-version = "3.12"
 # tests/: conftest.py and helpers.py, which the tests import
-mypy_path = "python:tests"
+extra-paths = ["python", "tests"]
+
+[tool.ty.analysis]
+# The examples' own requirements, in their PEP 723 metadata, aren't in the dev
+# environment (mypy's ignore_missing_imports)
+allowed-unresolved-imports = ["PIL", "PIL.**"]
+
+# The rules of mypy --strict that ty leaves off. ty has no rule for untyped
+# functions: ruff's ANN rules check them
+[tool.ty.rules]
+missing-type-argument = "error"       # disallow_any_generics
+redundant-cast = "error"              # warn_redundant_casts
+unused-ignore-comment = "error"       # warn_unused_ignores
+unused-type-ignore-comment = "error"
+
+[tool.ty.terminal]
+error-on-warning = true

@@ -57,11 +57,7 @@ def _is_uint(value: object) -> bool:
 
 def _is_number(value: object) -> TypeGuard[int | float]:
     # bool is a subclass of int, and JSON has no NaN or infinity
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and math.isfinite(value)
-    )
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
 def check_detection(value: object) -> Detection:
@@ -85,9 +81,7 @@ def check_detection(value: object) -> Detection:
         and bbox[0] <= bbox[2]
         and bbox[1] <= bbox[3]
     ):
-        raise ProtocolError(
-            "bbox must be [x1, y1, x2, y2], numbers with x1 <= x2 and y1 <= y2"
-        )
+        raise ProtocolError("bbox must be [x1, y1, x2, y2], numbers with x1 <= x2 and y1 <= y2")
     if "id" in value and not isinstance(value["id"], str):
         raise ProtocolError("id is not a string")
     if "track_id" in value and not _is_uint(value["track_id"]):
@@ -117,8 +111,7 @@ def check_line(meta: dict[str, Any]) -> None:
     version = meta.get("vpipe_version", VPIPE_VERSION)
     if version != VPIPE_VERSION:
         raise ProtocolError(
-            f"vpipe_version {_json(version)} is not supported "
-            f"(this build speaks {VPIPE_VERSION})"
+            f"vpipe_version {_json(version)} is not supported (this build speaks {VPIPE_VERSION})"
         )
 
     memory = meta.get("memory")
@@ -132,18 +125,10 @@ def check_line(meta: dict[str, Any]) -> None:
     if "frame_id" in meta and not _is_uint(meta["frame_id"]):
         raise ProtocolError("frame_id is not an unsigned integer")
     shape = memory.get("shape")
-    if not (
-        isinstance(shape, list)
-        and len(shape) == 3
-        and all(_is_uint(n) and n > 0 for n in shape)
-    ):
-        raise ProtocolError(
-            "memory.shape must be [height, width, channels], all positive integers"
-        )
+    if not (isinstance(shape, list) and len(shape) == 3 and all(_is_uint(n) and n > 0 for n in shape)):
+        raise ProtocolError("memory.shape must be [height, width, channels], all positive integers")
     if shape[2] != 3:
-        raise ProtocolError(
-            f"memory.shape {_json(shape)} has {shape[2]} channels, RGB has 3"
-        )
+        raise ProtocolError(f"memory.shape {_json(shape)} has {shape[2]} channels, RGB has 3")
 
     for field, accepted in PIXEL_FORMAT.items():
         value = memory.get(field, accepted[0])

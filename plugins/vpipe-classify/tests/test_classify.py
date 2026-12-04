@@ -48,32 +48,24 @@ def _meta(*boxes: list[float], cls: str = "traffic light") -> dict[str, Any]:
     return {
         "memory": {},
         "detections": [
-            {"id": f"det_{i}", "class": cls, "score": 0.9, "bbox": box}
-            for i, box in enumerate(boxes)
+            {"id": f"det_{i}", "class": cls, "score": 0.9, "bbox": box} for i, box in enumerate(boxes)
         ],
     }
 
 
-def _attributes(
-    plugin: ClassifyPlugin, frame: Frame, meta: dict[str, Any]
-) -> list[Any]:
+def _attributes(plugin: ClassifyPlugin, frame: Frame, meta: dict[str, Any]) -> list[Any]:
     meta = plugin.process_frame(frame, meta)
     # Whatever the model returns, the plugin writes detections the protocol accepts
     return [check_detection(d).get("attributes") for d in meta["detections"]]
 
 
 @pytest.mark.parametrize("device", DEVICES)
-def test_each_box_gets_the_class_of_its_own_pixels(
-    model_path: str, device: str
-) -> None:
-    with Context(DEV=device):  # type: ignore[no-untyped-call]
+def test_each_box_gets_the_class_of_its_own_pixels(model_path: str, device: str) -> None:
+    with Context(DEV=device):
         plugin = ClassifyPlugin(model_path)
         # Alternating frames, enough for TinyJit to capture then replay: every call
         # must read the pixels of its own frame
-        results = [
-            _attributes(plugin, _frame(i % 2 == 0), _meta(LEFT, RIGHT))
-            for i in range(5)
-        ]
+        results = [_attributes(plugin, _frame(i % 2 == 0), _meta(LEFT, RIGHT)) for i in range(5)]
 
     for i, attributes in enumerate(results):
         assert attributes == ([RED, BLUE] if i % 2 == 0 else [BLUE, RED])
@@ -187,9 +179,7 @@ def test_other_models_are_rejected(tmp_path: Path) -> None:
 
 
 def test_a_region_is_parsed_from_relative_corners_and_a_class() -> None:
-    assert Region.parse("0.5,0.25,0.75,1:traffic light") == Region(
-        0.5, 0.25, 0.75, 1.0, "traffic light"
-    )
+    assert Region.parse("0.5,0.25,0.75,1:traffic light") == Region(0.5, 0.25, 0.75, 1.0, "traffic light")
     assert Region.parse("0,0,1,1: a, b ").cls == "a, b"
 
 
@@ -275,9 +265,7 @@ def test_help_lists_the_options() -> None:
         (["--onnx", "m.onnx", "--roi", "0,0,1,1"], "expected x1,y1,x2,y2:CLASS"),
     ],
 )
-def test_bad_options_are_usage_errors(
-    tmp_path: Path, args: list[str], error: str
-) -> None:
+def test_bad_options_are_usage_errors(tmp_path: Path, args: list[str], error: str) -> None:
     (tmp_path / "m.onnx").touch()
     result = subprocess.run(
         [sys.executable, "-m", "vpipe_classify", *args],
@@ -285,6 +273,7 @@ def test_bad_options_are_usage_errors(
         text=True,
         cwd=tmp_path,
         env={**os.environ, "VPIPE_MODELS": str(tmp_path / "models")},
+        check=False,
     )
     assert result.returncode == 2
     assert error in result.stderr

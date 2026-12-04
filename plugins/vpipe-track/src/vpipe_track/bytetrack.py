@@ -55,9 +55,7 @@ def iou(a: Array, b: Array) -> Array:
     return result
 
 
-def linear_assignment(
-    cost: Array, limit: float
-) -> tuple[list[tuple[int, int]], list[int], list[int]]:
+def linear_assignment(cost: Array, limit: float) -> tuple[list[tuple[int, int]], list[int], list[int]]:
     """The pairs of rows and columns of least total cost, none above `limit`.
 
     Like the reference's `lap.lapjv(cost, extend_cost=True, cost_limit=limit)`:
@@ -76,9 +74,7 @@ def linear_assignment(
     extended[rows:, :cols][np.diag_indices(cols)] = limit / 2
     extended[rows:, cols:] = 0
     row_ind, col_ind = linear_sum_assignment(extended)
-    pairs = [
-        (int(r), int(c)) for r, c in zip(row_ind, col_ind) if r < rows and c < cols
-    ]
+    pairs = [(int(r), int(c)) for r, c in zip(row_ind, col_ind) if r < rows and c < cols]
     matched_rows = {r for r, _ in pairs}
     matched_cols = {c for _, c in pairs}
     return (
@@ -137,17 +133,13 @@ class KalmanFilter:
         covariance = self.motion @ covariance @ self.motion.T + np.diag(np.square(std))
         return mean, covariance
 
-    def update(
-        self, mean: Array, covariance: Array, xyah: Array
-    ) -> tuple[Array, Array]:
+    def update(self, mean: Array, covariance: Array, xyah: Array) -> tuple[Array, Array]:
         """The state corrected by a measured box."""
         height = mean[3]
         std = [self.std_position * height, self.std_position * height, 1e-1]
         std.append(self.std_position * height)
         projected_mean = self.measure @ mean
-        projected_cov = self.measure @ covariance @ self.measure.T + np.diag(
-            np.square(std)
-        )
+        projected_cov = self.measure @ covariance @ self.measure.T + np.diag(np.square(std))
         # gain = P H^T S^-1, with S symmetric
         gain = np.linalg.solve(projected_cov, self.measure @ covariance).T
         mean = mean + gain @ (xyah - projected_mean)
@@ -251,9 +243,7 @@ class ByteTracker:
             if track.state is not State.TRACKED:
                 track.mean[7] = 0  # a lost box stops growing or shrinking
             for _ in range(min(steps, self.track_buffer + 1)):
-                track.mean, track.covariance = self.kalman.predict(
-                    track.mean, track.covariance
-                )
+                track.mean, track.covariance = self.kalman.predict(track.mean, track.covariance)
 
         # First round: the confident detections, to every track
         cost = _fuse_score(1 - iou(_boxes(pool), boxes[high]), scores[high])
@@ -306,12 +296,8 @@ class ByteTracker:
                 ids[track.detection] = track.track_id
         return ids
 
-    def _match(
-        self, track: Track, d: int, xyah: Array, scores: Array, frame: int
-    ) -> None:
-        track.mean, track.covariance = self.kalman.update(
-            track.mean, track.covariance, xyah[d]
-        )
+    def _match(self, track: Track, d: int, xyah: Array, scores: Array, frame: int) -> None:
+        track.mean, track.covariance = self.kalman.update(track.mean, track.covariance, xyah[d])
         track.score = float(scores[d])
         track.frame = frame
         track.detection = d

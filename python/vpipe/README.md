@@ -90,7 +90,7 @@ A plugin overrides one of the two methods: overriding both raises `TypeError` wh
 
 ### Detections
 
-Results about objects go in `meta["detections"]`, in the format of the [protocol](../../crates/vpipe-cli/README.md#the-message-format-jsonl), so any later stage can use them without knowing your plugin: `vpipe-view` draws them, Re-ID crops them. `vpipe.Detection` types one entry for mypy:
+Results about objects go in `meta["detections"]`, in the format of the [protocol](../../crates/vpipe-cli/README.md#the-message-format-jsonl), so any later stage can use them without knowing your plugin: `vpipe-view` draws them, Re-ID crops them. `vpipe.Detection` types one entry for a type checker:
 
 ```python
 from vpipe import Detection
@@ -378,8 +378,9 @@ Accessing a frame costs a pointer lookup: no system call and no memory copy. Two
 ## Development
 
 ```bash
-uv run invoke fmt         # isort + black (and rustfmt)
-uv run invoke typecheck   # mypy, strict mode: every function needs full type annotations
+uv run invoke fmt         # ruff: imports and formatting (and rustfmt)
+uv run invoke lint        # ruff check: every function needs full type annotations
+uv run invoke typecheck   # ty
 uv run invoke test        # pytest (and cargo test)
 ```
 

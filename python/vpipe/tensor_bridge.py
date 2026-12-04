@@ -20,7 +20,7 @@ import contextlib
 import ctypes
 import math
 import sys
-from collections.abc import Iterator, Sequence
+from collections.abc import Generator, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -39,10 +39,7 @@ HOST = "NPY"
 
 def _check_whole_frame(frame: Frame) -> None:
     if frame.dtype != np.uint8 or frame.ndim != 3 or not frame.flags.c_contiguous:
-        raise ValueError(
-            "expected a whole (H, W, C) uint8 frame, not a slice: crop the tensor "
-            "instead"
-        )
+        raise ValueError("expected a whole (H, W, C) uint8 frame, not a slice: crop the tensor instead")
 
 
 def _writable_alias(frame: Frame) -> npt.NDArray[np.uint8]:
@@ -119,9 +116,7 @@ class Letterbox:
         (frame_h, frame_w), (height, width) = frame_size, size
         scale = min(height / frame_h, width / frame_w)
         resized_h, resized_w = cls._resized(frame_size, scale)
-        return cls(
-            frame_size, size, scale, (width - resized_w) // 2, (height - resized_h) // 2
-        )
+        return cls(frame_size, size, scale, (width - resized_w) // 2, (height - resized_h) // 2)
 
     @staticmethod
     def _resized(frame_size: tuple[int, int], scale: float) -> tuple[int, int]:
@@ -149,9 +144,7 @@ class Letterbox:
         return out
 
 
-def letterbox(
-    image: Tensor, size: tuple[int, int], fill: int = 114
-) -> tuple[Tensor, Letterbox]:
+def letterbox(image: Tensor, size: tuple[int, int], fill: int = 114) -> tuple[Tensor, Letterbox]:
     """An (H, W, C) uint8 image as a (1, C, height, width) float32 batch in [0, 1].
 
     Unlike `to_nchw(image, size)`, the aspect ratio is kept: the image is resized
@@ -204,9 +197,7 @@ def crop_batch(
     return Tensor(crops, device=HOST)
 
 
-def _sample(
-    frame: Frame, boxes: npt.NDArray[np.float64], size: tuple[int, int]
-) -> npt.NDArray[np.uint8]:
+def _sample(frame: Frame, boxes: npt.NDArray[np.float64], size: tuple[int, int]) -> npt.NDArray[np.uint8]:
     """Bilinear samples of (N, 4) boxes on a size grid: (N, height, width, C).
 
     Each box reads only the rows and the columns it covers, in float32, and is
@@ -216,7 +207,7 @@ def _sample(
     height, width = size
     frame_h, frame_w = frame.shape[:2]
     crops = np.empty((len(boxes), height, width, frame.shape[2]), dtype=np.uint8)
-    for crop, (x1, y1, x2, y2) in zip(crops, boxes):
+    for crop, (x1, y1, x2, y2) in zip(crops, boxes.tolist()):
         # The source coordinates of each output pixel's center
         xs = x1 + (np.arange(width) + 0.5) * (x2 - x1) / width - 0.5
         ys = y1 + (np.arange(height) + 0.5) * (y2 - y1) / height - 0.5
@@ -252,9 +243,7 @@ class InputSpec:
     batch: int | None  # a fixed batch size, or None when the model takes any
 
     @classmethod
-    def read(
-        cls, model_path: str, shape: tuple[str | int, ...], dtype: DType
-    ) -> "InputSpec":
+    def read(cls, model_path: str, shape: tuple[str | int, ...], dtype: DType) -> "InputSpec":
         """The spec of an (N, H, W, C) or (N, C, H, W) input, or ValueError."""
         if len(shape) == 4 and shape[3] in (1, 3):
             layout: Literal["NHWC", "NCHW"] = "NHWC"
@@ -274,9 +263,7 @@ class InputSpec:
             )
         assert isinstance(channels, int)
         if not (dtype == dtypes.uint8 or dtypes.is_float(dtype)):
-            raise ValueError(
-                f"{model_path}: expected a uint8 or float input, found {dtype}"
-            )
+            raise ValueError(f"{model_path}: expected a uint8 or float input, found {dtype}")
         return cls(
             layout,
             (height, width),
@@ -302,7 +289,7 @@ def batch_sizes(fixed: int | None, most: int) -> list[int]:
 
 
 @contextlib.contextmanager
-def warming_up() -> Iterator[None]:
+def warming_up() -> Generator[None, None, None]:
     """Shows Tinygrad's progress while a model compiles: wrap a plugin's warm-up in
     it, `with warming_up(): self.model.warmup()`.
 
@@ -313,5 +300,5 @@ def warming_up() -> Iterator[None]:
     would fill up with its redraws.
     """
     level = max(DEBUG.value, 1) if sys.stderr.isatty() else DEBUG.value
-    with Context(DEBUG=level):  # type: ignore[no-untyped-call]
+    with Context(DEBUG=level):
         yield

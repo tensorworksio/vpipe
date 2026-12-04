@@ -8,7 +8,7 @@ import orjson
 import pytest
 
 import vpipe.plugin
-from vpipe import PyShmArena, shm_path
+from vpipe import Meta, PyShmArena, shm_path
 
 from conftest import FRAME_BYTES, NUM_SLOTS, Arena, acquire
 
@@ -27,9 +27,7 @@ BusyPlugin().run()
 """
 
 
-def _run_with_a_backlog(
-    first: dict[str, object], backlog: list[dict[str, object]]
-) -> tuple[list[dict[str, object]], str]:
+def _run_with_a_backlog(first: Meta, backlog: list[Meta]) -> tuple[list[Meta], str]:
     """Runs a plugin on `first`, and writes `backlog` while it processes it."""
     proc = subprocess.Popen(
         [sys.executable, "-c", BUSY_SCRIPT],
@@ -48,8 +46,8 @@ def _run_with_a_backlog(
     return [orjson.loads(raw) for raw in stdout.splitlines()], stderr.decode()
 
 
-def _frames(arena: Arena, count: int, leaky: str | None) -> list[dict[str, object]]:
-    lines: list[dict[str, object]] = []
+def _frames(arena: Arena, count: int, leaky: str | None) -> list[Meta]:
+    lines: list[Meta] = []
     for frame_id in range(count):
         line = {
             "frame_id": frame_id,
@@ -79,9 +77,7 @@ def test_leaky_downstream_skips_to_the_newest_waiting_frame(arena: Arena) -> Non
 
 
 @pytest.mark.parametrize("leaky", ["no", "upstream", None])
-def test_other_modes_process_every_waiting_frame(
-    arena: Arena, leaky: str | None
-) -> None:
+def test_other_modes_process_every_waiting_frame(arena: Arena, leaky: str | None) -> None:
     lines = _frames(arena, 4, leaky)
 
     out, stderr = _run_with_a_backlog(lines[0], lines[1:])
@@ -91,9 +87,7 @@ def test_other_modes_process_every_waiting_frame(
     assert "skipped" not in stderr
 
 
-def test_leaky_downstream_keeps_the_frames_of_other_sources(
-    arena: Arena, shm_name: str
-) -> None:
+def test_leaky_downstream_keeps_the_frames_of_other_sources(arena: Arena, shm_name: str) -> None:
     other_name = f"{shm_name}_other"
     other = Arena(other_name, PyShmArena.create(other_name, NUM_SLOTS, FRAME_BYTES))
     try:

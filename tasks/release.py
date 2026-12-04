@@ -29,9 +29,7 @@ class ReleaseError(Exception):
 def _parse(version: str) -> re.Match[str]:
     match = _VERSION.fullmatch(version)
     if match is None:
-        raise ReleaseError(
-            f"{version!r} is not a version like 0.2.0, or 0.2.0rc1 for a pre-release"
-        )
+        raise ReleaseError(f"{version!r} is not a version like 0.2.0, or 0.2.0rc1 for a pre-release")
     return match
 
 
@@ -85,31 +83,25 @@ def _set_version_in(text: str, header: str, version: str) -> str:
 
 def _locked(text: str, name: str) -> str | None:
     """The version of a package in Cargo.lock or uv.lock."""
-    match = re.search(rf'^name = "{re.escape(name)}"\nversion = "([^"]*)"$', text, re.M)
+    match = re.search(rf'^name = "{re.escape(name)}"\nversion = "([^"]*)"$', text, re.MULTILINE)
     return None if match is None else match.group(1)
 
 
 def versions(root: Path) -> dict[str, str]:
     """Each file's version, by path from `root`."""
     found = {
-        "Cargo.toml": _version_in(
-            (root / "Cargo.toml").read_text(), "[workspace.package]"
-        ),
-        "pyproject.toml": _version_in(
-            (root / "pyproject.toml").read_text(), "[project]"
-        ),
+        "Cargo.toml": _version_in((root / "Cargo.toml").read_text(), "[workspace.package]"),
+        "pyproject.toml": _version_in((root / "pyproject.toml").read_text(), "[project]"),
     }
     for project in plugin_projects(root):
-        found[str(project.relative_to(root))] = _version_in(
-            project.read_text(), "[project]"
-        )
+        found[str(project.relative_to(root))] = _version_in(project.read_text(), "[project]")
     return found
 
 
 def _set_requirement(text: str, version: str) -> str:
     """Sets the vpipe requirement in the dependencies of [project]."""
     start, end = _section(text, "[project]")
-    deps = re.search(r"^dependencies = \[.*?\]$", text[start:end], re.M | re.S)
+    deps = re.search(r"^dependencies = \[.*?\]$", text[start:end], re.MULTILINE | re.DOTALL)
     if deps is None:
         raise ReleaseError("no dependencies in [project]")
     body, count = _REQUIREMENT.subn(f'"{requirement(version)}"', deps.group(0))
@@ -168,9 +160,7 @@ def release_errors(root: Path, tag: str | None = None) -> list[str]:
             errors.append(f"{project.relative_to(root)}: {error}")
             continue
         if expected_text != text:
-            errors.append(
-                f"{project.relative_to(root)}: doesn't require {requirement(version)}"
-            )
+            errors.append(f"{project.relative_to(root)}: doesn't require {requirement(version)}")
 
     cargo_lock = (root / "Cargo.lock").read_text()
     for crate in CRATES:
@@ -184,7 +174,9 @@ def release_errors(root: Path, tag: str | None = None) -> list[str]:
     changelog = root / "CHANGELOG.md"
     text = changelog.read_text() if changelog.exists() else ""
     section = re.search(
-        rf"^## \[{re.escape(version)}\] - \d{{4}}-\d{{2}}-\d{{2}}\n+(.*)$", text, re.M
+        rf"^## \[{re.escape(version)}\] - \d{{4}}-\d{{2}}-\d{{2}}\n+(.*)$",
+        text,
+        re.MULTILINE,
     )
     protocol, layout = _protocol(root)
     if section is None:

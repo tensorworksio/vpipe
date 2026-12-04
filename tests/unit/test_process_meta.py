@@ -61,14 +61,13 @@ CounterPlugin().run()
 """
 
 
-def _run(
-    lines: list[bytes], on_error: str = "pass"
-) -> subprocess.CompletedProcess[bytes]:
+def _run(lines: list[bytes], on_error: str = "pass") -> subprocess.CompletedProcess[bytes]:
     return subprocess.run(
         [sys.executable, "-c", COUNTER_SCRIPT, on_error],
         input=b"".join(line + b"\n" for line in lines),
         capture_output=True,
         timeout=60,
+        check=False,
     )
 
 
@@ -111,7 +110,7 @@ def test_any_line_passes_without_an_arena() -> None:
 def test_waiting_lines_of_a_leaky_source_all_pass_and_keep_their_slots(
     arena: Arena,
 ) -> None:
-    lines = [
+    lines: list[dict[str, Any]] = [
         {
             "frame_id": frame_id,
             "memory": arena.memory(acquire(arena, 0, frame_id)),
@@ -245,9 +244,7 @@ def test_help_offers_no_drop(capsys: pytest.CaptureFixture[str]) -> None:
 
 
 def test_a_plugin_reads_the_frames_or_only_the_json() -> None:
-    with pytest.raises(
-        TypeError, match="overrides both process_frame and process_meta"
-    ):
+    with pytest.raises(TypeError, match="overrides both process_frame and process_meta"):
 
         class Both(Reader):
             def process_frame(self, frame: Any, meta: dict[str, Any]) -> None:
@@ -274,6 +271,7 @@ def test_a_failing_finish_is_reported() -> None:
         input=b'{"n": 0}\n',
         capture_output=True,
         timeout=60,
+        check=False,
     )
 
     assert result.returncode == 1
@@ -309,6 +307,7 @@ def test_a_plugin_that_reads_the_frames_has_finish_and_emit(arena: Arena) -> Non
         input=orjson.dumps(line) + b"\n",
         capture_output=True,
         timeout=60,
+        check=False,
     )
 
     assert result.returncode == 0, result.stderr

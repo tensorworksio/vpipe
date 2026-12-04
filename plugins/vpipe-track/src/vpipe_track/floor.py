@@ -216,11 +216,7 @@ class FloorTracker:
             elif track.track_id is not None and track.appearance is not None:
                 self._ended.append((track, time))
         self.tracks = kept_tracks
-        self._ended = [
-            (t, ended)
-            for t, ended in self._ended
-            if time - ended <= self.options.reid_age
-        ]
+        self._ended = [(t, ended) for t, ended in self._ended if time - ended <= self.options.reid_age]
 
     def _place(
         self, camera: Camera, frame_size: tuple[int, int], detections: list[Detection]
@@ -249,9 +245,7 @@ class FloorTracker:
             cut = min(x1, y1, frame_w - x2, frame_h - y2) <= CUT_PIXELS
             noise = self.options.cut_noise if cut else 1.0
             embedding = self._embedding(det)
-            placed.append(
-                _Placed(det, name, world[:2], z, det["score"], noise, embedding)
-            )
+            placed.append(_Placed(det, name, world[:2], z, det["score"], noise, embedding))
         return placed
 
     def _embedding(self, det: Detection) -> Array | None:
@@ -318,9 +312,7 @@ class FloorTracker:
         matched = {id(d) for _, d in matches}
         return matches, [d for d in dets if id(d) not in matched]
 
-    def _merge(
-        self, dets: list[_Placed]
-    ) -> tuple[list[_Placed], list[tuple[_Placed, _Placed]]]:
+    def _merge(self, dets: list[_Placed]) -> tuple[list[_Placed], list[tuple[_Placed, _Placed]]]:
         """One detection per object: of the detections of a frame closer than
         MERGE on the floor, the best scored one is kept, and the others, as
         (duplicate, kept) pairs, get its track. Two that look different (Re-ID)
@@ -372,10 +364,7 @@ class FloorTracker:
         if track.appearance is None or track.appearance.shape != det.embedding.shape:
             track.appearance = det.embedding
             return
-        mixed = (
-            APPEARANCE_MOMENTUM * track.appearance
-            + (1 - APPEARANCE_MOMENTUM) * det.embedding
-        )
+        mixed = APPEARANCE_MOMENTUM * track.appearance + (1 - APPEARANCE_MOMENTUM) * det.embedding
         track.appearance = mixed / np.linalg.norm(mixed)
 
     def _found_again(self, track: Track) -> int | None:
@@ -414,18 +403,14 @@ class FloorTracker:
         reach = 2 * float(np.sqrt(max(track.cov[0, 0], track.cov[1, 1])))
         reach += track.sigma
         points = [(x, y)] + [
-            (x + dx * reach, y + dy * reach)
-            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))
+            (x + dx * reach, y + dy * reach) for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))
         ]
         floors = self.options.floors
-        if floors and not all(
-            any(inside_polygon(px, py, area) for area in floors) for px, py in points
-        ):
+        if floors and not all(any(inside_polygon(px, py, area) for area in floors) for px, py in points):
             return False
         world = np.array([(px, py, track.height) for px, py in points])
         return any(
-            camera.size is not None and camera.sees(world, self.options.margin)
-            for camera in self.cameras
+            camera.size is not None and camera.sees(world, self.options.margin) for camera in self.cameras
         )
 
     def _gone(self, track: Track, time: float) -> bool:

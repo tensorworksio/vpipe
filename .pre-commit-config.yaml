@@ -1,0 +1,55 @@
+# Git hooks, installed once with `uv run pre-commit install`. They run the
+# versions of uv.lock, through uv run, and the settings of pyproject.toml.
+# - before each commit: ruff and rustfmt fix the files staged. When they change
+#   one, the commit stops: stage their changes and commit again.
+# - before each push: the build, ty and the unit tests, Rust and Python.
+# `uv run invoke check` still runs everything (clippy, shellcheck, the integration
+# tests) before a branch is merged (AGENTS.md §9).
+default_install_hook_types: [pre-commit, pre-push]
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff check
+        entry: uv run ruff check --fix --force-exclude
+        language: system
+        types_or: [python, pyi]
+        require_serial: true
+        stages: [pre-commit]
+      - id: ruff-format
+        name: ruff format
+        entry: uv run ruff format --force-exclude
+        language: system
+        types_or: [python, pyi]
+        require_serial: true
+        stages: [pre-commit]
+      - id: cargo-fmt
+        name: cargo fmt
+        entry: cargo fmt --all
+        language: system
+        types: [rust]
+        pass_filenames: false
+        stages: [pre-commit]
+      # ty and the tests read what the build makes: a failed build stops the push
+      - id: build
+        name: build (maturin, cargo)
+        entry: uv run invoke build
+        language: system
+        pass_filenames: false
+        always_run: true
+        fail_fast: true
+        stages: [pre-push]
+      - id: typecheck
+        name: ty check
+        entry: uv run invoke typecheck
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]
+      - id: test
+        name: unit tests (cargo test, pytest)
+        entry: uv run invoke test
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]
