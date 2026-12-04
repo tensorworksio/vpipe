@@ -88,10 +88,7 @@ def test_boxes_are_in_frame_pixels_and_follow_the_pixels(
         plugin = DetectPlugin(model_path)
         # Alternating frames, enough for TinyJit to capture then replay: every call
         # must read the pixels of its own frame
-        results = [
-            _detect(plugin, frames.filled(i % 4, 255 if i % 2 == 0 else 0))
-            for i in range(6)
-        ]
+        results = [_detect(plugin, frames.filled(i % 4, 255 if i % 2 == 0 else 0)) for i in range(6)]
 
     # (8, 8, 24, 24) in the 32x32 input, below an 8-row band, at scale 0.5
     person = {"id": "det_0", "class": "person", "bbox": [16.0, 0.0, 48.0, 32.0]}
@@ -106,9 +103,7 @@ def test_boxes_are_in_frame_pixels_and_follow_the_pixels(
             assert detections == [{**car, "id": "det_0"}]
 
 
-def test_conf_and_classes_filter_the_detections(
-    frames: Frames, model_path: str
-) -> None:
+def test_conf_and_classes_filter_the_detections(frames: Frames, model_path: str) -> None:
     white = frames.filled(0, 255)
 
     assert len(_detect(DetectPlugin(model_path, conf=0.05), white)) == 3
@@ -121,9 +116,7 @@ def test_conf_and_classes_filter_the_detections(
 
 
 def test_an_unknown_class_is_rejected(model_path: str) -> None:
-    with pytest.raises(
-        ValueError, match=r"unknown class 'dog' \(the model has: person, car\)"
-    ):
+    with pytest.raises(ValueError, match=r"unknown class 'dog' \(the model has: person, car\)"):
         DetectPlugin(model_path, classes=["dog"])
 
 
@@ -133,9 +126,7 @@ def test_without_names_classes_are_numbers(frames: Frames, tmp_path: Path) -> No
     assert [d["class"] for d in _detect(plugin, frames.filled(0, 255))] == ["0", "1"]
 
 
-def test_detections_are_added_after_the_existing_ones(
-    frames: Frames, model_path: str
-) -> None:
+def test_detections_are_added_after_the_existing_ones(frames: Frames, model_path: str) -> None:
     meta: dict[str, Any] = {
         "memory": {},
         "detections": [{"id": "det_0", "class": "face"}],
@@ -168,16 +159,11 @@ def test_other_inputs_and_outputs_are_rejected(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("device", DEVICES)
-def test_a_raw_head_goes_through_nms(
-    frames: Frames, tmp_path: Path, device: str
-) -> None:
+def test_a_raw_head_goes_through_nms(frames: Frames, tmp_path: Path, device: str) -> None:
     with Context(DEV=device):
         plugin = DetectPlugin(tiny_raw_detector_onnx(tmp_path / "raw.onnx"))
         # Enough frames for TinyJit to capture then replay, as above
-        results = [
-            _detect(plugin, frames.filled(i % 4, 255 if i % 2 == 0 else 0))
-            for i in range(6)
-        ]
+        results = [_detect(plugin, frames.filled(i % 4, 255 if i % 2 == 0 else 0)) for i in range(6)]
 
     assert plugin.model.head == "raw"
     assert plugin.model.output_shape == (1, 6, 8)
@@ -208,9 +194,7 @@ def _classes(metas: list[Meta | None]) -> list[list[str]]:
 
 def _batch(frames: Frames, values: list[int]) -> tuple[list[Frame], list[Meta]]:
     """One frame per value, each in a slot of its own, like a frame of each source."""
-    return [frames.filled(slot, value) for slot, value in enumerate(values)], [
-        {"memory": {}} for _ in values
-    ]
+    return [frames.filled(slot, value) for slot, value in enumerate(values)], [{"memory": {}} for _ in values]
 
 
 @pytest.mark.parametrize("device", DEVICES)
@@ -245,19 +229,13 @@ def test_a_batch_of_a_raw_head_goes_through_nms_image_by_image(
     path = tiny_raw_detector_onnx(tmp_path / "raw.onnx", input_shape=["n", 3, 32, 32])
     with Context(DEV=device):
         plugin = DetectPlugin(path, batch=2)
-        results = [
-            plugin.process_frames(*_batch(frames, values))
-            for values in ([255, 0], [0, 255]) * 2
-        ]
+        results = [plugin.process_frames(*_batch(frames, values)) for values in ([255, 0], [0, 255]) * 2]
 
     assert plugin.model.output_shape == (2, 6, 8)
     # Each image's person and car: anchor 0 is the white frame's person, which
     # suppresses anchor 1, a pixel right; the black frame's person is anchor 1
     white, black = [BOX, BOX], [BOX_RIGHT, BOX]
-    boxes = [
-        [[d["bbox"] for d in meta["detections"]] for meta in metas if meta]
-        for metas in results
-    ]
+    boxes = [[[d["bbox"] for d in meta["detections"]] for meta in metas if meta] for metas in results]
     assert boxes == [[white, black], [black, white]] * 2
 
 
@@ -276,9 +254,7 @@ def test_a_model_with_a_batch_of_1_runs_the_sources_one_by_one(
     assert "dynamic=True" in err
 
 
-def test_a_variable_input_size_comes_from_the_metadata(
-    frames: Frames, tmp_path: Path
-) -> None:
+def test_a_variable_input_size_comes_from_the_metadata(frames: Frames, tmp_path: Path) -> None:
     path = tiny_detector_onnx(
         tmp_path / "dyn.onnx",
         input_shape=["n", 3, "h", "w"],
@@ -290,17 +266,12 @@ def test_a_variable_input_size_comes_from_the_metadata(
     assert [d["bbox"] for d in _detect(plugin, frames.filled(0, 0))] == [BOX]
 
 
-def test_iou_max_det_and_max_candidates_limit_a_raw_head(
-    frames: Frames, tmp_path: Path
-) -> None:
+def test_iou_max_det_and_max_candidates_limit_a_raw_head(frames: Frames, tmp_path: Path) -> None:
     path = tiny_raw_detector_onnx(tmp_path / "raw.onnx")
     white = frames.filled(0, 255)
 
     def boxes(**options: Any) -> list[tuple[str, list[float]]]:
-        return [
-            (d["class"], d["bbox"])
-            for d in _detect(DetectPlugin(path, **options), white)
-        ]
+        return [(d["class"], d["bbox"]) for d in _detect(DetectPlugin(path, **options), white)]
 
     # IoU 0.88 is under 0.9: nothing overlaps enough to be dropped
     assert boxes(iou=0.9) == [
@@ -317,9 +288,7 @@ def test_iou_max_det_and_max_candidates_limit_a_raw_head(
 def test_a_raw_head_needs_one_score_per_class_name(tmp_path: Path) -> None:
     names = "{0: 'person', 1: 'car', 2: 'bus'}"
     path = tiny_raw_detector_onnx(tmp_path / "raw.onnx", names=names)
-    with pytest.raises(
-        ValueError, match=r"raw YOLO head with 2 class scores, but the model names 3"
-    ):
+    with pytest.raises(ValueError, match=r"raw YOLO head with 2 class scores, but the model names 3"):
         DetectPlugin(path)
     # Without names, the classes are numbers
     plugin = DetectPlugin(tiny_raw_detector_onnx(tmp_path / "anon.onnx", names=None))
@@ -328,9 +297,7 @@ def test_a_raw_head_needs_one_score_per_class_name(tmp_path: Path) -> None:
     labels = tmp_path / "labels.txt"
     labels.write_text("person\ncar\nbus\n")
     path = tiny_raw_detector_onnx(tmp_path / "raw2.onnx", names=None)
-    with pytest.raises(
-        ValueError, match=r"2 class scores, but .*labels.txt names 3 classes"
-    ):
+    with pytest.raises(ValueError, match=r"2 class scores, but .*labels.txt names 3 classes"):
         DetectPlugin(path, labels=str(labels))
 
 

@@ -65,12 +65,7 @@ def integration(c: Context) -> None:
     _integration(c)
 
 
-@task(
-    help={
-        "integration": "Also run the integration tests (default): --no-integration "
-        "skips them."
-    }
-)
+@task(help={"integration": "Also run the integration tests (default): --no-integration skips them."})
 def check(c: Context, integration: bool = True) -> None:
     """Run every check without modifying files (formatting, lint, types, build, tests)."""
     fmt(c, check=True)

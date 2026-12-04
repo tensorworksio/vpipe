@@ -75,9 +75,7 @@ class ReidModel(CropModel):
         length = (output * output).sum(axis=1, keepdim=True).sqrt()
         return output / length.maximum(1e-12)
 
-    def embed(
-        self, frame: Frame, boxes: Sequence[Sequence[float]]
-    ) -> npt.NDArray[np.float32]:
+    def embed(self, frame: Frame, boxes: Sequence[Sequence[float]]) -> npt.NDArray[np.float32]:
         """The embedding of each box of the frame, (N, D), each of length 1."""
         return self.run(frame, boxes)
 
@@ -114,10 +112,7 @@ class ReidPlugin(VPipePlugin):
         with warming_up():
             self.model.warmup()
         details = f"embeddings of {self.model.dims} values"
-        self._log(
-            f"{model_path}: {self.model.describe(details)}, "
-            f"ready in {time.monotonic() - start:.1f}s"
-        )
+        self._log(f"{model_path}: {self.model.describe(details)}, ready in {time.monotonic() - start:.1f}s")
 
     @classmethod
     def add_arguments(cls, parser: argparse.ArgumentParser) -> None:

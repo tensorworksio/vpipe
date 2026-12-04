@@ -14,9 +14,7 @@ from helpers import OCR_ALPHABET, tiny_detector_onnx, tiny_ocr_onnx
 P = math.exp(5) / (math.exp(5) + 4)
 
 
-@pytest.mark.parametrize(
-    "color, text, score", [("white", "BC", (1 + P) / 2), ("black", "AC", P)]
-)
+@pytest.mark.parametrize("color, text, score", [("white", "BC", (1 + P) / 2), ("black", "AC", P)])
 def test_the_text_of_each_box_flows_from_source_to_sink(
     tmp_path: Path, shm_name: str, color: str, text: str, score: float
 ) -> None:

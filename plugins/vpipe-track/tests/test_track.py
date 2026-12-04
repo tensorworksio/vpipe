@@ -16,9 +16,7 @@ def box(x: float, y: float = 100, size: float = 40) -> list[float]:
     return [x, y, x + size, y + size]
 
 
-def line(
-    frame_id: int | None, detections: list[dict[str, Any]], shm_name: str = "/cam1"
-) -> dict[str, Any]:
+def line(frame_id: int | None, detections: list[dict[str, Any]], shm_name: str = "/cam1") -> dict[str, Any]:
     meta: dict[str, Any] = {
         "memory": {"shm_name": shm_name, "slot_id": 0, "shape": [1, 1, 3]},
         "detections": detections,
@@ -56,9 +54,7 @@ def test_the_plugin_adds_track_ids_and_keeps_the_rest(plugin: TrackPlugin) -> No
         meta = track(plugin, line(n, [detection(10 + 5 * n, id="d")]))
         assert track_ids(meta) == [1]
         assert meta["detections"][0]["id"] == "d"
-        assert meta["detections"][0]["bbox"] == box(10 + 5 * n), (
-            "boxes stay as they are"
-        )
+        assert meta["detections"][0]["bbox"] == box(10 + 5 * n), "boxes stay as they are"
         assert meta["custom"] == {"kept": True}
 
 
@@ -103,9 +99,7 @@ def test_a_source_that_starts_over_starts_new_tracks(
         track(plugin, line(100 + n, [detection(10)]))
     # A new source with the same arena name: its frame ids start from 0 again
     assert track_ids(track(plugin, line(0, [detection(10)]))) == [2]
-    assert "/cam1: frame 0 after frame 102, its tracks start over" in (
-        capsys.readouterr().err
-    )
+    assert "/cam1: frame 0 after frame 102, its tracks start over" in (capsys.readouterr().err)
 
 
 def test_a_bad_detection_fails_the_line_and_leaves_the_tracks(
@@ -136,9 +130,7 @@ def test_a_line_without_memory_passes_on_unchanged(plugin: TrackPlugin) -> None:
         ({"slot_id": 0}, "memory.shm_name is missing or not a string"),
     ],
 )
-def test_a_bad_memory_fails_the_line(
-    plugin: TrackPlugin, memory: object, error: str
-) -> None:
+def test_a_bad_memory_fails_the_line(plugin: TrackPlugin, memory: object, error: str) -> None:
     meta = line(0, [detection(10)])
     meta["memory"] = memory
     with pytest.raises(ProtocolError, match=error):
@@ -185,9 +177,7 @@ def test_a_child_belongs_to_the_smallest_parent_around_it() -> None:
 
 
 def test_only_a_tracked_parent_of_a_listed_class_takes_a_child() -> None:
-    plate = check_detection(
-        {"class": "plate", "score": 0.9, "bbox": [45, 45, 55, 55], "parent_track_id": 9}
-    )
+    plate = check_detection({"class": "plate", "score": 0.9, "bbox": [45, 45, 55, 55], "parent_track_id": 9})
     around = {"score": 0.9, "bbox": [0, 0, 100, 100]}
     untracked_car = check_detection({"class": "car", **around})
     tracked_person = check_detection({"class": "person", **around, "track_id": 5})

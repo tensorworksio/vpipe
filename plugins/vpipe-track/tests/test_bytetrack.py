@@ -24,9 +24,7 @@ def tracker(**options: Any) -> ByteTracker:
     return ByteTracker(itertools.count(1), **options)
 
 
-def update(
-    t: ByteTracker, frame: int, boxes: list[list[float]], score: float = 0.9
-) -> list[int | None]:
+def update(t: ByteTracker, frame: int, boxes: list[list[float]], score: float = 0.9) -> list[int | None]:
     array = np.array(boxes, dtype=np.float64).reshape(-1, 4)
     return t.update(array, np.full(len(boxes), score), frame)
 
@@ -46,9 +44,7 @@ def test_iou() -> None:
     assert iou(a, b).tolist() == [[1.0, pytest.approx(1 / 3), 0.0]]
     assert iou(a, np.zeros((0, 4))).shape == (1, 0)
     # An empty box overlaps nothing, without dividing by zero
-    assert iou(np.array([[1.0, 1, 1, 1]]), np.array([[1.0, 1, 1, 1]])).tolist() == [
-        [0.0]
-    ]
+    assert iou(np.array([[1.0, 1, 1, 1]]), np.array([[1.0, 1, 1, 1]])).tolist() == [[0.0]]
 
 
 def test_an_assignment_leaves_pairs_over_the_limit_unmatched() -> None:

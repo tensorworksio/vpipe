@@ -24,9 +24,7 @@ FailingPlugin().run()
 """
 
 
-def _run_failing_plugin(
-    on_error: str, stdin: bytes
-) -> subprocess.CompletedProcess[bytes]:
+def _run_failing_plugin(on_error: str, stdin: bytes) -> subprocess.CompletedProcess[bytes]:
     return subprocess.run(
         [sys.executable, "-c", FAILING_SCRIPT, on_error],
         input=stdin,
@@ -44,9 +42,7 @@ def _bad_lines(arena: Arena) -> tuple[list[int], bytes]:
         # process_frame raises on frame 1
         orjson.dumps({"frame_id": 1, "memory": arena.memory(slots[1])}),
         # Another protocol version
-        orjson.dumps(
-            {"frame_id": 2, "vpipe_version": "1.0", "memory": arena.memory(slots[2])}
-        ),
+        orjson.dumps({"frame_id": 2, "vpipe_version": "1.0", "memory": arena.memory(slots[2])}),
         b"{not json",
         orjson.dumps({"frame_id": 4, "memory": arena.memory(slots[3])}),
     ]
@@ -70,8 +66,7 @@ def test_on_error_pass_forwards_failed_lines_with_their_error(arena: Arena) -> N
     assert out[2]["errors"] == [
         {
             "stage": "FailingPlugin",
-            "error": 'ProtocolError: vpipe_version "1.0" is not supported '
-            "(this build speaks 1.1)",
+            "error": 'ProtocolError: vpipe_version "1.0" is not supported (this build speaks 1.1)',
         }
     ]
     stderr = result.stderr.decode()

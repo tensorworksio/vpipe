@@ -90,9 +90,7 @@ class ClassifierModel(CropModel):
     def class_name(self, class_id: int) -> str:
         return self.names.get(class_id, str(class_id))
 
-    def classify(
-        self, frame: Frame, boxes: Sequence[Sequence[float]]
-    ) -> list[tuple[str, float]]:
+    def classify(self, frame: Frame, boxes: Sequence[Sequence[float]]) -> list[tuple[str, float]]:
         """The best class of each box of the frame, with its probability."""
         results: list[tuple[str, float]] = []
         for row in probabilities(self.run(frame, boxes)):
@@ -188,10 +186,7 @@ class ClassifyPlugin(VPipePlugin):
         with warming_up():
             self.model.warmup()
         details = f"{self.model.classes} classes, {len(self.model.names)} class names"
-        self._log(
-            f"{model_path}: {self.model.describe(details)}, "
-            f"ready in {time.monotonic() - start:.1f}s"
-        )
+        self._log(f"{model_path}: {self.model.describe(details)}, ready in {time.monotonic() - start:.1f}s")
 
     @classmethod
     def add_arguments(cls, parser: argparse.ArgumentParser) -> None:
@@ -199,8 +194,7 @@ class ClassifyPlugin(VPipePlugin):
             "--onnx",
             required=True,
             type=model_arg,
-            help="image classification model (.onnx): a path, or a file name in "
-            f"{models_dir()}",
+            help=f"image classification model (.onnx): a path, or a file name in {models_dir()}",
         )
         parser.add_argument(
             "--labels",
@@ -241,8 +235,7 @@ class ClassifyPlugin(VPipePlugin):
             "--std",
             type=per_channel,
             default=STD,
-            help="R,G,B (or one value) the pixels of a float input are then divided "
-            "by (default: 255)",
+            help="R,G,B (or one value) the pixels of a float input are then divided by (default: 255)",
         )
         parser.add_argument(
             "--batch",

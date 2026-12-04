@@ -46,8 +46,7 @@ def _meta(*boxes: list[float], cls: str = "plate") -> dict[str, Any]:
     return {
         "memory": {},
         "detections": [
-            {"id": f"det_{i}", "class": cls, "score": 0.9, "bbox": box}
-            for i, box in enumerate(boxes)
+            {"id": f"det_{i}", "class": cls, "score": 0.9, "bbox": box} for i, box in enumerate(boxes)
         ],
     }
 
@@ -64,10 +63,7 @@ def test_reads_the_text_inside_each_box(model_path: str, device: str) -> None:
         plugin = OcrPlugin(model_path, OCR_ALPHABET)
         # Alternating frames, enough for TinyJit to capture then replay: every call
         # must read the pixels of its own frame
-        results = [
-            _attributes(plugin, _frame(i % 2 == 0), _meta(LEFT, RIGHT))
-            for i in range(5)
-        ]
+        results = [_attributes(plugin, _frame(i % 2 == 0), _meta(LEFT, RIGHT)) for i in range(5)]
 
     for i, attributes in enumerate(results):
         assert attributes == ([BRIGHT, DARK] if i % 2 == 0 else [DARK, BRIGHT])
@@ -114,9 +110,7 @@ def test_a_model_with_a_fixed_batch_reads_one_crop_at_a_time(tmp_path: Path) -> 
         ("NHWC", "uint8", 1),
     ],
 )
-def test_reads_with_other_inputs(
-    tmp_path: Path, layout: str, dtype: str, channels: int
-) -> None:
+def test_reads_with_other_inputs(tmp_path: Path, layout: str, dtype: str, channels: int) -> None:
     path = tiny_ocr_onnx(tmp_path / "ocr.onnx", layout, dtype, channels)
     plugin = OcrPlugin(path, OCR_ALPHABET)
 
@@ -125,9 +119,7 @@ def test_reads_with_other_inputs(
     assert _attributes(plugin, _frame(), _meta(LEFT, RIGHT)) == [BRIGHT, DARK]
 
 
-def test_the_alphabet_and_pad_must_match_the_model(
-    model_path: str, tmp_path: Path
-) -> None:
+def test_the_alphabet_and_pad_must_match_the_model(model_path: str, tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="scores 5 characters per position, but "):
         OcrPlugin(model_path, "ABC_")
     with pytest.raises(ValueError, match="--pad '#' is not a character of"):

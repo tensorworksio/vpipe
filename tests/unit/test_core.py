@@ -178,10 +178,7 @@ def test_check_frame_raises_for_a_slot_that_holds_another_frame(arena: Arena) ->
     h, w, c = SHAPE
     arena.arena.write_frame_meta(slot_id, w, h, c, 42, 1_729_248_000_123_456)
     reader.check_frame(slot_id, 42)
-    message = (
-        f"Slot 0 of {arena.name} holds frame #42, not #3: "
-        "the slot was released and refilled"
-    )
+    message = f"Slot 0 of {arena.name} holds frame #42, not #3: the slot was released and refilled"
     with pytest.raises(StaleFrameError) as error:
         reader.check_frame(slot_id, 3)
     assert str(error.value) == message

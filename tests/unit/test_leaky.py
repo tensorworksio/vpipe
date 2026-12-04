@@ -77,9 +77,7 @@ def test_leaky_downstream_skips_to_the_newest_waiting_frame(arena: Arena) -> Non
 
 
 @pytest.mark.parametrize("leaky", ["no", "upstream", None])
-def test_other_modes_process_every_waiting_frame(
-    arena: Arena, leaky: str | None
-) -> None:
+def test_other_modes_process_every_waiting_frame(arena: Arena, leaky: str | None) -> None:
     lines = _frames(arena, 4, leaky)
 
     out, stderr = _run_with_a_backlog(lines[0], lines[1:])
@@ -89,9 +87,7 @@ def test_other_modes_process_every_waiting_frame(
     assert "skipped" not in stderr
 
 
-def test_leaky_downstream_keeps_the_frames_of_other_sources(
-    arena: Arena, shm_name: str
-) -> None:
+def test_leaky_downstream_keeps_the_frames_of_other_sources(arena: Arena, shm_name: str) -> None:
     other_name = f"{shm_name}_other"
     other = Arena(other_name, PyShmArena.create(other_name, NUM_SLOTS, FRAME_BYTES))
     try:

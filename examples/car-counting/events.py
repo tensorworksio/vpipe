@@ -130,8 +130,7 @@ def check_places(value: object) -> Places:
     for key in value:
         if key not in _KINDS:
             raise PlacesError(
-                f"unknown key {json.dumps(key)}: a places file has [[line]] and "
-                "[[zone]] tables"
+                f"unknown key {json.dumps(key)}: a places file has [[line]] and [[zone]] tables"
             )
     names: set[str] = set()
     lines: list[Line] = []
@@ -159,10 +158,7 @@ def check_places(value: object) -> Places:
             if kind == "line":
                 points = _points(table.get("points"), 2, 2)
                 if points is None:
-                    raise PlacesError(
-                        f"{where}.points must be 2 points [x, y], "
-                        "with x and y between 0 and 1"
-                    )
+                    raise PlacesError(f"{where}.points must be 2 points [x, y], with x and y between 0 and 1")
                 if points[0] == points[1]:
                     raise PlacesError(f"{where}.points are the same point")
                 lines.append(Line(name, (points[0], points[1]), source))
@@ -170,8 +166,7 @@ def check_places(value: object) -> Places:
                 points = _points(table.get("points"), 3, None)
                 if points is None:
                     raise PlacesError(
-                        f"{where}.points must be 3 points [x, y] or more, "
-                        "with x and y between 0 and 1"
+                        f"{where}.points must be 3 points [x, y] or more, with x and y between 0 and 1"
                     )
                 zones.append(Zone(name, points, source))
     return Places(tuple(lines), tuple(zones))
@@ -281,9 +276,7 @@ class Source:
         self._tracks: dict[int, _Track] = {}
         self._now: dict[str, dict[str, int]] = {}
 
-    def update(
-        self, detections: list[dict[str, Any]], size: tuple[int, int]
-    ) -> list[Event]:
+    def update(self, detections: list[dict[str, Any]], size: tuple[int, int]) -> list[Event]:
         """The events of one frame of `size` (width, height), without the fields of
         the frame (`source`, `frame_id`, `pts_ns`)."""
         self.frames += 1
@@ -304,10 +297,7 @@ class Source:
             for change in self._move(self._track(track_id), point):
                 if frame_context is None:
                     frame_context = context(detections)
-                events.append(
-                    change
-                    | {"track_id": track_id, "class": kind, "context": frame_context}
-                )
+                events.append(change | {"track_id": track_id, "class": kind, "context": frame_context})
         self._forget()
         for name, objects in now.items():
             if objects != self._now.get(name, {}):
@@ -337,9 +327,7 @@ class Source:
         for line in self.places.lines:
             direction = self._line(line, track.lines[line.name], point)
             if direction is not None:
-                events.append(
-                    {"event": "line_cross", "line": line.name, "direction": direction}
-                )
+                events.append({"event": "line_cross", "line": line.name, "direction": direction})
         for zone in self.places.zones:
             entered = self._zone(zone, track.zones[zone.name], point)
             if entered is not None:
@@ -422,9 +410,7 @@ def run(events: Events, lines: TextIO, output: TextIO) -> int:
                 failed += 1
                 print(f"events.py: line {number}: {error!r}", file=sys.stderr)
                 found = []
-            output.writelines(
-                json.dumps(event, separators=(",", ":")) + "\n" for event in found
-            )
+            output.writelines(json.dumps(event, separators=(",", ":")) + "\n" for event in found)
         output.flush()
     return failed
 
@@ -449,8 +435,7 @@ def main(argv: list[str] | None = None) -> int:
         "--forget-after",
         type=int,
         default=300,
-        help="frames of its source after which an unseen object is forgotten "
-        "(default: 300)",
+        help="frames of its source after which an unseen object is forgotten (default: 300)",
     )
     args = parser.parse_args(argv)
     if args.min_frames < 1 or args.forget_after < 1:

@@ -51,15 +51,11 @@ def _device_param(device: str) -> object:
     # The CPU device needs clang; GPUs need their driver
     return pytest.param(
         device,
-        marks=pytest.mark.skipif(
-            not _works(device), reason=f"Tinygrad can't run kernels on {device}"
-        ),
+        marks=pytest.mark.skipif(not _works(device), reason=f"Tinygrad can't run kernels on {device}"),
     )
 
 
-DEVICES = [_device_param("CPU")] + (
-    [_device_param(Device.DEFAULT)] if Device.DEFAULT != "CPU" else []
-)
+DEVICES = [_device_param("CPU")] + ([_device_param(Device.DEFAULT)] if Device.DEFAULT != "CPU" else [])
 
 
 # --- Tiny ONNX detectors for vpipe-detect, built by the tests: no model file --
@@ -159,9 +155,7 @@ def tiny_raw_detector_onnx(
     """A model whose output is the raw YOLO head RAW_ANCHORS, (1, 6, 8): anchor 0
     scores a person with the input's mean."""
     head = np.array(RAW_ANCHORS, dtype=np.float32).T[np.newaxis]
-    return tiny_detector_onnx(
-        path, input_shape, names=names, output=head, mean_at=(0, 4, 0)
-    )
+    return tiny_detector_onnx(path, input_shape, names=names, output=head, mean_at=(0, 4, 0))
 
 
 # --- A tiny ONNX text recognition model for vpipe-ocr --------------------------
@@ -299,9 +293,7 @@ def tiny_classifier_onnx(
         [
             numpy_helper.from_array(np.array(255, dtype=np.float32), "max"),
             numpy_helper.from_array(np.array(CLASSIFIER_GAIN, np.float32), "gain"),
-            numpy_helper.from_array(
-                np.array([0, 0, 0, classes - 3], dtype=np.int64), "pads"
-            ),
+            numpy_helper.from_array(np.array([0, 0, 0, classes - 3], dtype=np.int64), "pads"),
         ],
     )
     model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 17)])

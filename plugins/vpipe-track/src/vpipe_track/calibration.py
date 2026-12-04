@@ -77,9 +77,7 @@ class Camera:
         pinhole matrices, `z` must be 0: the floor."""
         if self.k is None:
             if z != 0:
-                raise ValueError(
-                    f"{self.id}: a homography only places points on the floor"
-                )
+                raise ValueError(f"{self.id}: a homography only places points on the floor")
             assert self.homography is not None
             pixels = np.column_stack([uv, np.ones(len(uv))])
             floor = pixels @ np.linalg.inv(self.homography).T
@@ -104,17 +102,11 @@ class Camera:
         width, height = self.size
         uv = self.project(world)
         mx, my = margin * width, margin * height
-        inside = (
-            (uv[:, 0] >= mx)
-            & (uv[:, 0] <= width - mx)
-            & (uv[:, 1] >= my)
-            & (uv[:, 1] <= height - my)
-        )
+        inside = (uv[:, 0] >= mx) & (uv[:, 0] <= width - mx) & (uv[:, 1] >= my) & (uv[:, 1] <= height - my)
         if not bool(inside.all()):
             return False
         return not self.areas or all(
-            any(inside_polygon(x, y, area) for area in self.areas)
-            for x, y in world[:, :2]
+            any(inside_polygon(x, y, area) for area in self.areas) for x, y in world[:, :2]
         )
 
 
@@ -156,24 +148,17 @@ def _camera(sensor: dict[str, Any]) -> Camera:
     sensor_id = sensor["id"]
     if not isinstance(sensor_id, str):
         raise TypeError("its id is not a string")
-    attributes = {
-        a.get("name"): a.get("value")
-        for a in sensor.get("attributes", [])
-        if isinstance(a, dict)
-    }
+    attributes = {a.get("name"): a.get("value") for a in sensor.get("attributes", []) if isinstance(a, dict)}
     size = None
     if "frameWidth" in attributes and "frameHeight" in attributes:
         size = (int(str(attributes["frameWidth"])), int(str(attributes["frameHeight"])))
     areas = [
-        [(float(p["x"]), float(p["y"])) for p in roi["roiCoordinates"]]
-        for roi in sensor.get("rois", [])
+        [(float(p["x"]), float(p["y"])) for p in roi["roiCoordinates"]] for roi in sensor.get("rois", [])
     ]
     if "intrinsicMatrix" in sensor and "extrinsicMatrix" in sensor:
         k = _matrix(sensor["intrinsicMatrix"], (3, 3), "intrinsicMatrix")
         extrinsic = _matrix(sensor["extrinsicMatrix"], (3, 4), "extrinsicMatrix")
-        return Camera(
-            sensor_id, size, k, extrinsic[:, :3], extrinsic[:, 3], areas=areas
-        )
+        return Camera(sensor_id, size, k, extrinsic[:, :3], extrinsic[:, 3], areas=areas)
     if "homography" in sensor:
         homography = _matrix(sensor["homography"], (3, 3), "homography")
         return Camera(sensor_id, size, homography=homography, areas=areas)

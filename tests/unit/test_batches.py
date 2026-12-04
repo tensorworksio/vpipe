@@ -48,10 +48,7 @@ def arenas(shm_name: str) -> Iterator[list[Arena]]:
     """Three arenas, named ..._a, ..._b and ..._c: one per source."""
     names = [f"{shm_name}_{suffix}" for suffix in "abc"]
     try:
-        yield [
-            Arena(name, PyShmArena.create(name, NUM_SLOTS, FRAME_BYTES))
-            for name in names
-        ]
+        yield [Arena(name, PyShmArena.create(name, NUM_SLOTS, FRAME_BYTES)) for name in names]
     finally:
         for name in names:
             shm_path(name).unlink(missing_ok=True)
@@ -163,9 +160,7 @@ def test_a_plugin_cant_batch_frames_and_read_only_the_json() -> None:
     with pytest.raises(TypeError, match="overrides both process_frame"):
 
         class Plugin(VPipePlugin):
-            def process_frames(
-                self, frames: list[Frame], metas: list[Meta]
-            ) -> list[Meta | None]:
+            def process_frames(self, frames: list[Frame], metas: list[Meta]) -> list[Meta | None]:
                 return list(metas)
 
             def process_meta(self, meta: Meta) -> Meta:
@@ -173,9 +168,7 @@ def test_a_plugin_cant_batch_frames_and_read_only_the_json() -> None:
 
 
 def _waiting(*arenas: str | None) -> "deque[vpipe.plugin._Waiting]":
-    return deque(
-        vpipe.plugin._Waiting(n, b"{}", arena, None) for n, arena in enumerate(arenas)
-    )
+    return deque(vpipe.plugin._Waiting(n, b"{}", arena, None) for n, arena in enumerate(arenas))
 
 
 def test_one_per_arena_takes_the_first_line_of_each_source() -> None:

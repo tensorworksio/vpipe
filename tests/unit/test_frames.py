@@ -51,9 +51,7 @@ def test_frame_outlives_its_plugin(arena: Arena) -> None:
     assert (frame == 9).all()
 
 
-def test_arena_is_opened_once_per_process(
-    arena: Arena, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_arena_is_opened_once_per_process(arena: Arena, monkeypatch: pytest.MonkeyPatch) -> None:
     opened: list[str] = []
 
     class CountingArena:

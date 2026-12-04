@@ -132,8 +132,7 @@ def main() -> None:
         action="append",
         required=True,
         metavar="ID=VIDEO",
-        help="a camera's id, the name of its arena, and its video file (repeat, top "
-        "to bottom)",
+        help="a camera's id, the name of its arena, and its video file (repeat, top to bottom)",
     )
     parser.add_argument(
         "--floor",
@@ -145,15 +144,12 @@ def main() -> None:
     parser.add_argument(
         "--area",
         metavar="X1,Y1,X2,Y2",
-        help="the part of the map to show, in meters (default: around the tracks "
-        "and the cameras)",
+        help="the part of the map to show, in meters (default: around the tracks and the cameras)",
     )
     parser.add_argument("--fps", type=float, default=10.0, help="of the inputs")
     args = parser.parse_args()
 
-    cameras = [
-        ("/" + cam_id, cam_id, video) for cam_id, video in map(_pair, args.camera)
-    ]
+    cameras = [("/" + cam_id, cam_id, video) for cam_id, video in map(_pair, args.camera)]
     lines: dict[tuple[str, int], dict[str, Any]] = {}
     for raw in sys.stdin:
         sys.stdout.write(raw)
@@ -235,9 +231,7 @@ def main() -> None:
             top = i * TILE_H
             if len(tile) == size:
                 frame: NDArray[np.uint8] = np.frombuffer(tile, np.uint8)
-                canvas.paste(
-                    Image.fromarray(frame.reshape(TILE_H, TILE_W, 3)), (0, top)
-                )
+                canvas.paste(Image.fromarray(frame.reshape(TILE_H, TILE_W, 3)), (0, top))
             line = lines.get((shm, n), {})
             if "memory" in line:
                 frame_h, frame_w = line["memory"]["shape"][:2]
@@ -267,9 +261,7 @@ def main() -> None:
             )
             # The camera on the map
             mx, my = floor_map.on_map(*centers[cam_id][:2])
-            draw.rectangle(
-                (TILE_W + mx - 6, my - 6, TILE_W + mx + 6, my + 6), fill=(255, 0, 255)
-            )
+            draw.rectangle((TILE_W + mx - 6, my - 6, TILE_W + mx + 6, my + 6), fill=(255, 0, 255))
             draw.text(
                 (TILE_W + mx + 9, my - 9),
                 cam_id[-1],
@@ -304,9 +296,7 @@ def main() -> None:
             if 1.0 < time - t < UNSEEN_S and later(places, name, time):
                 mx, my = floor_map.on_map(x, y)
                 mx += TILE_W
-                draw.ellipse(
-                    (mx - 9, my - 9, mx + 9, my + 9), outline=colors(name), width=3
-                )
+                draw.ellipse((mx - 9, my - 9, mx + 9, my + 9), outline=colors(name), width=3)
                 draw.text(
                     (mx + 12, my - 10),
                     f"{name}  unseen {time - t:.0f} s",
@@ -355,9 +345,7 @@ def label(det: dict[str, Any]) -> str | None:
     return f"{det['class']} #{det['track_id']}"
 
 
-def later(
-    places: list[tuple[float, str | None, float, float]], name: str, time: float
-) -> bool:
+def later(places: list[tuple[float, str | None, float, float]], name: str, time: float) -> bool:
     """Whether an id is seen again after a time: it is unseen, not gone."""
     return any(g == name and t > time for t, g, _, _ in places)
 

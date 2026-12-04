@@ -50,9 +50,7 @@ def test_frame_tensor_holds_the_frame(arena: Arena, device: str) -> None:
 
 
 @pytest.mark.parametrize("device", DEVICES)
-def test_frame_tensor_wraps_the_slot_until_it_is_copied(
-    arena: Arena, device: str
-) -> None:
+def test_frame_tensor_wraps_the_slot_until_it_is_copied(arena: Arena, device: str) -> None:
     frame = _gradient_frame(arena)
     before = frame.copy()
     copied = frame_tensor(frame).to(device).realize()
@@ -102,9 +100,7 @@ def test_crop_widens_to_whole_pixels_and_clamps(arena: Arena, device: str) -> No
     assert (crop(image, [-5, 60, 70, 99]).numpy() == frame[60:64, 0:64]).all()
 
 
-@pytest.mark.parametrize(
-    "bbox", [[70, 0, 80, 10], [0, -10, 10, 0], [5, 5, 5, 10], [10, 10, 5, 20]]
-)
+@pytest.mark.parametrize("bbox", [[70, 0, 80, 10], [0, -10, 10, 0], [5, 5, 5, 10], [10, 10, 5, 20]])
 def test_crop_rejects_boxes_outside_the_image(bbox: list[float]) -> None:
     image = Tensor.empty(*SHAPE)
     with pytest.raises(ValueError, match="outside the 64x64 image"):
@@ -166,13 +162,9 @@ def test_letterbox_maps_boxes_back_to_the_frame() -> None:
     box = Letterbox.fit((1080, 1920), (640, 640))  # scale 1/3, 140 px bands
 
     boxes = np.array([[0, 140, 640, 500], [10, 150, 20, 170]], dtype=np.float32)
-    np.testing.assert_allclose(
-        box.to_frame(boxes), [[0, 0, 1920, 1080], [30, 30, 60, 90]], rtol=1e-6
-    )
+    np.testing.assert_allclose(box.to_frame(boxes), [[0, 0, 1920, 1080], [30, 30, 60, 90]], rtol=1e-6)
     # Boxes that spill into the bands are clamped to the frame
-    np.testing.assert_allclose(
-        box.to_frame(np.array([[-8, 100, 700, 600]])), [[0, 0, 1920, 1080]]
-    )
+    np.testing.assert_allclose(box.to_frame(np.array([[-8, 100, 700, 600]])), [[0, 0, 1920, 1080]])
     assert box.to_frame(np.empty((0, 4))).shape == (0, 4)
 
 
@@ -193,9 +185,7 @@ def test_letterbox_pads_around_the_resized_image(device: str) -> None:
 
 
 @pytest.mark.parametrize("device", DEVICES)
-def test_letterbox_keeps_the_pixels_when_no_resize_is_needed(
-    arena: Arena, device: str
-) -> None:
+def test_letterbox_keeps_the_pixels_when_no_resize_is_needed(arena: Arena, device: str) -> None:
     frame = _gradient_frame(arena)
     image = crop(frame_tensor(frame).to(device), [0, 0, 64, 32])  # 32x64
 
@@ -275,9 +265,7 @@ def test_an_input_spec_reads_both_layouts() -> None:
         ((1, 3, 8, 8), dtypes.int32, "expected a uint8 or float input"),
     ],
 )
-def test_an_input_spec_rejects_other_inputs(
-    shape: tuple[str | int, ...], dtype: DType, error: str
-) -> None:
+def test_an_input_spec_rejects_other_inputs(shape: tuple[str | int, ...], dtype: DType, error: str) -> None:
     with pytest.raises(ValueError, match=f"^m.onnx: .*{error}"):
         InputSpec.read("m.onnx", shape, dtype)
 

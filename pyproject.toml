@@ -79,7 +79,7 @@ module-name = "vpipe._core"
 # ruff format is black's style; ruff check runs its default rules, isort's black
 # profile (I) and the annotations that mypy --strict required (ANN)
 [tool.ruff]
-line-length = 88
+line-length = 110
 target-version = "py312"
 
 [tool.ruff.format]

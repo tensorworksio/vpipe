@@ -11,9 +11,7 @@ from helpers import tiny_classifier_onnx, tiny_detector_onnx
 
 
 @pytest.mark.parametrize("color", ["red", "blue"])
-def test_the_label_of_each_box_flows_from_source_to_sink(
-    tmp_path: Path, shm_name: str, color: str
-) -> None:
+def test_the_label_of_each_box_flows_from_source_to_sink(tmp_path: Path, shm_name: str, color: str) -> None:
     detector = tiny_detector_onnx(tmp_path / "detector.onnx")
     classifier = tiny_classifier_onnx(tmp_path / "classifier.onnx", batch=4)
     frames = f"color=c={color}:size=64x48:rate=25"
@@ -36,9 +34,7 @@ def test_the_label_of_each_box_flows_from_source_to_sink(
     assert not shm_path(shm_name).exists()
 
 
-def test_fixed_regions_are_classified_without_a_detector(
-    tmp_path: Path, shm_name: str
-) -> None:
+def test_fixed_regions_are_classified_without_a_detector(tmp_path: Path, shm_name: str) -> None:
     classifier = tiny_classifier_onnx(tmp_path / "classifier.onnx")
     # A red frame, with its right half blue
     frames = "color=c=red:size=64x48:rate=25,drawbox=x=32:w=32:color=blue:t=fill"

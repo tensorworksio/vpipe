@@ -61,9 +61,7 @@ CounterPlugin().run()
 """
 
 
-def _run(
-    lines: list[bytes], on_error: str = "pass"
-) -> subprocess.CompletedProcess[bytes]:
+def _run(lines: list[bytes], on_error: str = "pass") -> subprocess.CompletedProcess[bytes]:
     return subprocess.run(
         [sys.executable, "-c", COUNTER_SCRIPT, on_error],
         input=b"".join(line + b"\n" for line in lines),
@@ -246,9 +244,7 @@ def test_help_offers_no_drop(capsys: pytest.CaptureFixture[str]) -> None:
 
 
 def test_a_plugin_reads_the_frames_or_only_the_json() -> None:
-    with pytest.raises(
-        TypeError, match="overrides both process_frame and process_meta"
-    ):
+    with pytest.raises(TypeError, match="overrides both process_frame and process_meta"):
 
         class Both(Reader):
             def process_frame(self, frame: Any, meta: dict[str, Any]) -> None:

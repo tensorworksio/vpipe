@@ -107,9 +107,7 @@ PIPELINE_TIMEOUT = 60.0
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     """The tests directly in tests/ run whole pipelines: they are integration tests,
     skipped when ffmpeg or the binaries are missing."""
-    missing = [
-        Path(b).name for b in (SOURCE, SINK, PROBE, VIEW, TEE) if not Path(b).exists()
-    ]
+    missing = [Path(b).name for b in (SOURCE, SINK, PROBE, VIEW, TEE) if not Path(b).exists()]
     for item in items:
         if item.path.parent != TESTS:
             continue
@@ -119,8 +117,7 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
         if missing:
             item.add_marker(
                 pytest.mark.skip(
-                    reason=f"{', '.join(missing)} not built in {BIN_DIR}: "
-                    "run `uv run invoke integration`"
+                    reason=f"{', '.join(missing)} not built in {BIN_DIR}: run `uv run invoke integration`"
                 )
             )
 

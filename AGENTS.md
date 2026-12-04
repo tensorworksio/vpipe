@@ -125,7 +125,7 @@ Run `uv run invoke fmt`, then `uv run invoke check`. Install the Git hooks once,
 
 ### Python
 
-- `ruff format` formats the code in black's style, with an 88-character line length, and `ruff check` sorts the imports like isort's black profile (`I`). The Python blocks of the READMEs aren't formatted.
+- `ruff format` formats the code in black's style, with a 110-character line length, and `ruff check` sorts the imports like isort's black profile (`I`). The Python blocks of the READMEs aren't formatted.
 - `ruff check` also runs its default rules, and requires complete type annotations on every function and method (`ANN`, `tests/` and `tasks/` included). Silence a rule on one line with `# noqa: <code>` and a comment explaining why.
 - `ty` checks the types, with the rules that mypy's strict mode had turned on (`[tool.ty.rules]`), and warnings fail too. A `# ty: ignore[<rule>]` comment that has nothing to ignore is an error.
 - If you change the PyO3 interface (`crates/vpipe-py/src/lib.rs`), you **must** update `python/vpipe/_core.pyi` in the same change.

@@ -52,9 +52,7 @@ def _protect_stdout(name: str) -> int:
         # what's printed shows up in order with the logs
         if isinstance(sys.stdout, io.TextIOWrapper):
             sys.stdout.reconfigure(line_buffering=True)
-        threading.Thread(
-            target=_watch_stdout, args=(_pipe_fd, name), name="vpipe-watch", daemon=True
-        ).start()
+        threading.Thread(target=_watch_stdout, args=(_pipe_fd, name), name="vpipe-watch", daemon=True).start()
     return _pipe_fd
 
 
@@ -238,9 +236,7 @@ class VPipePlugin:
             default=cls.on_error,
             help=f"what to do with a line that fails: {what} (default: %(default)s)",
         )
-        parser.add_argument(
-            "-V", "--version", action=_Version, plugin=cls, help="print the version"
-        )
+        parser.add_argument("-V", "--version", action=_Version, plugin=cls, help="print the version")
         cls.add_arguments(parser)
         return parser
 
@@ -332,9 +328,7 @@ class VPipePlugin:
         """
         return meta
 
-    def process_frames(
-        self, frames: list[Frame], metas: list[Meta]
-    ) -> list[Meta | None]:
+    def process_frames(self, frames: list[Frame], metas: list[Meta]) -> list[Meta | None]:
         """Override instead of `process_frame` to process several frames at once,
         such as a model's batch.
 
@@ -406,10 +400,7 @@ class VPipePlugin:
             self._process_lines(pipe_out)
             _close_pipe(pipe_out)
             if self._skipped_lines:
-                self._log(
-                    f"{self._skipped_lines} frame(s) skipped for newer ones "
-                    "(leaky downstream)"
-                )
+                self._log(f"{self._skipped_lines} frame(s) skipped for newer ones (leaky downstream)")
             if self._failed_lines:
                 self._log(f"{self._failed_lines} line(s) failed")
                 sys.exit(1)
@@ -495,9 +486,7 @@ class VPipePlugin:
         """Leaky downstream: skips the waiting frames of an arena that has a newer
         frame waiting too, and releases their slots, so the plugin works on the
         freshest frame. The lines of other arenas, or other modes, stay in order."""
-        newest = {
-            line.leaky_arena: line.line_no for line in waiting if line.leaky_arena
-        }
+        newest = {line.leaky_arena: line.line_no for line in waiting if line.leaky_arena}
         if len(newest) == sum(line.leaky_arena is not None for line in waiting):
             return  # at most one leaky line per arena: nothing to skip
         kept: list[_Waiting] = []
@@ -564,14 +553,9 @@ class VPipePlugin:
         if not ready:
             return results
         try:
-            updated = self.process_frames(
-                [frame for _, frame, _ in ready], [meta for _, _, meta in ready]
-            )
+            updated = self.process_frames([frame for _, frame, _ in ready], [meta for _, _, meta in ready])
             if len(updated) != len(ready):
-                raise TypeError(
-                    f"process_frames returned {len(updated)} entries for "
-                    f"{len(ready)} frames"
-                )
+                raise TypeError(f"process_frames returned {len(updated)} entries for {len(ready)} frames")
         except BrokenPipeError:
             raise
         except Exception as error:
@@ -596,9 +580,7 @@ class VPipePlugin:
             results[index] = updated_meta
         return results
 
-    def _on_failure(
-        self, line_no: int, raw_line: bytes, error: Exception
-    ) -> Meta | None:
+    def _on_failure(self, line_no: int, raw_line: bytes, error: Exception) -> Meta | None:
         self._failed_lines += 1
         message = f"{type(error).__name__}: {error}"
         if isinstance(error, (orjson.JSONDecodeError, ProtocolError, StaleFrameError)):

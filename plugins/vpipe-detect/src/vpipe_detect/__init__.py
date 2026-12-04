@@ -69,15 +69,11 @@ class DetectionModel:
     (`imgsz`), when it isn't fixed in the file.
     """
 
-    def __init__(
-        self, model_path: str, max_candidates: int = 1000, labels: str | None = None
-    ) -> None:
+    def __init__(self, model_path: str, max_candidates: int = 1000, labels: str | None = None) -> None:
         self.model_path = model_path
         runner = OnnxRunner(model_path)
         if len(runner.graph_inputs) != 1:
-            raise ValueError(
-                f"{model_path}: expected one input, found {list(runner.graph_inputs)}"
-            )
+            raise ValueError(f"{model_path}: expected one input, found {list(runner.graph_inputs)}")
         ((self.input_name, spec),) = runner.graph_inputs.items()
         self.input_dtype = spec.dtype
         self.size = self._input_size(model_path, spec.shape)
@@ -108,10 +104,7 @@ class DetectionModel:
     @staticmethod
     def _input_size(model_path: str, shape: tuple[str | int, ...]) -> tuple[int, int]:
         if len(shape) != 4 or shape[1] != 3:
-            raise ValueError(
-                f"{model_path}: expected a (batch, 3, height, width) input, "
-                f"found {shape}"
-            )
+            raise ValueError(f"{model_path}: expected a (batch, 3, height, width) input, found {shape}")
         height, width = shape[2], shape[3]
         if isinstance(height, int) and isinstance(width, int):
             return height, width
@@ -121,11 +114,7 @@ class DetectionModel:
             imgsz = ast.literal_eval(onnx_metadata(model_path).get("imgsz", ""))
         except (ValueError, SyntaxError):
             imgsz = None
-        if (
-            isinstance(imgsz, list)
-            and len(imgsz) == 2
-            and all(isinstance(n, int) and n > 0 for n in imgsz)
-        ):
+        if isinstance(imgsz, list) and len(imgsz) == 2 and all(isinstance(n, int) and n > 0 for n in imgsz):
             return imgsz[0], imgsz[1]
         raise ValueError(
             f"{model_path}: the input size isn't fixed ({shape}), and the file has "
@@ -199,9 +188,7 @@ class DetectionModel:
         self.head = self._head(self.output_shape, len(images))
         rows: Tensor = output.float()
         if self.head == "raw":
-            rows = Tensor.stack(
-                *(self._candidates(rows[i]) for i in range(len(images)))
-            )
+            rows = Tensor.stack(*(self._candidates(rows[i]) for i in range(len(images))))
         return rows.realize()
 
     def _candidates(self, head: Tensor) -> Tensor:
@@ -449,9 +436,7 @@ class DetectPlugin(VPipePlugin):
         assert updated is not None
         return updated
 
-    def process_frames(
-        self, frames: list[Frame], metas: list[Meta]
-    ) -> list[Meta | None]:
+    def process_frames(self, frames: list[Frame], metas: list[Meta]) -> list[Meta | None]:
         batch = self.batch or self.sources
         if self.model.fixed_batch == 1 and self.sources > 1:
             if not self._warned_fixed_batch:
@@ -468,9 +453,7 @@ class DetectPlugin(VPipePlugin):
             self._compile(batch)
             self._log(f"batches of {size} ready in {time.monotonic() - start:.1f}s")
         images = [frame_tensor(frame) for frame in frames]
-        results = self.model.detect_batch(
-            images, batch, self.conf, self.classes, self.iou, self.max_det
-        )
+        results = self.model.detect_batch(images, batch, self.conf, self.classes, self.iou, self.max_det)
         for meta, rows in zip(metas, results):
             detections: list[Detection] = meta.setdefault("detections", [])
             for x1, y1, x2, y2, score, class_id in rows.tolist():

@@ -92,9 +92,7 @@ def test_a_line_whose_slot_holds_another_frame_fails_before_process_frame(
     assert result.returncode == 1
     error = _stale_error(arena, slot_id, 5, 3)
     # Passed on as it came in: the plugin never saw it
-    assert _out(result) == [
-        {**line, "errors": [{"stage": "Plugin", "error": f"StaleFrameError: {error}"}]}
-    ]
+    assert _out(result) == [{**line, "errors": [{"stage": "Plugin", "error": f"StaleFrameError: {error}"}]}]
     stderr = result.stderr.decode()
     assert f"line 1: StaleFrameError: {error}" in stderr
     assert "Traceback" not in stderr
@@ -120,12 +118,8 @@ def test_a_line_whose_frame_matches_its_slot_goes_through(arena: Arena) -> None:
         arena.arena.release_slot(slot)
 
 
-@pytest.mark.parametrize(
-    ("action", "found"), [("refill", "holds frame #99"), ("filling", "is being")]
-)
-def test_a_slot_refilled_during_process_frame_fails_the_line(
-    arena: Arena, action: str, found: str
-) -> None:
+@pytest.mark.parametrize(("action", "found"), [("refill", "holds frame #99"), ("filling", "is being")])
+def test_a_slot_refilled_during_process_frame_fails_the_line(arena: Arena, action: str, found: str) -> None:
     slot_id = acquire(arena, 0, 5)
     line = {"frame_id": 5, "memory": arena.memory(slot_id), "refill": True}
     result = _run([line], action=action)
@@ -146,9 +140,7 @@ def test_on_error_drop_drops_a_stale_line_without_releasing_its_slot(
 ) -> None:
     slot_id, line = _refilled(arena, 3)
     fresh = acquire(arena, 0, 7)
-    result = _run(
-        [line, {"frame_id": 7, "memory": arena.memory(fresh)}], on_error="drop"
-    )
+    result = _run([line, {"frame_id": 7, "memory": arena.memory(fresh)}], on_error="drop")
 
     assert result.returncode == 1
     assert [line["frame_id"] for line in _out(result)] == [7]

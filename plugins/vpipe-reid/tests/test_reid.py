@@ -48,8 +48,7 @@ def _meta(*boxes: list[float], cls: str = "person") -> dict[str, Any]:
     return {
         "memory": {},
         "detections": [
-            {"id": f"det_{i}", "class": cls, "score": 0.9, "bbox": box}
-            for i, box in enumerate(boxes)
+            {"id": f"det_{i}", "class": cls, "score": 0.9, "bbox": box} for i, box in enumerate(boxes)
         ],
     }
 
@@ -62,17 +61,12 @@ def _embeddings(plugin: ReidPlugin, frame: Frame, meta: dict[str, Any]) -> list[
 
 
 @pytest.mark.parametrize("device", DEVICES)
-def test_each_box_gets_the_embedding_of_its_own_pixels(
-    model_path: str, device: str
-) -> None:
+def test_each_box_gets_the_embedding_of_its_own_pixels(model_path: str, device: str) -> None:
     with Context(DEV=device):
         plugin = unit(model_path)
         # Alternating frames, enough for TinyJit to capture then replay: every call
         # must read the pixels of its own frame
-        results = [
-            _embeddings(plugin, _frame(i % 2 == 0), _meta(LEFT, RIGHT))
-            for i in range(5)
-        ]
+        results = [_embeddings(plugin, _frame(i % 2 == 0), _meta(LEFT, RIGHT)) for i in range(5)]
 
     for i, embeddings in enumerate(results):
         assert embeddings == ([RED, BLUE] if i % 2 == 0 else [BLUE, RED])
@@ -141,9 +135,7 @@ def test_a_model_with_a_fixed_batch_gets_padded_batches(tmp_path: Path) -> None:
 
 
 def test_a_uint8_model_gets_the_pixels_as_they_are(tmp_path: Path) -> None:
-    path = tiny_classifier_onnx(
-        tmp_path / "u8.onnx", layout="NHWC", dtype="uint8", softmax=False
-    )
+    path = tiny_classifier_onnx(tmp_path / "u8.onnx", layout="NHWC", dtype="uint8", softmax=False)
     plugin = ReidPlugin(path)
 
     assert _embeddings(plugin, _frame(), _meta(LEFT, RIGHT)) == [RED, BLUE]
