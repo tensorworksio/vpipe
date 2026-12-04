@@ -1,17 +1,39 @@
 import re
 import shutil
 from pathlib import Path
+from typing import Any
 
 import pytest
+from invoke.context import Context
+from invoke.runners import Result
 
 import tasks
-from tasks import release
+from tasks import dev, release
 from vpipe import VPIPE_VERSION
 
 
 def test_tasks_do_not_forward_stdin() -> None:
     # invoke crashes on Python 3.14 when it forwards a key press (see tasks/__init__.py)
     assert tasks.ns.configuration()["run"]["in_stream"] is False
+
+
+@pytest.mark.parametrize("integration", [True, False])
+def test_check_skips_the_integration_tests_when_told_to(
+    monkeypatch: pytest.MonkeyPatch, integration: bool
+) -> None:
+    commands: list[str] = []
+
+    class Recording(Context):
+        def run(self, command: str, **kwargs: Any) -> Result:
+            commands.append(command)
+            return Result()
+
+    # The real build would replace vpipe._core, which the tests are running
+    monkeypatch.setattr(dev, "build", lambda c: None)
+    dev.check(Recording(), integration=integration)
+    assert "ty check" in commands
+    assert 'pytest -m "not integration"' in commands
+    assert ("pytest -m integration -v" in commands) is integration
 
 
 # The files that hold the version, copied into tmp_path by the `repo` fixture

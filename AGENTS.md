@@ -23,6 +23,7 @@ This file defines the architecture rules, tooling, formatting, typing and testin
 | `CHANGELOG.md` | — | What each release changes, starting with the protocol and layout it speaks. One version for the whole repository: `uv run invoke bump` writes it, `release-check` checks it ([§4](#4-task-runner-tasks)) | — |
 | `Cargo.toml` | — | Rust workspace and shared dependency versions | — |
 | `pyproject.toml` | — | Python package `vpipe` (maturin backend), the uv workspace of the plugins, and the ruff and ty configs | — |
+| `.pre-commit-config.yaml` | YAML | The Git hooks: ruff and rustfmt before each commit, the build, ty and the unit tests before each push (§5) | — |
 | `.python-version` | — | Python version used by `uv` for the dev environment (3.14) | — |
 
 ---
@@ -105,7 +106,7 @@ uv run invoke                  # default task: fmt, lint, typecheck, build, test
 | `uv run invoke build [--debug]` | `maturin develop --release` (→ `vpipe._core`) + `cargo build --workspace --release` | build outputs |
 | `uv run invoke test` | `cargo test --workspace` + `pytest -m "not integration"` | — |
 | `uv run invoke integration` | `build`, then `pytest -m integration`: whole pipelines with the release binaries (needs `ffmpeg`) | build outputs |
-| `uv run invoke check` | `fmt --check`, `lint`, `typecheck`, `build`, `test`, integration tests. Use it before every commit. CI runs it on Linux and macOS (`.github/workflows/ci.yml`), with a test of `install.sh`, only for `master` (§9) | — |
+| `uv run invoke check [--no-integration]` | `fmt --check`, `lint`, `typecheck`, `build`, `test`, integration tests (but with `--no-integration`). Use it before every commit. CI runs it on Linux and macOS (`.github/workflows/ci.yml`), with a test of `install.sh`, only for `master` (§9) | — |
 | `uv run invoke wheels` | Builds every package (`vpipe`, for this platform, and each plugin) into `target/wheels`, fails if one holds a file Git doesn't track, then installs them all in a new environment and runs each command | build outputs |
 | `uv run invoke bump X.Y.Z` | Writes the version in every project (the Cargo workspace, `vpipe`, each plugin and its `vpipe>=X.Y.Z,<X.Y+1` requirement), then refreshes `Cargo.lock` and `uv.lock`. `X.Y.ZrcN` for a pre-release | ✅ |
 | `uv run invoke release-check [--tag vX.Y.Z]` | Fails unless every project has the same version, the lock files match, and `CHANGELOG.md` has a dated section for it that starts with the code's protocol and layout | — |
@@ -120,7 +121,7 @@ When you add a new routine command (a new linter, a benchmark, …), add it as a
 
 ## 5. Formatting, linting & typing (required before every commit)
 
-Run `uv run invoke fmt`, then `uv run invoke check`.
+Run `uv run invoke fmt`, then `uv run invoke check`. Install the Git hooks once, with `uv run pre-commit install` (`.pre-commit-config.yaml`). Before each commit, `ruff check --fix`, `ruff format` and `cargo fmt` fix the files staged: when they change one, the commit stops, so stage their changes and commit again. Before each push, three hooks run `uv run invoke build`, `typecheck` and `test`: they build, type-check and run the unit tests, Rust and Python, and stop the push when one fails.
 
 ### Python
 

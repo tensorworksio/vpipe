@@ -297,6 +297,7 @@ uv run invoke test          # Rust tests + Python unit tests
 uv run invoke integration   # build, then run whole pipelines (needs ffmpeg)
 uv run invoke check         # formatting, lint, types, build and every test: run it before each commit
 uv run invoke fmt           # format the Python and Rust code
+uv run pre-commit install   # once: format before each commit; build, ty and unit tests before each push
 ```
 
 The unit tests (`tests/unit/`, and the `tests/` of each plugin) need no binary. The integration tests, directly in `tests/` with one file per stage, run real pipelines of release binaries and plugins on inputs that ffmpeg makes on the fly, so no test media is needed. Every test checks that no arena file is left behind, and a pipeline still running after 60 s is killed, which fails its test instead of blocking the run. Rebuild with `uv run invoke build` after changing Rust code, and `uv run invoke --list` lists every task.
