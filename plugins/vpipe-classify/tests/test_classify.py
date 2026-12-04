@@ -285,6 +285,7 @@ def test_bad_options_are_usage_errors(
         text=True,
         cwd=tmp_path,
         env={**os.environ, "VPIPE_MODELS": str(tmp_path / "models")},
+        check=False,
     )
     assert result.returncode == 2
     assert error in result.stderr

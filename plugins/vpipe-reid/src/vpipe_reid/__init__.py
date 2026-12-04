@@ -125,13 +125,12 @@ class ReidPlugin(VPipePlugin):
             "--onnx",
             required=True,
             type=model_arg,
-            help="Re-ID model (.onnx): a path, or a file name in " f"{models_dir()}",
+            help=f"Re-ID model (.onnx): a path, or a file name in {models_dir()}",
         )
         parser.add_argument(
             "--on",
             type=name_list,
-            help="comma-separated classes of the detections to describe "
-            "(default: all)",
+            help="comma-separated classes of the detections to describe (default: all)",
         )
         parser.add_argument(
             "--attribute",
@@ -144,14 +143,14 @@ class ReidPlugin(VPipePlugin):
             type=per_channel,
             default=MEAN,
             help="R,G,B (or one value) subtracted from the pixels, in [0, 255], of "
-            "a float input (default: ImageNet's, %s)" % ",".join(map(str, MEAN)),
+            f"a float input (default: ImageNet's, {','.join(map(str, MEAN))})",
         )
         parser.add_argument(
             "--std",
             type=per_channel,
             default=STD,
             help="R,G,B (or one value) the pixels of a float input are then divided "
-            "by (default: ImageNet's, %s)" % ",".join(map(str, STD)),
+            f"by (default: ImageNet's, {','.join(map(str, STD))})",
         )
         parser.add_argument(
             "--batch",
@@ -175,7 +174,7 @@ class ReidPlugin(VPipePlugin):
         if not targets:
             return meta
         embeddings = self.model.embed(frame, [d["bbox"] for d in targets])
-        for detection, embedding in zip(targets, embeddings):
+        for detection, embedding in zip(targets, embeddings.tolist()):
             attributes = detection.setdefault("attributes", {})
             attributes[self.attribute] = [round(float(v), DECIMALS) for v in embedding]
         return meta

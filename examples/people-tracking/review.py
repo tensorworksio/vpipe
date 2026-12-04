@@ -152,7 +152,8 @@ def main() -> None:
         print("review.py: no detection on the floor, no video", file=sys.stderr)
         return
 
-    sensors = {s["id"]: s for s in json.load(open(args.calibration))["sensors"]}
+    with open(args.calibration) as file:
+        sensors = {s["id"]: s for s in json.load(file)["sensors"]}
     centers = {}
     for _, cam_id, _ in cameras:
         e = np.array(sensors[cam_id]["extrinsicMatrix"], float)

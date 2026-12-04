@@ -139,8 +139,7 @@ class OcrPlugin(VPipePlugin):
         parser.add_argument(
             "--ctc",
             action="store_true",
-            help="a CTC model: a character repeated on the next positions is read "
-            "once",
+            help="a CTC model: a character repeated on the next positions is read once",
         )
         parser.add_argument(
             "--min-width",

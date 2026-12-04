@@ -512,7 +512,7 @@ def plugin(tmp_path: Path, clock: Clock, written: list[Meta]) -> TrackPlugin:
         ["--calibration", path, "--height", "person=1.8", "--sigma", "person=0.3"]
     )
     plugin._clock = clock
-    plugin.emit = written.append  # type: ignore[method-assign, assignment]
+    plugin.emit = lambda meta: written.append(meta)  # type: ignore[method-assign]
     return plugin
 
 

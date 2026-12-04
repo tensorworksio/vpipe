@@ -42,7 +42,8 @@ def _works(device: str) -> bool:
         from tinygrad.tensor import Tensor
 
         return bool((Tensor([1, 2], device=device) + 1).tolist() == [2, 3])
-    except Exception:
+    # Any failure means the device can't run here
+    except Exception:  # noqa: BLE001
         return False
 
 

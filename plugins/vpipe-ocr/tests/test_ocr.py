@@ -196,6 +196,7 @@ def test_vpipe_ocr_reports_a_missing_model_without_a_traceback(
         text=True,
         cwd=tmp_path,
         env={**os.environ, "VPIPE_MODELS": str(tmp_path / "models")},
+        check=False,
     )
     assert result.returncode == 2
     assert "error: argument --onnx: model missing.onnx not found" in result.stderr

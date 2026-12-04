@@ -124,7 +124,7 @@ def test_to_nchw_makes_a_float_batch(arena: Arena, device: str) -> None:
 
 @pytest.mark.parametrize("device", DEVICES)
 def test_to_nchw_resizes(device: str) -> None:
-    from tinygrad.dtype import DType, dtypes
+    from tinygrad.dtype import dtypes
 
     # A flat image stays flat whatever the interpolation
     flat = Tensor.full((40, 30, 3), 51, dtype=dtypes.uint8, device=device)
@@ -178,7 +178,7 @@ def test_letterbox_maps_boxes_back_to_the_frame() -> None:
 
 @pytest.mark.parametrize("device", DEVICES)
 def test_letterbox_pads_around_the_resized_image(device: str) -> None:
-    from tinygrad.dtype import DType, dtypes
+    from tinygrad.dtype import dtypes
 
     flat = Tensor.full((40, 80, 3), 51, dtype=dtypes.uint8, device=device)
     batch, box = letterbox(flat, (32, 32))

@@ -20,7 +20,7 @@ import contextlib
 import ctypes
 import math
 import sys
-from collections.abc import Iterator, Sequence
+from collections.abc import Generator, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -216,7 +216,7 @@ def _sample(
     height, width = size
     frame_h, frame_w = frame.shape[:2]
     crops = np.empty((len(boxes), height, width, frame.shape[2]), dtype=np.uint8)
-    for crop, (x1, y1, x2, y2) in zip(crops, boxes):
+    for crop, (x1, y1, x2, y2) in zip(crops, boxes.tolist()):
         # The source coordinates of each output pixel's center
         xs = x1 + (np.arange(width) + 0.5) * (x2 - x1) / width - 0.5
         ys = y1 + (np.arange(height) + 0.5) * (y2 - y1) / height - 0.5
@@ -302,7 +302,7 @@ def batch_sizes(fixed: int | None, most: int) -> list[int]:
 
 
 @contextlib.contextmanager
-def warming_up() -> Iterator[None]:
+def warming_up() -> Generator[None, None, None]:
     """Shows Tinygrad's progress while a model compiles: wrap a plugin's warm-up in
     it, `with warming_up(): self.model.warmup()`.
 

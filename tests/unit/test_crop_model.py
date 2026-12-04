@@ -2,6 +2,7 @@
 
 import math
 from pathlib import Path
+from typing import ClassVar
 
 import numpy as np
 import pytest
@@ -111,7 +112,7 @@ def test_a_gray_input_gets_the_luma_of_the_crops(tmp_path: Path, dtype: str) -> 
 
 def test_the_hooks_check_and_finish_the_output(tmp_path: Path) -> None:
     class Doubled(CropModel):
-        shapes: list[tuple[int, ...]] = []
+        shapes: ClassVar[list[tuple[int, ...]]] = []
 
         def check_output(self, shape: tuple[int, ...]) -> None:
             self.shapes.append(shape)

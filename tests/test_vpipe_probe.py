@@ -37,5 +37,7 @@ def test_probes_show_where_frames_wait(
     # Frames wait in front of the slow plugin (up to 4 of them at 10 fps), not
     # between the source and the first vpipe-probe
     assert float(at_src.group(3)) < 50 < float(at_det.group(3))
-    assert re.search(r"fps \| latency p50 .* \| pool \d/4$", pipeline.stderr(3), re.M)
+    assert re.search(
+        r"fps \| latency p50 .* \| pool \d/4$", pipeline.stderr(3), re.MULTILINE
+    )
     assert not shm_path(shm_name).exists()

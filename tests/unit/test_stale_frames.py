@@ -9,7 +9,7 @@ from collections.abc import Iterator
 import orjson
 import pytest
 
-from vpipe import PyShmArena
+from vpipe import Meta, PyShmArena
 
 from conftest import FRAME_BYTES, NUM_SLOTS, SHAPE, Arena, acquire
 from helpers import temp_shm_name
@@ -55,17 +55,18 @@ class BatchPlugin(Plugin):
 
 
 def _run(
-    lines: list[dict[str, object]], on_error: str = "pass", action: str = "refill"
+    lines: list[Meta], on_error: str = "pass", action: str = "refill"
 ) -> subprocess.CompletedProcess[bytes]:
     return subprocess.run(
         [sys.executable, "-c", SCRIPT, on_error, action],
         input=b"".join(orjson.dumps(line) + b"\n" for line in lines),
         capture_output=True,
         timeout=60,
+        check=False,
     )
 
 
-def _out(result: subprocess.CompletedProcess[bytes]) -> list[dict[str, object]]:
+def _out(result: subprocess.CompletedProcess[bytes]) -> list[Meta]:
     return [orjson.loads(raw) for raw in result.stdout.splitlines()]
 
 
@@ -76,7 +77,7 @@ def _stale_error(arena: Arena, slot_id: int, found: int, expected: int) -> str:
     )
 
 
-def _refilled(arena: Arena, line_frame: int) -> tuple[int, dict[str, object]]:
+def _refilled(arena: Arena, line_frame: int) -> tuple[int, Meta]:
     """A slot that holds frame 5, and a line that points at it with `line_frame`."""
     slot_id = acquire(arena, 0, 5)
     return slot_id, {"frame_id": line_frame, "memory": arena.memory(slot_id)}
@@ -133,8 +134,8 @@ def test_a_slot_refilled_during_process_frame_fails_the_line(
     [out] = _out(result)
     # The plugin's results on the torn frame are dropped
     assert "seen" not in out
-    assert out["errors"][0]["error"].startswith("StaleFrameError: ")  # type: ignore[index]
-    assert found in out["errors"][0]["error"]  # type: ignore[index]
+    assert out["errors"][0]["error"].startswith("StaleFrameError: ")
+    assert found in out["errors"][0]["error"]
     # The reference now belongs to the frame that refilled the slot
     assert arena.arena.ref_count(slot_id) == 1
     arena.arena.release_slot(slot_id)
@@ -202,6 +203,7 @@ def test_in_a_batch_only_the_refilled_frame_fails(arena: Arena, other: Arena) ->
         input=b"".join(orjson.dumps(line) + b"\n" for line in lines),
         capture_output=True,
         timeout=60,
+        check=False,
     )
 
     assert result.returncode == 1, result.stderr.decode()

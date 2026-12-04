@@ -1,6 +1,7 @@
 import ctypes
 import gc
 import os
+from itertools import pairwise
 
 import pytest
 
@@ -36,7 +37,7 @@ def test_open_rejects_a_file_that_is_not_an_arena(shm_name: str) -> None:
 def test_payloads_are_spaced_by_the_slot_stride(arena: Arena) -> None:
     addrs = [arena.arena.slot_ptr_addr(i) for i in range(NUM_SLOTS)]
     assert all(addr % 64 == 0 for addr in addrs)
-    assert all(b - a == 64 + FRAME_BYTES for a, b in zip(addrs, addrs[1:]))
+    assert all(b - a == 64 + FRAME_BYTES for a, b in pairwise(addrs))
 
 
 def test_writes_are_visible_through_another_mapping(arena: Arena) -> None:

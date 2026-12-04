@@ -221,6 +221,7 @@ def test_options_are_checked() -> None:
             [sys.executable, "-m", "vpipe_track", *argv],
             capture_output=True,
             text=True,
+            check=False,
         )
         assert result.returncode == 2
         assert error in result.stderr

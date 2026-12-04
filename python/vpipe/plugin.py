@@ -10,7 +10,7 @@ import traceback
 from collections import deque
 from collections.abc import Sequence
 from importlib import metadata
-from typing import Any, BinaryIO, Literal, NamedTuple, NoReturn, TypeVar, get_args
+from typing import Any, BinaryIO, Literal, NamedTuple, NoReturn, Self, get_args
 
 import numpy as np
 import numpy.typing as npt
@@ -23,7 +23,6 @@ from .protocol import ProtocolError, check_line
 Frame = npt.NDArray[np.uint8]
 Meta = dict[str, Any]
 OnError = Literal["pass", "drop", "raise"]
-P = TypeVar("P", bound="VPipePlugin")
 
 # The pipe, once _protect_stdout() has moved it off fd 1
 _pipe_fd: int | None = None
@@ -205,7 +204,7 @@ class VPipePlugin:
         """
 
     @classmethod
-    def from_args(cls: type[P], args: argparse.Namespace) -> P:
+    def from_args(cls, args: argparse.Namespace) -> Self:
         """Override to build the plugin from its parsed options. Calls `cls()`.
 
         Raise `vpipe.args.UsageError` for options that don't go together: the SDK
@@ -214,7 +213,7 @@ class VPipePlugin:
         return cls()
 
     @classmethod
-    def from_argv(cls: type[P], argv: Sequence[str] | None = None) -> P:
+    def from_argv(cls, argv: Sequence[str] | None = None) -> Self:
         """Builds the plugin from a command line (`sys.argv[1:]` by default).
 
         Every plugin gets `--on-error`, plus the options of `add_arguments`. The
@@ -267,9 +266,7 @@ class VPipePlugin:
         return f"({sdk})"
 
     @classmethod
-    def _build(
-        cls: type[P], parser: argparse.ArgumentParser, args: argparse.Namespace
-    ) -> P:
+    def _build(cls, parser: argparse.ArgumentParser, args: argparse.Namespace) -> Self:
         try:
             plugin = cls.from_args(args)
         except UsageError as error:
@@ -649,7 +646,8 @@ class VPipePlugin:
         except StaleFrameError as error:
             self._failed_lines += 1
             self._log(f"line {line_no}: {error}; its slot isn't released")
-        except Exception as error:
+        # Whatever failed, the line was handled: log it and go on
+        except Exception as error:  # noqa: BLE001
             self._log(f"line {line_no}: could not release the slot: {error}")
 
 

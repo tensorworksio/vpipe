@@ -478,8 +478,9 @@ def run(events: Events, lines: TextIO, output: TextIO) -> int:
                 failed += 1
                 print(f"events.py: line {number}: {error!r}", file=sys.stderr)
                 found = []
-            for event in found:
-                output.write(json.dumps(event, separators=(",", ":")) + "\n")
+            output.writelines(
+                json.dumps(event, separators=(",", ":")) + "\n" for event in found
+            )
         output.flush()
     return failed
 

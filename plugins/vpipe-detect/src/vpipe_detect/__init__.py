@@ -384,8 +384,7 @@ class DetectPlugin(VPipePlugin):
             "--onnx",
             required=True,
             type=model_arg,
-            help="detection model (.onnx): a path, or a file name in "
-            f"{models_dir()}",
+            help=f"detection model (.onnx): a path, or a file name in {models_dir()}",
         )
         parser.add_argument(
             "--labels",
@@ -421,8 +420,7 @@ class DetectPlugin(VPipePlugin):
             "--max-candidates",
             type=positive_int,
             default=1000,
-            help="best anchors of a raw head that NMS considers (default: "
-            "%(default)s)",
+            help="best anchors of a raw head that NMS considers (default: %(default)s)",
         )
         parser.add_argument(
             "--batch",

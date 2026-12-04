@@ -211,8 +211,7 @@ class ClassifyPlugin(VPipePlugin):
         parser.add_argument(
             "--on",
             type=name_list,
-            help="comma-separated classes of the detections to classify "
-            "(default: all)",
+            help="comma-separated classes of the detections to classify (default: all)",
         )
         parser.add_argument(
             "--roi",

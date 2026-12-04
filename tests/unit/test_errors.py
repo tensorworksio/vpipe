@@ -32,6 +32,7 @@ def _run_failing_plugin(
         input=stdin,
         capture_output=True,
         timeout=60,
+        check=False,
     )
 
 

@@ -225,7 +225,8 @@ class Pipeline:
         stdout: int,
         env: dict[str, str],
     ) -> "subprocess.Popen[bytes]":
-        stderr = open(tmp_path / f"stderr_{len(self.procs)}.log", "w+b")
+        # Kept open: stderr() reads it back after the pipeline ends
+        stderr = open(tmp_path / f"stderr_{len(self.procs)}.log", "w+b")  # noqa: SIM115
         self.stderr_files.append(stderr)
         leader = self.procs[0].pid if self.procs else 0
         proc = subprocess.Popen(
@@ -235,7 +236,7 @@ class Pipeline:
             stderr=stderr,
             env=env,
             # The first process leads a new group, the others join it
-            preexec_fn=lambda: os.setpgid(0, leader),
+            process_group=leader,
         )
         self.procs.append(proc)
         return proc

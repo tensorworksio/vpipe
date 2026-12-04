@@ -18,7 +18,7 @@ import itertools
 import threading
 import time
 from collections import deque
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 
 import numpy as np
@@ -195,7 +195,7 @@ class TrackPlugin(VPipePlugin):
         self._waiting: dict[str, deque[_Held]] = {}
         self._last_line: dict[str, float] = {}
         self._unknown: set[str] = set()
-        self._clock = time.monotonic
+        self._clock: Callable[[], float] = time.monotonic
         self._lock = threading.Lock()
         self._finished = False
 

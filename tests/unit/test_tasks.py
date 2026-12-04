@@ -61,7 +61,7 @@ def _lock(root: Path, version: str) -> None:
             r'^(name = "(?:vpipe|libvpipe-shm)[^"]*"\nversion = ")[^"]*"',
             rf'\g<1>{written}"',
             text,
-            flags=re.M,
+            flags=re.MULTILINE,
         )
         (root / name).write_text(text)
 

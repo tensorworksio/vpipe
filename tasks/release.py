@@ -85,7 +85,9 @@ def _set_version_in(text: str, header: str, version: str) -> str:
 
 def _locked(text: str, name: str) -> str | None:
     """The version of a package in Cargo.lock or uv.lock."""
-    match = re.search(rf'^name = "{re.escape(name)}"\nversion = "([^"]*)"$', text, re.M)
+    match = re.search(
+        rf'^name = "{re.escape(name)}"\nversion = "([^"]*)"$', text, re.MULTILINE
+    )
     return None if match is None else match.group(1)
 
 
@@ -109,7 +111,9 @@ def versions(root: Path) -> dict[str, str]:
 def _set_requirement(text: str, version: str) -> str:
     """Sets the vpipe requirement in the dependencies of [project]."""
     start, end = _section(text, "[project]")
-    deps = re.search(r"^dependencies = \[.*?\]$", text[start:end], re.M | re.S)
+    deps = re.search(
+        r"^dependencies = \[.*?\]$", text[start:end], re.MULTILINE | re.DOTALL
+    )
     if deps is None:
         raise ReleaseError("no dependencies in [project]")
     body, count = _REQUIREMENT.subn(f'"{requirement(version)}"', deps.group(0))
@@ -184,7 +188,9 @@ def release_errors(root: Path, tag: str | None = None) -> list[str]:
     changelog = root / "CHANGELOG.md"
     text = changelog.read_text() if changelog.exists() else ""
     section = re.search(
-        rf"^## \[{re.escape(version)}\] - \d{{4}}-\d{{2}}-\d{{2}}\n+(.*)$", text, re.M
+        rf"^## \[{re.escape(version)}\] - \d{{4}}-\d{{2}}-\d{{2}}\n+(.*)$",
+        text,
+        re.MULTILINE,
     )
     protocol, layout = _protocol(root)
     if section is None:

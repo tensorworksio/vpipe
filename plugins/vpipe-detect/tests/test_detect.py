@@ -21,7 +21,6 @@ from vpipe_detect.nms import nms
 
 from helpers import (
     DEVICES,
-    NAMES,
     temp_shm_name,
     tiny_detector_onnx,
     tiny_raw_detector_onnx,
@@ -423,6 +422,7 @@ def test_vpipe_detect_reports_a_missing_model_without_a_traceback(
         text=True,
         cwd=tmp_path,
         env={**os.environ, "VPIPE_MODELS": str(tmp_path / "models")},
+        check=False,
     )
     assert result.returncode == 2
     assert "error: argument --onnx: model missing.onnx not found" in result.stderr
