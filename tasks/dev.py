@@ -5,28 +5,25 @@ from pathlib import Path
 from invoke.context import Context
 from invoke.tasks import task
 
-CODE_PATHS = "python tests tasks plugins"
-PY_PATHS = f"{CODE_PATHS} examples"
-
 
 @task(help={"check": "Only check the formatting, don't modify any file."})
 def fmt(c: Context, check: bool = False) -> None:
-    """Format Python (isort + black) and Rust (rustfmt) code."""
-    paths = PY_PATHS
+    """Sort the imports and format Python (ruff), and Rust (rustfmt) code."""
     if check:
-        c.run(f"isort --check-only --diff {paths}", echo=True)
-        c.run(f"black --check --diff {paths}", echo=True)
+        c.run("ruff check --select I --diff", echo=True)
+        c.run("ruff format --check --diff", echo=True)
         c.run("cargo fmt --all -- --check", echo=True)
     else:
-        c.run(f"isort {paths}", echo=True)
-        c.run(f"black {paths}", echo=True)
+        c.run("ruff check --select I --fix", echo=True)
+        c.run("ruff format", echo=True)
         c.run("cargo fmt --all", echo=True)
 
 
 @task
 def lint(c: Context) -> None:
-    """Lint Rust code with clippy (warnings are errors), and install.sh and the
-    examples' scripts with shellcheck."""
+    """Lint Python code with ruff, Rust code with clippy (warnings are errors), and
+    install.sh and the examples' scripts with shellcheck."""
+    c.run("ruff check", echo=True)
     c.run("cargo clippy --workspace --all-targets -- -D warnings", echo=True)
     scripts = ["install.sh", *sorted(map(str, Path("examples").glob("**/*.sh")))]
     c.run(f"shellcheck {' '.join(scripts)}", echo=True)
@@ -34,13 +31,8 @@ def lint(c: Context) -> None:
 
 @task
 def typecheck(c: Context) -> None:
-    """Type-check Python code with mypy (strict mode, see pyproject.toml). Each
-    example is checked on its own, since examples stand alone and may hold scripts
-    of the same name (events.py)."""
-    c.run(f"mypy {CODE_PATHS}", echo=True)
-    for example in sorted(Path("examples").iterdir()):
-        if example.is_dir() and any(example.glob("**/*.py")):
-            c.run(f"mypy {example}", echo=True)
+    """Type-check Python code with ty (the files and rules are in pyproject.toml)."""
+    c.run("ty check", echo=True)
 
 
 @task(help={"debug": "Build in debug mode instead of release."})

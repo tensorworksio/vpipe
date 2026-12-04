@@ -18,7 +18,6 @@ build/
 wheels/
 
 # Type checking & Testing caches
-.mypy_cache/
 .pytest_cache/
 .coverage
 htmlcov/

@@ -56,9 +56,9 @@ def test_the_plugin_adds_track_ids_and_keeps_the_rest(plugin: TrackPlugin) -> No
         meta = track(plugin, line(n, [detection(10 + 5 * n, id="d")]))
         assert track_ids(meta) == [1]
         assert meta["detections"][0]["id"] == "d"
-        assert meta["detections"][0]["bbox"] == box(
-            10 + 5 * n
-        ), "boxes stay as they are"
+        assert meta["detections"][0]["bbox"] == box(10 + 5 * n), (
+            "boxes stay as they are"
+        )
         assert meta["custom"] == {"kept": True}
 
 

@@ -84,7 +84,7 @@ def test_the_model_s_input_size_and_names_come_from_its_file(model_path: str) ->
 def test_boxes_are_in_frame_pixels_and_follow_the_pixels(
     frames: Frames, model_path: str, device: str
 ) -> None:
-    with Context(DEV=device):  # type: ignore[no-untyped-call]
+    with Context(DEV=device):
         plugin = DetectPlugin(model_path)
         # Alternating frames, enough for TinyJit to capture then replay: every call
         # must read the pixels of its own frame
@@ -171,7 +171,7 @@ def test_other_inputs_and_outputs_are_rejected(tmp_path: Path) -> None:
 def test_a_raw_head_goes_through_nms(
     frames: Frames, tmp_path: Path, device: str
 ) -> None:
-    with Context(DEV=device):  # type: ignore[no-untyped-call]
+    with Context(DEV=device):
         plugin = DetectPlugin(tiny_raw_detector_onnx(tmp_path / "raw.onnx"))
         # Enough frames for TinyJit to capture then replay, as above
         results = [
@@ -218,7 +218,7 @@ def test_a_variable_batch_runs_one_frame_of_each_source_at_once(
     frames: Frames, tmp_path: Path, device: str
 ) -> None:
     path = tiny_detector_onnx(tmp_path / "batch.onnx", input_shape=["n", 3, 32, 32])
-    with Context(DEV=device):  # type: ignore[no-untyped-call]
+    with Context(DEV=device):
         plugin = DetectPlugin(path)
         plugin._sources = {"/a", "/b", "/c"}
         # Enough batches for TinyJit to capture then replay: each frame of a batch
@@ -243,7 +243,7 @@ def test_a_batch_of_a_raw_head_goes_through_nms_image_by_image(
     frames: Frames, tmp_path: Path, device: str
 ) -> None:
     path = tiny_raw_detector_onnx(tmp_path / "raw.onnx", input_shape=["n", 3, 32, 32])
-    with Context(DEV=device):  # type: ignore[no-untyped-call]
+    with Context(DEV=device):
         plugin = DetectPlugin(path, batch=2)
         results = [
             plugin.process_frames(*_batch(frames, values))

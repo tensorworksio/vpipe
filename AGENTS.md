@@ -22,7 +22,7 @@ This file defines the architecture rules, tooling, formatting, typing and testin
 | `tasks/` | Python | invoke tasks: `dev.py` (format, lint, type-check, build, test), `release.py` (one version for the repository: `bump`, `release-check`), `package.py` (the packages of vpipe and its plugins: `wheels`) | [§4](#4-task-runner-tasks) |
 | `CHANGELOG.md` | — | What each release changes, starting with the protocol and layout it speaks. One version for the whole repository: `uv run invoke bump` writes it, `release-check` checks it ([§4](#4-task-runner-tasks)) | — |
 | `Cargo.toml` | — | Rust workspace and shared dependency versions | — |
-| `pyproject.toml` | — | Python package `vpipe` (maturin backend), the uv workspace of the plugins, and the black / isort / mypy configs | — |
+| `pyproject.toml` | — | Python package `vpipe` (maturin backend), the uv workspace of the plugins, and the ruff and ty configs | — |
 | `.python-version` | — | Python version used by `uv` for the dev environment (3.14) | — |
 
 ---
@@ -98,10 +98,10 @@ uv run invoke                  # default task: fmt, lint, typecheck, build, test
 
 | Task | What it runs | Modifies files? |
 | :--- | :--- | :---: |
-| `uv run invoke fmt` | `isort` + `black` on Python, `cargo fmt --all` on Rust | ✅ |
+| `uv run invoke fmt` | `ruff check --select I --fix` (imports) + `ruff format` on Python, `cargo fmt --all` on Rust | ✅ |
 | `uv run invoke fmt --check` | The same, in check mode (prints a diff, fails if anything would change) | — |
-| `uv run invoke lint` | `cargo clippy --workspace --all-targets -- -D warnings`, then `shellcheck` on `install.sh` and `examples/**/*.sh` | — |
-| `uv run invoke typecheck` | `mypy python tests tasks plugins` (strict), then `mypy` on each folder of `examples/` | — |
+| `uv run invoke lint` | `ruff check` on Python, `cargo clippy --workspace --all-targets -- -D warnings`, then `shellcheck` on `install.sh` and `examples/**/*.sh` | — |
+| `uv run invoke typecheck` | `ty check` on `python`, `tests`, `tasks`, `plugins` and `examples` (`[tool.ty.src]`) | — |
 | `uv run invoke build [--debug]` | `maturin develop --release` (→ `vpipe._core`) + `cargo build --workspace --release` | build outputs |
 | `uv run invoke test` | `cargo test --workspace` + `pytest -m "not integration"` | — |
 | `uv run invoke integration` | `build`, then `pytest -m integration`: whole pipelines with the release binaries (needs `ffmpeg`) | build outputs |
@@ -124,8 +124,9 @@ Run `uv run invoke fmt`, then `uv run invoke check`.
 
 ### Python
 
-- `black` and `isort` use an 88-character line length (`profile = "black"`).
-- `mypy` runs in **strict** mode: every function and method needs complete type annotations (`tests/` and `tasks/` included).
+- `ruff format` formats the code in black's style, with an 88-character line length, and `ruff check` sorts the imports like isort's black profile (`I`). The Python blocks of the READMEs aren't formatted.
+- `ruff check` also runs its default rules, and requires complete type annotations on every function and method (`ANN`, `tests/` and `tasks/` included). Silence a rule on one line with `# noqa: <code>` and a comment explaining why.
+- `ty` checks the types, with the rules that mypy's strict mode had turned on (`[tool.ty.rules]`), and warnings fail too. A `# ty: ignore[<rule>]` comment that has nothing to ignore is an error.
 - If you change the PyO3 interface (`crates/vpipe-py/src/lib.rs`), you **must** update `python/vpipe/_core.pyi` in the same change.
 
 ### Platforms
@@ -153,7 +154,7 @@ Run the unit tests with `uv run invoke test` and the integration tests with `uv 
 | Official plugins | `pytest -m "not integration"` | `plugins/<name>/tests/`, in the plugin's project (`test_detect.py`, `test_track.py`, `test_bytetrack.py`, `test_floor.py`, `test_ocr.py`, `test_classify.py`, `test_reid.py`) |
 | Whole pipelines (binaries + plugins) | `pytest -m integration` | `tests/test_vpipe_<stage>.py`, one file per stage (`test_vpipe_source.py`, `test_vpipe_tee.py`, `test_vpipe_detect.py`, …), and `test_plugin.py` for the SDK |
 
-Keep each file to one theme: a test goes in the file of the stage or module it is about, and a new stage or module gets a file of its own. Plain `pytest` runs everything, from any folder. Shared code goes in `tests/conftest.py` (fixtures, and code that the tests of `tests/` import with `from conftest import ...`), or in `tests/helpers.py` when the plugins' tests need it too (`from helpers import ...`: `pytest.ini` and mypy's `mypy_path` put `tests/` on the path, for pytest and mypy), never in a test module. Test file names are unique across the repository, since the folders aren't packages.
+Keep each file to one theme: a test goes in the file of the stage or module it is about, and a new stage or module gets a file of its own. Plain `pytest` runs everything, from any folder. Shared code goes in `tests/conftest.py` (fixtures, and code that the tests of `tests/` import with `from conftest import ...`), or in `tests/helpers.py` when the plugins' tests need it too (`from helpers import ...`: `pytest.ini` and ty's `extra-paths` put `tests/` on the path, for pytest and ty), never in a test module. Test file names are unique across the repository, since the folders aren't packages.
 
 - Name test arenas `/vpipe_test_*` and **always remove their files**, even when a test fails: use the `shm_name` / `arena` fixtures of `tests/conftest.py` (`helpers.temp_shm_name()` in a plugin's tests) in Python and a `Drop` guard (`ShmGuard`) in Rust.
 - Test `VPipePlugin.run()` in a subprocess: it redirects file descriptor 1, which would break `pytest`'s own output capture.
@@ -235,7 +236,7 @@ Users write their plugins as projects of their own, following [Write your first 
 
 - [ ] The work is on a `features/<name>` or `bugfix/<name>` branch, one commit per sub-phase
 - [ ] `uv run invoke fmt` has been run
-- [ ] `uv run invoke check` passes (formatting, clippy, mypy, build, tests)
+- [ ] `uv run invoke check` passes (formatting, ruff, clippy, ty, build, tests)
 - [ ] No `vpipe_test_*` file is left in `shm_dir()` (`/dev/shm` on Linux, `$TMPDIR` on macOS): `vpipe-top --once` lists them
 - [ ] `_core.pyi` matches `crates/vpipe-py/src/lib.rs`
 - [ ] The relevant `README.md` files are updated

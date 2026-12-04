@@ -313,5 +313,5 @@ def warming_up() -> Generator[None, None, None]:
     would fill up with its redraws.
     """
     level = max(DEBUG.value, 1) if sys.stderr.isatty() else DEBUG.value
-    with Context(DEBUG=level):  # type: ignore[no-untyped-call]
+    with Context(DEBUG=level):
         yield

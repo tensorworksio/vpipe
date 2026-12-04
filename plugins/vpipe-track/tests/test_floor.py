@@ -512,7 +512,7 @@ def plugin(tmp_path: Path, clock: Clock, written: list[Meta]) -> TrackPlugin:
         ["--calibration", path, "--height", "person=1.8", "--sigma", "person=0.3"]
     )
     plugin._clock = clock
-    plugin.emit = lambda meta: written.append(meta)  # type: ignore[method-assign]
+    plugin.emit = lambda meta: written.append(meta)
     return plugin
 
 
@@ -624,7 +624,7 @@ def test_the_time_of_live_cameras_is_when_their_frames_were_read(
     )
     meta = frame_line("/CamA", 0.0, [person(plugin.cameras["CamA"], 0)])
     meta["timestamp_ns"] = 1_700_000_000_000_000_000
-    plugin.emit = lambda meta: None  # type: ignore[method-assign]
+    plugin.emit = lambda meta: None
 
     _out(plugin, meta)
 

@@ -37,7 +37,7 @@ def _ready[M: CropModel](model: M) -> M:
 
 @pytest.mark.parametrize("device", DEVICES)
 def test_each_box_gets_the_row_of_its_own_pixels(tmp_path: Path, device: str) -> None:
-    with Context(DEV=device):  # type: ignore[no-untyped-call]
+    with Context(DEV=device):
         model = _ready(CropModel(tiny_classifier_onnx(tmp_path / "m.onnx")))
         # Enough calls for TinyJit to capture then replay: every call reads its
         # own boxes

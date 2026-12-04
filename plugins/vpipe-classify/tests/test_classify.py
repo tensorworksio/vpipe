@@ -66,7 +66,7 @@ def _attributes(
 def test_each_box_gets_the_class_of_its_own_pixels(
     model_path: str, device: str
 ) -> None:
-    with Context(DEV=device):  # type: ignore[no-untyped-call]
+    with Context(DEV=device):
         plugin = ClassifyPlugin(model_path)
         # Alternating frames, enough for TinyJit to capture then replay: every call
         # must read the pixels of its own frame
