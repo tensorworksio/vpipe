@@ -6,7 +6,7 @@ It is a contract between two repositories. vpipe implements it, a client consume
 
 | Part | What a program gets | Status |
 | :--- | :--- | :--- |
-| [`--describe`](#--describe-what-a-stage-is) | What a tool or a plugin is, and every option it takes, as JSON | Available |
+| [`--describe`](#--describe-what-a-stage-is) | What a tool or a plugin is, and every option it takes, as JSON | Available, but `value_optional`, `trailing.requires` and [numbers checked by a function](#option-types): to implement |
 | [`vpipe-probe --json`](#vpipe-probe---json-measures) | The measures at one point of a pipe, as JSON lines on `stderr` | To implement |
 | [`vpipe-tap`](#vpipe-tap-frames-on-demand) | The frames going past one point of a pipe, on demand, over a Unix socket | To implement |
 | [`vpipe-top --json`](#vpipe-top---json-the-machine) | Every arena of the machine, as JSON | To implement |
@@ -62,19 +62,19 @@ vpipe-probe --describe
 | Key | Type | Content |
 | :--- | :--- | :--- |
 | `interface` | int | `1` |
-| `name` | string | The command, as typed: `vpipe-source`, `vpipe-detect` |
-| `version` | string | The release of the tool, or of the plugin's package |
+| `name` | string | The command, as `--help` and `--version` show it: `vpipe-source`, `vpipe-detect` |
+| `version` | string or null | The release of the tool, or of the plugin's package. `null` for a plugin that no installed package holds, such as a script |
 | `vpipe` | string | Plugins only: the release of the SDK they run on |
 | `protocol` | string | The `vpipe_version` it speaks |
 | `layout` | int | The arena layout it maps |
 | `kind` | string | `source` (writes lines, reads none), `stage` (reads lines and writes them), `sink` (ends a branch: `vpipe-sink`), or `tool` (not part of a pipe: `vpipe-top`) |
 | `reads` | string | `frames` when it reads pixels, so it must come before the sink; `meta` when it reads only the JSON; `none` for a source or a tool |
-| `summary` | string | One line: clap's `about`, or the first line of the plugin class's docstring |
-| `description` | string or null | The rest of the docstring, or clap's `long_about` |
-| `options` | array | Every option, in the order of `--help`, without `--help`, `--version` and `--describe` |
+| `summary` | string | The first paragraph of clap's `about`, or of the plugin class's docstring, on one line |
+| `description` | string or null | The paragraphs after it, each on one line, with an empty line between two (`\n\n`). `null` when there is none |
+| `options` | array | Every option, in the order of `--help`, without `--help`, `--version` and `--describe`. The headings `--help` puts them under aren't described |
 | `groups` | array | Options that go together: see below |
 | `positionals` | array | Arguments without a flag, such as `vpipe-tee`'s `FILE`s: the keys of an option, without `flags` |
-| `trailing` | object or null | What follows `--`, such as `vpipe-view`'s ffmpeg options: `{"metavar": "OPTIONS", "help": "..."}` |
+| `trailing` | object or null | What follows `--`, such as `vpipe-view`'s ffmpeg options: `{"metavar": "FFMPEG_OPTIONS", "help": "...", "requires": ["out"]}`. `requires` names the options it needs, and is absent when it needs none |
 
 ### An option
 
@@ -83,17 +83,22 @@ vpipe-probe --describe
 | `name` | string | Its identifier, stable across releases: the long flag without its dashes (`pool-size`) |
 | `flags` | array of strings | How it is typed: `["--conf"]`, `["-V", "--version"]` |
 | `type` | string | One of the [types](#option-types) below |
-| `type_name` | string | Only with `type: "string"`, when the tool checks the value with a function of its own: that function's name, as a hint |
-| `metavar` | string | The value's name in `--help`: `PATH`, `X1,Y1,X2,Y2:CLASS`. Absent for a flag |
-| `default` | any JSON value | The value used when the option isn't given. Absent when there is none |
-| `default_text` | string | A default that depends on the run, in words: `"the number of sources"`. Never with `default` |
-| `choices` | array | The values accepted, when they are listed |
-| `min`, `max` | number | The bounds of a number, both included, when the tool checks them |
+| `type_name` | string | Only with `string`, `int` or `float`, when the tool checks the value with a function or a type of its own: its name (`_attachment`, `Shape`). A hint for a person, never something to parse |
+| `metavar` | string | The value's name, as `--help` shows it: `PATH`, `X1,Y1,X2,Y2:CLASS`, or `{pass,drop,raise}` for a choice, which a program reads in `choices` instead. Absent for a flag |
+| `value_optional` | bool | Only when `true`: the option may also be typed without a value (`vpipe-track --reid [ATTRIBUTE]`), and `help` tells what it then uses |
+| `default` | any JSON value | The value used when the option isn't given, as the tool parsed it: `[0.0, 0.0, 0.0]` for a `per_channel`. Absent when there is none, for a flag, and when it is an empty list or mapping |
+| `default_text` | string | Reserved for a default that depends on the run, in words, never with `default`. No tool writes it yet: `help` tells such a default |
+| `choices` | array | The values accepted, when they are listed. The help text a tool may have for each value isn't carried |
+| `min`, `max` | number | The bounds of a number, both included, when the tool checks them. A bound that is excluded isn't given: `help` tells it. `positive_int` and `fraction` come with theirs |
 | `required` | bool | The command fails without it |
 | `repeatable` | bool | It may be given several times, and the values add up (`--roi`, `--draw`, `--attach`) |
-| `requires` | array of names | Options it needs (`--width` needs `--height`) |
-| `conflicts` | array of names | Options it can't go with (`--loop` with `--rtsp`) |
-| `help` | string | The help text |
+| `requires` | array of names | Options it needs (`--width` needs `--height`). Absent when it needs none |
+| `conflicts` | array of names | Options it can't go with (`--loop` with `--rtsp`), listed on both. Absent when there is none. The options of one [group](#a-group) aren't repeated here |
+| `help` | string | The help text of `--help` |
+
+`requires`, `conflicts` and the groups tell what the tool's parser checks. A plugin checks the options that don't go together after it parsed them (`from_args`), so it describes none of that: a program learns it from `help`, or from the usage error (status 2, the message on `stderr`).
+
+`help` may quote the machine, such as the models folder. A program shows it, and never compares it.
 
 ### Option types
 
@@ -114,9 +119,11 @@ A consumer that meets a type it doesn't know treats it as `string`.
 | `attribute_name` | The name of a detection's attribute | `vpipe.args.attribute_name` |
 | `model` | A path, or a file name in the [models folder](#what-already-holds) | `vpipe.model_arg` |
 
+**A number is an `int` or a `float`**, with the bounds the tool checks, even when it checks them with a function of its own, which `type_name` then names: `vpipe-track --max-age` is a `float` with `min` 0 and the `type_name` `_non_negative`. `string` with a `type_name` is for a value with a syntax of its own, such as `CHILD:PARENT[,PARENT...]`, which `metavar` and `help` tell. The tools and the official plugins hold to this. A third-party plugin's function that the SDK can't tell the result of comes out as a `string`.
+
 ### A group
 
-`{"id": "input", "options": ["video", "rtsp", "device", "lavfi"], "required": true, "multiple": false}`: exactly one of the four inputs of `vpipe-source`. `required` says that at least one must be given, `multiple` that several may be.
+`{"id": "input", "options": ["video", "rtsp", "device", "lavfi"], "required": true, "multiple": false}`: exactly one of the four inputs of `vpipe-source`. `required` says that at least one must be given, `multiple` that several may be. `id` is the name the tool gives the group. A plugin's groups have none: their `id` is their options, joined with `|` (`"video|rtsp"`).
 
 ### A model's classes
 
@@ -131,7 +138,9 @@ vpipe-detect --describe --onnx yolo26n.onnx
  "model": {"onnx": "/home/me/.local/share/vpipe/models/yolo26n.onnx", "classes": ["person", "bicycle", "car"]}}
 ```
 
-`classes` is in the order of the model's class numbers, as `vpipe.class_names` gives them with `--labels` taken into account, and `[]` when the model has no names. A model that can't be found or read is a usage error, with status 2, as without `--describe`. Only the metadata is read: the model isn't loaded or compiled.
+`onnx` is the file the plugin would load: the path given, or the file found in the models folder. `classes` is in the order of the model's class numbers, as `vpipe.class_names` gives them with `--labels` taken into account, and `[]` when the model has no names. A class without a name, among others that have one, is its number as a string (`"3"`).
+
+A model that can't be found or read is a usage error, with status 2, as without `--describe`. Only the metadata is read: the model isn't loaded or compiled, so a file that isn't a model the plugin can run may still be described, and fail when the plugin starts.
 
 ---
 
@@ -145,14 +154,14 @@ vpipe-source --lavfi testsrc2=size=640x480:rate=30 --realtime --frames 90 \
 ```
 
 ```json
-{"event":"first_line","probe":"src","t_ns":1795854795109884305}
+{"event":"first_line","probe":"src","t_ns":1795854795109884305,"shm_name":"/vpipe_src_40063"}
 {"event":"report","probe":"src","t_ns":1795854796109991002,"interval_s":1.0,"lines":30,"fps":30.0,"latency_ms":{"p50":0.02,"max":0.11},"dropped":0,"total":{"lines":30,"dropped":0},"pools":{"/vpipe_src_40063":{"busy":1,"slots":16}}}
 {"event":"summary","probe":"src","t_ns":1795854798110120417,"reason":"eof","lines":90,"seconds":3.0,"fps":30.0,"dropped":0,"latency_ms":{"mean":0.02,"max":0.14}}
 ```
 
 | `event` | When | Keys besides `event`, `probe` (the `--name`, or `null`) and `t_ns` |
 | :--- | :--- | :--- |
-| `first_line` | At once, when the first line arrives | None. It tells a program that the stage before the probe has started producing: its model is built and warmed up |
+| `first_line` | At once, when the first line of an arena arrives: once per source in the pipe | `shm_name`, the arena, or `null` for the first line without `memory`. The first one tells a program that the stage before the probe has started producing: its model is built and warmed up. The others, that the frames of each source reached this point |
 | `report` | Every `--interval`, from the first line on, even when nothing flows | `interval_s`, the time this report covers; `lines` and `dropped`, in that time; `fps`; `latency_ms` (`p50`, `max`), or `null` when no line of the interval had a `timestamp_ns`; `total` (`lines`, `dropped`), since the start; `pools`, by arena name (`busy`, `slots`) |
 | `summary` | Once, before it exits | `reason`: `eof`, `signal`, or `downstream` when the next stage exited; `lines`, `seconds` and `fps` since the first line; `dropped`; `latency_ms` (`mean`, `max`), or `null` |
 | `warning` | A line it can't read, an arena it can't map | `message`, and `line`, its number, when it is about one |
@@ -290,7 +299,7 @@ A program also relies on what vpipe 0.1.0 already documents. These are part of t
 Each plugin compiles its model when it starts, and with `JITBEAM` set, Tinygrad first searches the fastest kernels, for minutes, then caches them on disk. A program can spend that time once, before the pipeline is put to work:
 
 1. It starts the pipeline with the environment it will run with (`DEV`, `JITBEAM`), and a `vpipe-probe --json` after each stage.
-2. A stage is **compiling** until the probe after it writes `first_line`. The pipeline is compiled once the last probe of every branch has reported lines from every source.
+2. A stage is **compiling** until the probe after it writes its first `first_line`. The pipeline is compiled once the last probe of every branch has written a `first_line` for the arena of every source: the program knows them, since it names them with `--shm`.
 3. It stops the pipeline. Started again with the same environment, models and options, each plugin finds its kernels in Tinygrad's cache.
 
 vpipe adds nothing for this: it is the two guarantees above, the environment and the warm-up, put to use.
@@ -300,6 +309,6 @@ vpipe adds nothing for this: it is the two guarantees above, the environment and
 ## Changing this interface
 
 - **This file is the contract.** vpipe's READMEs explain each tool; when they disagree with this file, this file is right and the README has a bug.
-- **Golden files** live in `tests/fixtures/interface/`: the output of `--describe` for every tool and official plugin, probe events, `vpipe-top` objects, and tap messages. vpipe's tests produce or check them, and a client copies them to test its own readers without running vpipe.
+- **Golden files** live in `tests/fixtures/interface/`: the output of `--describe` for every tool and official plugin, probe events, `vpipe-top` objects, and tap messages. vpipe's tests produce or check them, and a client copies them to test its own readers without running vpipe. Those of the plugins are written with `VPIPE_MODELS=/models`, since a help text quotes the models folder: a client checks its readers against them, and never compares them with what a tool prints on its machine.
 - **A change starts here.** Whoever needs one edits this file first, in vpipe, with the reason. The implementation and the client follow it, never the other way round. An implementation that can't meet a clause stops and says so, instead of drifting from it.
 - **Additions keep `interface`**: a new optional key, a new event, a new message type that a client may ignore. Anything else bumps it, and is noted under `[Unreleased]` in `CHANGELOG.md`.
