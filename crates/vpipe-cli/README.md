@@ -593,7 +593,7 @@ On macOS, the arenas are files in `$TMPDIR`. Set `VPIPE_SHM_DIR` to put them som
 
 ## Driving vpipe from a program
 
-`--help` is written for people. A program that builds pipelines and starts them, such as [vpipe-studio](https://github.com/tensorworksio/vpipe-studio), asks a tool what it is with `--describe` instead. Every `vpipe-*` tool takes it.
+`--help` is written for people. A program that builds pipelines and starts them, such as [vpipe-studio](https://github.com/tensorworksio/vpipe-studio), asks a tool what it is with `--describe` instead. Every `vpipe-*` tool takes it, and so does every [plugin](../../python/vpipe/README.md#describing-a-plugin-to-a-program).
 
 ```bash
 vpipe-probe --describe
@@ -630,7 +630,7 @@ The tool reads no line and maps no arena, and needs none of the arguments it oth
 
 **It can't drift from the options.** `vpipe_cli::describe` reads the description from the clap command that parses the command line. clap keeps two things to itself. What an option requires is found by asking its parser. The bounds of a number are declared by the tool, next to its options, and checked against its parser every time the tool is described: a bound that isn't the one the tool checks makes `--describe` fail.
 
-**Golden files.** [`tests/fixtures/interface/describe/`](../../tests/fixtures/interface/describe) holds what each tool prints, one file each. The tests compare them, so an option can't change without its file, and a program copies them to test its own reader without running vpipe. After a change of options, `uv run invoke golden` rewrites them: review their diff, since it is what the programs will see.
+**Golden files.** [`tests/fixtures/interface/describe/`](../../tests/fixtures/interface/describe) holds what each tool and each official plugin prints, one file each. The tests compare them, so an option can't change without its file, and a program copies them to test its own reader without running vpipe. After a change of options, `uv run invoke golden` rewrites them: review their diff, since it is what the programs will see.
 
 ---
 

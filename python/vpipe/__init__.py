@@ -1,6 +1,7 @@
 from importlib import metadata as _metadata
 
 from ._core import (
+    LAYOUT_VERSION,
     NO_FRAME,
     VPIPE_VERSION,
     PyShmArena,
@@ -23,6 +24,7 @@ from .protocol import Detection, ProtocolError, check_detection
 __version__ = _metadata.version("vpipe")
 
 __all__ = [
+    "LAYOUT_VERSION",
     "NO_FRAME",
     "VPIPE_VERSION",
     "Detection",

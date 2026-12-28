@@ -1,0 +1,133 @@
+{
+  "interface": 1,
+  "name": "vpipe-detect",
+  "version": "0.1.0",
+  "vpipe": "0.1.0",
+  "protocol": "1.1",
+  "layout": 1,
+  "kind": "stage",
+  "reads": "frames",
+  "summary": "Detects objects with a YOLO model in ONNX, such as YOLO26 or YOLO11.",
+  "description": "The model outputs either its final detections, (batch, N, 6) rows of x1, y1, x2, y2, score, class (YOLO26 exported with `yolo export model=yolo26n.pt format=onnx nms=False`), or a raw YOLO head, (batch, 4 + classes, anchors), on which NMS runs (YOLOv8, YOLO11, ...). Put it in the models folder to pass it by name. Class names come from the model's file (Ultralytics) or from --labels. Adds one entry per object to `detections`, with its class, score and bbox in pixels of the frame. The frame is resized on the device (DEV=CUDA, METAL, CPU, ...) to the model's input size, keeping its aspect ratio. With several sources, a model exported with a variable batch (dynamic=True) runs one frame of each source at once, as one batch.",
+  "options": [
+    {
+      "name": "on-error",
+      "flags": [
+        "--on-error"
+      ],
+      "type": "choice",
+      "metavar": "{pass,drop,raise}",
+      "default": "pass",
+      "choices": [
+        "pass",
+        "drop",
+        "raise"
+      ],
+      "required": false,
+      "repeatable": false,
+      "help": "what to do with a line that fails: pass it on with an error, drop it, or stop (default: pass)"
+    },
+    {
+      "name": "onnx",
+      "flags": [
+        "--onnx"
+      ],
+      "type": "model",
+      "metavar": "ONNX",
+      "required": true,
+      "repeatable": false,
+      "help": "detection model (.onnx): a path, or a file name in /models"
+    },
+    {
+      "name": "labels",
+      "flags": [
+        "--labels"
+      ],
+      "type": "model",
+      "metavar": "LABELS",
+      "required": false,
+      "repeatable": false,
+      "help": "class names, one per line, for a model that has none in its file (or other ones): a path, or a file name in the models folder"
+    },
+    {
+      "name": "conf",
+      "flags": [
+        "--conf"
+      ],
+      "type": "fraction",
+      "metavar": "CONF",
+      "default": 0.25,
+      "min": 0,
+      "max": 1,
+      "required": false,
+      "repeatable": false,
+      "help": "minimum score of a detection (default: 0.25)"
+    },
+    {
+      "name": "classes",
+      "flags": [
+        "--classes"
+      ],
+      "type": "name_list",
+      "metavar": "CLASSES",
+      "required": false,
+      "repeatable": false,
+      "help": "comma-separated classes to keep, by name or number (default: all)"
+    },
+    {
+      "name": "iou",
+      "flags": [
+        "--iou"
+      ],
+      "type": "fraction",
+      "metavar": "IOU",
+      "default": 0.7,
+      "min": 0,
+      "max": 1,
+      "required": false,
+      "repeatable": false,
+      "help": "NMS of a raw head: drop a box that overlaps a better one of its class by more than this intersection over union (default: 0.7)"
+    },
+    {
+      "name": "max-det",
+      "flags": [
+        "--max-det"
+      ],
+      "type": "positive_int",
+      "metavar": "MAX_DET",
+      "default": 300,
+      "min": 1,
+      "required": false,
+      "repeatable": false,
+      "help": "most detections per frame (default: 300)"
+    },
+    {
+      "name": "max-candidates",
+      "flags": [
+        "--max-candidates"
+      ],
+      "type": "positive_int",
+      "metavar": "MAX_CANDIDATES",
+      "default": 1000,
+      "min": 1,
+      "required": false,
+      "repeatable": false,
+      "help": "best anchors of a raw head that NMS considers (default: 1000)"
+    },
+    {
+      "name": "batch",
+      "flags": [
+        "--batch"
+      ],
+      "type": "positive_int",
+      "metavar": "BATCH",
+      "min": 1,
+      "required": false,
+      "repeatable": false,
+      "help": "frames per run of a model exported with a variable batch (dynamic=True): one frame of each source runs at once (default: the number of sources seen, each size compiled when it first comes). A model exported with a fixed batch always runs its own"
+    }
+  ],
+  "groups": [],
+  "positionals": [],
+  "trailing": null
+}

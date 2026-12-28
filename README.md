@@ -315,7 +315,7 @@ Read [`AGENTS.md`](./AGENTS.md) before changing code: it covers dependencies, fo
 | [`python/vpipe`](./python/vpipe/README.md) | Look up the plugin SDK: `VPipePlugin` and its methods, options, models, the Tinygrad tensor bridge, and how a plugin runs |
 | [`crates/libvpipe-shm`](./crates/libvpipe-shm/README.md) | See how the ring buffer in shared memory works: its layout, the `ref_count` of a slot, Linux and macOS |
 | [`crates/vpipe-py`](./crates/vpipe-py/README.md) | See the Rust → Python binding (`vpipe._core`) |
-| [`INTERFACE.md`](./INTERFACE.md) | Drive vpipe from a program: what `--describe` prints for a tool, and everything else a program may rely on |
+| [`INTERFACE.md`](./INTERFACE.md) | Drive vpipe from a program: what `--describe` prints for every tool and plugin, and everything else a program may rely on |
 
 The [examples](./examples/README.md) each have their own README, and an index.
 

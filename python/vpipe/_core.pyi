@@ -2,6 +2,8 @@ from pathlib import Path
 from typing import Final
 
 VPIPE_VERSION: Final[str]
+# The arena layout that this build maps
+LAYOUT_VERSION: Final[int]
 # frame_id of a slot that holds no frame yet: acquired, its pixels being written
 NO_FRAME: Final[int]
 

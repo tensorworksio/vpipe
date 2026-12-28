@@ -15,7 +15,7 @@ from vpipe import Frame, check_detection
 from vpipe_ocr import OcrPlugin
 from vpipe_ocr.decode import decode, probabilities
 
-from helpers import DEVICES, OCR_ALPHABET, tiny_ocr_onnx
+from helpers import DEVICES, OCR_ALPHABET, check_golden, describe_command, tiny_ocr_onnx
 
 # The tiny model's scores: each character it reads has the probability P (its
 # logit 5 against 0 for the 4 others), except a B, which is all but certain
@@ -193,3 +193,16 @@ def test_vpipe_ocr_reports_a_missing_model_without_a_traceback(
     assert result.returncode == 2
     assert "error: argument --onnx: model missing.onnx not found" in result.stderr
     assert "Traceback" not in result.stderr
+
+
+def test_describe_prints_the_golden_file() -> None:
+    description = check_golden("vpipe-ocr")
+
+    assert description["reads"] == "frames"
+    required = [option["name"] for option in description["options"] if option["required"]]
+    assert required == ["onnx", "alphabet"]
+
+
+def test_describe_with_a_model_needs_no_other_option(model_path: str) -> None:
+    # Without --alphabet, which reading needs. A model that reads text has no classes
+    assert describe_command("vpipe-ocr", "--onnx", model_path)["model"] == {"onnx": model_path, "classes": []}

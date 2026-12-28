@@ -1,0 +1,306 @@
+{
+  "interface": 1,
+  "name": "vpipe-track",
+  "version": "0.1.0",
+  "vpipe": "0.1.0",
+  "protocol": "1.1",
+  "layout": 1,
+  "kind": "stage",
+  "reads": "meta",
+  "summary": "Tracks objects across frames with ByteTrack, and gives each one a track_id.",
+  "description": "Put it after a detector. Each detection of a tracked object gets the object's `track_id`, the same on every frame. A new object gets its id on its second frame. Detections scored under --track-thresh only extend existing tracks: to use them, lower the detector's own threshold (vpipe-detect --conf 0.1). Only the boxes are read, never the pixels: about 1.5 ms per frame for 20 objects, on the CPU. A line without `memory` isn't a frame: it passes on unchanged.\n\n--attach License_Plate:car,truck,bus attaches each plate to the tracked vehicle that holds the center of its box (the smallest one): the plate's detection gets the vehicle's track_id as its parent_track_id. vpipe-view shows the text read in a plate after its vehicle's label.\n\n--calibration calibration.json tracks the objects of all the sources together, on the floor, in meters: the sources are calibrated cameras of one scene, each arena named after its camera in the file (vpipe-source --shm /Camera_0000). The file is in NVIDIA Metropolis' format. Each detection of a class of --height gets \"world\": [x, y], its place on the floor, and a track_id that is the same in every camera. The frames of the sources are taken in the order of their times (--time): a line waits for a frame of every other source.\n\n--reid, after vpipe-reid, has the floor tracks learn how their objects look, from the detections' Re-ID embeddings: a detection goes to the track it looks like, two people side by side who look different stay two, and a person whose track ended takes back their id when they are found again.",
+  "options": [
+    {
+      "name": "on-error",
+      "flags": [
+        "--on-error"
+      ],
+      "type": "choice",
+      "metavar": "{pass,raise}",
+      "default": "pass",
+      "choices": [
+        "pass",
+        "raise"
+      ],
+      "required": false,
+      "repeatable": false,
+      "help": "what to do with a line that fails: pass it on with an error, or stop (default: pass)"
+    },
+    {
+      "name": "track-thresh",
+      "flags": [
+        "--track-thresh"
+      ],
+      "type": "fraction",
+      "metavar": "TRACK_THRESH",
+      "default": 0.5,
+      "min": 0,
+      "max": 1,
+      "required": false,
+      "repeatable": false,
+      "help": "score of the detections matched first; lower ones only extend tracks (default: 0.5)"
+    },
+    {
+      "name": "low-thresh",
+      "flags": [
+        "--low-thresh"
+      ],
+      "type": "fraction",
+      "metavar": "LOW_THRESH",
+      "default": 0.1,
+      "min": 0,
+      "max": 1,
+      "required": false,
+      "repeatable": false,
+      "help": "detections scored at most this are ignored (default: 0.1)"
+    },
+    {
+      "name": "new-track-thresh",
+      "flags": [
+        "--new-track-thresh"
+      ],
+      "type": "fraction",
+      "metavar": "NEW_TRACK_THRESH",
+      "default": 0.6,
+      "min": 0,
+      "max": 1,
+      "required": false,
+      "repeatable": false,
+      "help": "score a detection needs to start a track (default: 0.6)"
+    },
+    {
+      "name": "match-thresh",
+      "flags": [
+        "--match-thresh"
+      ],
+      "type": "fraction",
+      "metavar": "MATCH_THRESH",
+      "default": 0.8,
+      "min": 0,
+      "max": 1,
+      "required": false,
+      "repeatable": false,
+      "help": "highest cost (1 - IoU, weighted by score) of a match (default: 0.8)"
+    },
+    {
+      "name": "track-buffer",
+      "flags": [
+        "--track-buffer"
+      ],
+      "type": "positive_int",
+      "metavar": "TRACK_BUFFER",
+      "default": 30,
+      "min": 1,
+      "required": false,
+      "repeatable": false,
+      "help": "frames a lost object is remembered, to give it back its id (default: 30)"
+    },
+    {
+      "name": "attach",
+      "flags": [
+        "--attach"
+      ],
+      "type": "string",
+      "type_name": "_attachment",
+      "metavar": "CHILD:PARENT[,PARENT...]",
+      "required": false,
+      "repeatable": true,
+      "help": "give each CHILD detection the track_id of the tracked PARENT that holds the center of its box, as its parent_track_id; repeatable"
+    },
+    {
+      "name": "calibration",
+      "flags": [
+        "--calibration"
+      ],
+      "type": "string",
+      "metavar": "FILE",
+      "required": false,
+      "repeatable": false,
+      "help": "calibration.json of the cameras, in NVIDIA Metropolis' format: each source's arena is named after its camera (/Camera_0000)"
+    },
+    {
+      "name": "height",
+      "flags": [
+        "--height"
+      ],
+      "type": "string",
+      "type_name": "_per_class",
+      "metavar": "CLASS=M[,CLASS=M...]",
+      "required": false,
+      "repeatable": false,
+      "help": "the classes to track, and their height in meters: a box's center is placed at half of it (required with --calibration)"
+    },
+    {
+      "name": "sigma",
+      "flags": [
+        "--sigma"
+      ],
+      "type": "string",
+      "type_name": "_per_class",
+      "metavar": "CLASS=M[,CLASS=M...]",
+      "required": false,
+      "repeatable": false,
+      "help": "how far from the object a camera places it, in meters (standard deviation; default: 0.5 for each class)"
+    },
+    {
+      "name": "floor",
+      "flags": [
+        "--floor"
+      ],
+      "type": "string",
+      "type_name": "_rectangle",
+      "metavar": "X1,Y1,X2,Y2",
+      "required": false,
+      "repeatable": true,
+      "help": "a rectangle of the floor, in meters, where the cameras detect objects; repeatable (default: wherever they see)"
+    },
+    {
+      "name": "margin",
+      "flags": [
+        "--margin"
+      ],
+      "type": "fraction",
+      "metavar": "MARGIN",
+      "default": 0.05,
+      "min": 0,
+      "max": 1,
+      "required": false,
+      "repeatable": false,
+      "help": "part of each frame's width and height, along its edges, where objects may be missed (default: 0.05)"
+    },
+    {
+      "name": "cut-noise",
+      "flags": [
+        "--cut-noise"
+      ],
+      "type": "string",
+      "type_name": "_non_negative",
+      "metavar": "CUT_NOISE",
+      "default": 3.0,
+      "required": false,
+      "repeatable": false,
+      "help": "times less a box cut by its frame's edge counts (its standard deviation times this; default: 3.0)"
+    },
+    {
+      "name": "join",
+      "flags": [
+        "--join"
+      ],
+      "type": "string",
+      "type_name": "_non_negative",
+      "metavar": "JOIN",
+      "default": 0.5,
+      "required": false,
+      "repeatable": false,
+      "help": "seconds two tracks of a class must stay close to become one (default: 0.5)"
+    },
+    {
+      "name": "max-age",
+      "flags": [
+        "--max-age"
+      ],
+      "type": "string",
+      "type_name": "_non_negative",
+      "metavar": "MAX_AGE",
+      "default": 2.0,
+      "required": false,
+      "repeatable": false,
+      "help": "seconds a track lasts where a camera should detect it but doesn't (default: 2.0)"
+    },
+    {
+      "name": "blind-age",
+      "flags": [
+        "--blind-age"
+      ],
+      "type": "string",
+      "type_name": "_non_negative",
+      "metavar": "BLIND_AGE",
+      "default": 30.0,
+      "required": false,
+      "repeatable": false,
+      "help": "seconds a track lasts where no camera detects objects (default: 30.0)"
+    },
+    {
+      "name": "accel",
+      "flags": [
+        "--accel"
+      ],
+      "type": "string",
+      "type_name": "_non_negative",
+      "metavar": "ACCEL",
+      "default": 1.0,
+      "required": false,
+      "repeatable": false,
+      "help": "the standard deviation of an object's acceleration, in m/s²: how fast the place of a track that isn't detected grows uncertain (default: 1.0)"
+    },
+    {
+      "name": "reid",
+      "flags": [
+        "--reid"
+      ],
+      "type": "string",
+      "metavar": "ATTRIBUTE",
+      "required": false,
+      "repeatable": false,
+      "help": "have the tracks learn how their objects look, from the detections' Re-ID embeddings, in this attribute (vpipe-reid's; default when given without a name: reid)"
+    },
+    {
+      "name": "reid-weight",
+      "flags": [
+        "--reid-weight"
+      ],
+      "type": "string",
+      "type_name": "_non_negative",
+      "metavar": "REID_WEIGHT",
+      "default": 10.0,
+      "required": false,
+      "repeatable": false,
+      "help": "with --reid: what a match costs per unit of cosine distance between a track's look and a detection's, against the squared standard deviations of their gap on the floor (default: 10.0)"
+    },
+    {
+      "name": "reid-thresh",
+      "flags": [
+        "--reid-thresh"
+      ],
+      "type": "string",
+      "type_name": "_similarity",
+      "metavar": "REID_THRESH",
+      "default": 0.7,
+      "required": false,
+      "repeatable": false,
+      "help": "with --reid: the cosine similarity over which two looks are one object: a new track takes back the id of an ended one, close tracks or detections become one (default: 0.7)"
+    },
+    {
+      "name": "reid-age",
+      "flags": [
+        "--reid-age"
+      ],
+      "type": "string",
+      "type_name": "_non_negative",
+      "metavar": "REID_AGE",
+      "default": 60.0,
+      "required": false,
+      "repeatable": false,
+      "help": "with --reid: seconds an ended track can be found again by its look (default: 60.0)"
+    },
+    {
+      "name": "time",
+      "flags": [
+        "--time"
+      ],
+      "type": "choice",
+      "metavar": "{pts_ns,timestamp_ns}",
+      "default": "pts_ns",
+      "choices": [
+        "pts_ns",
+        "timestamp_ns"
+      ],
+      "required": false,
+      "repeatable": false,
+      "help": "the time of a frame: pts_ns, its time in its video, for files that start together; timestamp_ns, when it was read, for live cameras (default: pts_ns)"
+    }
+  ],
+  "groups": [],
+  "positionals": [],
+  "trailing": null
+}

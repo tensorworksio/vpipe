@@ -6,7 +6,7 @@ It is a contract between two repositories. vpipe implements it, a client consume
 
 | Part | What a program gets | Status |
 | :--- | :--- | :--- |
-| [`--describe`](#--describe-what-a-stage-is) | What a tool or a plugin is, and every option it takes, as JSON | To implement |
+| [`--describe`](#--describe-what-a-stage-is) | What a tool or a plugin is, and every option it takes, as JSON | Available |
 | [`vpipe-probe --json`](#vpipe-probe---json-measures) | The measures at one point of a pipe, as JSON lines on `stderr` | To implement |
 | [`vpipe-tap`](#vpipe-tap-frames-on-demand) | The frames going past one point of a pipe, on demand, over a Unix socket | To implement |
 | [`vpipe-top --json`](#vpipe-top---json-the-machine) | Every arena of the machine, as JSON | To implement |
