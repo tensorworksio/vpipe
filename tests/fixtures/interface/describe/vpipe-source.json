@@ -1,0 +1,225 @@
+{
+  "interface": 1,
+  "name": "vpipe-source",
+  "version": "0.1.0",
+  "protocol": "1.1",
+  "layout": 1,
+  "kind": "source",
+  "reads": "none",
+  "summary": "Decode a video into shared memory and print one JSON line per frame",
+  "description": null,
+  "options": [
+    {
+      "name": "video",
+      "flags": [
+        "--video"
+      ],
+      "type": "path",
+      "metavar": "VIDEO",
+      "required": false,
+      "repeatable": false,
+      "help": "Video file"
+    },
+    {
+      "name": "rtsp",
+      "flags": [
+        "--rtsp"
+      ],
+      "type": "string",
+      "metavar": "RTSP",
+      "required": false,
+      "repeatable": false,
+      "conflicts": [
+        "loop",
+        "realtime"
+      ],
+      "help": "RTSP stream URL"
+    },
+    {
+      "name": "device",
+      "flags": [
+        "--device"
+      ],
+      "type": "path",
+      "metavar": "DEVICE",
+      "required": false,
+      "repeatable": false,
+      "conflicts": [
+        "loop",
+        "realtime"
+      ],
+      "help": "Capture device: /dev/video0 (V4L2) on Linux, a camera index or name such as 0 (AVFoundation) on macOS"
+    },
+    {
+      "name": "lavfi",
+      "flags": [
+        "--lavfi"
+      ],
+      "type": "string",
+      "metavar": "LAVFI",
+      "required": false,
+      "repeatable": false,
+      "conflicts": [
+        "loop"
+      ],
+      "help": "ffmpeg lavfi graph (synthetic frames), e.g. testsrc2=size=640x480:rate=30"
+    },
+    {
+      "name": "width",
+      "flags": [
+        "--width"
+      ],
+      "type": "int",
+      "metavar": "WIDTH",
+      "required": false,
+      "repeatable": false,
+      "requires": [
+        "height"
+      ],
+      "help": "Scale frames to this width (needs --height). Default: the input's size"
+    },
+    {
+      "name": "height",
+      "flags": [
+        "--height"
+      ],
+      "type": "int",
+      "metavar": "HEIGHT",
+      "required": false,
+      "repeatable": false,
+      "requires": [
+        "width"
+      ],
+      "help": "Scale frames to this height (needs --width)"
+    },
+    {
+      "name": "fps",
+      "flags": [
+        "--fps"
+      ],
+      "type": "float",
+      "metavar": "FPS",
+      "required": false,
+      "repeatable": false,
+      "help": "Resample to this frame rate"
+    },
+    {
+      "name": "vf",
+      "flags": [
+        "--vf"
+      ],
+      "type": "string",
+      "metavar": "FILTERS",
+      "required": false,
+      "repeatable": false,
+      "help": "Extra ffmpeg video filters (ffmpeg's -vf syntax), run after --fps and before scaling, e.g. mpdecimate to skip the frames that barely change. Frames still come out at --width x --height, or the input's size. Default: mpdecimate for --rtsp and --device, none otherwise; --vf '' turns it off"
+    },
+    {
+      "name": "frames",
+      "flags": [
+        "--frames"
+      ],
+      "type": "int",
+      "metavar": "FRAMES",
+      "required": false,
+      "repeatable": false,
+      "help": "Stop after this many frames"
+    },
+    {
+      "name": "loop",
+      "flags": [
+        "--loop"
+      ],
+      "type": "flag",
+      "required": false,
+      "repeatable": false,
+      "conflicts": [
+        "rtsp",
+        "device",
+        "lavfi"
+      ],
+      "help": "Restart the video file when it ends"
+    },
+    {
+      "name": "realtime",
+      "flags": [
+        "--realtime"
+      ],
+      "type": "flag",
+      "required": false,
+      "repeatable": false,
+      "conflicts": [
+        "rtsp",
+        "device"
+      ],
+      "help": "Read the input at its native frame rate, like a camera"
+    },
+    {
+      "name": "shm",
+      "flags": [
+        "--shm"
+      ],
+      "type": "string",
+      "metavar": "SHM",
+      "required": false,
+      "repeatable": false,
+      "help": "Arena name (a file in /dev/shm on Linux, $TMPDIR on macOS). Default: /vpipe_src_<pid>"
+    },
+    {
+      "name": "pool-size",
+      "flags": [
+        "--pool-size"
+      ],
+      "type": "int",
+      "metavar": "POOL_SIZE",
+      "default": 16,
+      "min": 1,
+      "required": false,
+      "repeatable": false,
+      "help": "Number of frame slots in the arena"
+    },
+    {
+      "name": "drain-timeout",
+      "flags": [
+        "--drain-timeout"
+      ],
+      "type": "float",
+      "metavar": "DRAIN_TIMEOUT",
+      "default": 2.0,
+      "required": false,
+      "repeatable": false,
+      "help": "On exit, give up waiting for the pipeline to release its slots after this many seconds without progress, then remove the arena anyway"
+    },
+    {
+      "name": "leaky",
+      "flags": [
+        "--leaky"
+      ],
+      "type": "choice",
+      "metavar": "LEAKY",
+      "choices": [
+        "no",
+        "upstream",
+        "downstream"
+      ],
+      "required": false,
+      "repeatable": false,
+      "help": "Which frames give way when the pipeline is slower than the input, named like GStreamer's queue: none, the source waits (no); the new ones (upstream); or the old ones, so the stages work on the freshest frame (downstream). Default: downstream for --rtsp and --device, no otherwise"
+    }
+  ],
+  "groups": [
+    {
+      "id": "input",
+      "options": [
+        "video",
+        "rtsp",
+        "device",
+        "lavfi"
+      ],
+      "required": true,
+      "multiple": false
+    }
+  ],
+  "positionals": [],
+  "trailing": null
+}

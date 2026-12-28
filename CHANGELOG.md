@@ -10,6 +10,9 @@ Each release starts with the protocol (`vpipe_version` in the JSON lines) and th
 
 ## [Unreleased]
 
+### Tools
+- `--describe`, on every tool: what the tool is and every option it takes, as one JSON object on `stdout`, for the programs that drive vpipe. [`INTERFACE.md`](./INTERFACE.md) defines it, and `tests/fixtures/interface/describe/` holds what each tool prints.
+
 ## [0.1.0] - 2026-11-28
 
 Protocol 1.1 · Layout 1

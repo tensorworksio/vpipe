@@ -36,6 +36,30 @@ def test_check_skips_the_integration_tests_when_told_to(
     assert ("pytest -m integration -v" in commands) is integration
 
 
+def test_golden_writes_what_each_tool_describes(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    commands: list[str] = []
+
+    class Recording(Context):
+        def run(self, command: str, **kwargs: Any) -> Result:
+            commands.append(command)
+            # A tool prints its description on one line, with its keys in the contract's order
+            name = Path(command.split()[0]).name
+            return Result(stdout=f'{{"interface":1,"name":"{name}","summary":"café","options":[]}}\n')
+
+    monkeypatch.setattr(dev, "GOLDEN", tmp_path)
+    dev.golden(Recording())
+
+    tools = ["vpipe-probe", "vpipe-sink", "vpipe-source", "vpipe-tee", "vpipe-top", "vpipe-view"]
+    assert commands == [f"{dev.ROOT / 'target/release' / tool} --describe" for tool in tools]
+    assert sorted(path.name for path in (tmp_path / "describe").iterdir()) == [
+        f"{tool}.json" for tool in tools
+    ]
+    # Indented, to review its changes line by line, with the keys as the tool wrote them
+    assert (tmp_path / "describe/vpipe-sink.json").read_text(encoding="utf-8") == (
+        '{\n  "interface": 1,\n  "name": "vpipe-sink",\n  "summary": "café",\n  "options": []\n}\n'
+    )
+
+
 # The files that hold the version, copied into tmp_path by the `repo` fixture
 VERSION_FILES = [
     "Cargo.toml",

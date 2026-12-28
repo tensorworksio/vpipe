@@ -1,0 +1,24 @@
+{
+  "interface": 1,
+  "name": "vpipe-tee",
+  "version": "0.1.0",
+  "protocol": "1.1",
+  "layout": 1,
+  "kind": "stage",
+  "reads": "meta",
+  "summary": "Copy each JSONL line to stdout and to every FILE, like tee, and give each copy its own reference to the frame's slot: end each branch with vpipe-sink",
+  "description": null,
+  "options": [],
+  "groups": [],
+  "positionals": [
+    {
+      "name": "files",
+      "type": "path",
+      "metavar": "FILE",
+      "required": true,
+      "repeatable": true,
+      "help": "Files or FIFOs to copy the lines to, besides stdout: one branch each"
+    }
+  ],
+  "trailing": null
+}

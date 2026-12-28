@@ -13,6 +13,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::io::{self, BufRead, ErrorKind, Write};
 use std::process::ExitCode;
+use vpipe_cli::describe::{self, Role};
 use vpipe_cli::draw::Shape;
 use vpipe_cli::pipe::{exit_for_closed_stdout, watch_stdout};
 use vpipe_cli::protocol::{self, Memory};
@@ -288,7 +289,7 @@ fn closed_stdout() -> ! {
 }
 
 fn main() -> ExitCode {
-    match run(Args::parse()) {
+    match run(describe::parse(Role::FrameStage, &[])) {
         Ok(code) => code,
         Err(e) => {
             log(&format!("{e:#}"));

@@ -2,7 +2,7 @@
 
 This crate holds the native binaries that do the **plumbing** of a pipeline: they bring frames into shared memory, route JSONL lines between parallel branches, and give slots back to the pool. They run no inference, start in milliseconds, and only touch shared memory through [`libvpipe-shm`](../libvpipe-shm/README.md).
 
-This README defines the [words used here](#words-used-here), and explains [how a pipeline works](#how-a-pipeline-works), the [message format](#the-message-format-jsonl) every stage reads and writes, the [rules](#rules-every-stage-must-follow) every stage follows, how to [build pipelines](#building-pipelines) of several branches or cameras, and how to [monitor](#monitoring-a-pipeline) them.
+This README defines the [words used here](#words-used-here), and explains [how a pipeline works](#how-a-pipeline-works), the [message format](#the-message-format-jsonl) every stage reads and writes, the [rules](#rules-every-stage-must-follow) every stage follows, how to [build pipelines](#building-pipelines) of several branches or cameras, how to [monitor](#monitoring-a-pipeline) them, and how a [program](#driving-vpipe-from-a-program) asks a tool what it is.
 
 | Binary | Status | Role | `ref_count` effect |
 | :--- | :--- | :--- | :--- |
@@ -123,7 +123,7 @@ The schema grows with the stages that produce its fields: a field is added when 
 
 Stages that read pixels (Python plugins, `vpipe-view`) check each line before reading its frame: a missing `memory` field, another `vpipe_version`, or a pixel format other than `posix_shm` / `uint8` / `HWC` / `RGB` is an error (`vpipe.ProtocolError` in Python). Python and Rust apply the same rules with the same messages, tested on the shared cases of `tests/fixtures/`. See the [SDK README](../../python/vpipe/README.md#which-lines-are-accepted). Stages that only release slots read `memory.shm_name`, `memory.slot_id` and `frame_id` alone, so that a line no stage could read is still released.
 
-Every tool and plugin prints the protocol and layout it speaks with `--version`: `vpipe-source 0.1.0 (protocol 1.1, layout 1)`, or `vpipe-detect 0.1.0 (vpipe 0.1.0, protocol 1.1)` for a plugin, whose layout is vpipe's. Stages of different releases can share a pipeline as long as these match: [`CHANGELOG.md`](../../CHANGELOG.md) names them for each release.
+Every tool and plugin prints the protocol and layout it speaks with `--version`: `vpipe-source 0.1.0 (protocol 1.1, layout 1)`, or `vpipe-detect 0.1.0 (vpipe 0.1.0, protocol 1.1)` for a plugin, whose layout is vpipe's. Stages of different releases can share a pipeline as long as these match: [`CHANGELOG.md`](../../CHANGELOG.md) names them for each release. A program reads them, with every option of the tool, in what `--describe` prints: see [Driving vpipe from a program](#driving-vpipe-from-a-program).
 
 ---
 
@@ -591,9 +591,52 @@ On macOS, the arenas are files in `$TMPDIR`. Set `VPIPE_SHM_DIR` to put them som
 
 ---
 
+## Driving vpipe from a program
+
+`--help` is written for people. A program that builds pipelines and starts them, such as [vpipe-studio](https://github.com/tensorworksio/vpipe-studio), asks a tool what it is with `--describe` instead. Every `vpipe-*` tool takes it.
+
+```bash
+vpipe-probe --describe
+```
+
+It prints one JSON object on one line of `stdout`, shown here on several, and exits with status 0:
+
+```json
+{"interface": 1, "name": "vpipe-probe", "version": "0.1.0", "protocol": "1.1", "layout": 1,
+ "kind": "stage", "reads": "meta",
+ "summary": "Pass JSONL lines through unchanged and report the frame rate, latency, dropped frames and pool occupancy on stderr",
+ "description": null,
+ "options": [
+   {"name": "name", "flags": ["--name"], "type": "string", "metavar": "NAME", "required": false,
+    "repeatable": false, "help": "Name shown in the reports, to tell the vpipe-probe of one pipeline apart"},
+   {"name": "interval", "flags": ["--interval"], "type": "float", "metavar": "INTERVAL", "default": 1.0,
+    "required": false, "repeatable": false, "help": "Seconds between two reports"}
+ ],
+ "groups": [], "positionals": [], "trailing": null}
+```
+
+The tool reads no line and maps no arena, and needs none of the arguments it otherwise requires: `vpipe-source --describe` takes no input, `vpipe-tee --describe` no `FILE`. Other options may come with it. They are checked as usual, so a bad one is still a usage error, with status 2.
+
+| Key | What it tells |
+| :--- | :--- |
+| `kind`, `reads` | Where the tool goes in a pipe. `kind` is `source` (`vpipe-source`), `stage`, `sink` (`vpipe-sink`) or `tool` (`vpipe-top`, outside the pipes). `reads` is `frames` for a stage that reads the pixels, which goes before the sink (`vpipe-view`), `meta` for one that reads only the JSON, and `none` |
+| `version`, `protocol`, `layout` | What `--version` prints: the release, the `vpipe_version` it speaks and the arena layout it maps |
+| `options` | Every option of `--help`, in its order, but `--help`, `--version` and `--describe`: its `type` (`flag`, `string`, `int`, `float`, `path`, `choice`), its `default`, the bounds of a number (`min`, `max`), the `choices` of a `choice`, whether it is `required` or `repeatable`, and the options it `requires` or `conflicts` with |
+| `groups` | Options that go together: exactly one of the four inputs of `vpipe-source` |
+| `positionals` | The arguments without a flag: the `FILE`s of `vpipe-tee` |
+| `trailing` | What follows `--`: the ffmpeg options of `vpipe-view` |
+
+[`INTERFACE.md`](../../INTERFACE.md) is the reference: every key and every type, and what else a program may rely on. It is a contract between vpipe and the programs that drive it, so a change starts in that file.
+
+**It can't drift from the options.** `vpipe_cli::describe` reads the description from the clap command that parses the command line. clap keeps two things to itself. What an option requires is found by asking its parser. The bounds of a number are declared by the tool, next to its options, and checked against its parser every time the tool is described: a bound that isn't the one the tool checks makes `--describe` fail.
+
+**Golden files.** [`tests/fixtures/interface/describe/`](../../tests/fixtures/interface/describe) holds what each tool prints, one file each. The tests compare them, so an option can't change without its file, and a program copies them to test its own reader without running vpipe. After a change of options, `uv run invoke golden` rewrites them: review their diff, since it is what the programs will see.
+
+---
+
 ## Development
 
-Every binary is a folder in `src/bin/`, `src/bin/vpipe-<name>/main.rs` plus the modules only it uses (`vpipe-source/ffmpeg.rs`), and Cargo picks it up automatically. Code that several binaries share lives in the crate's library, `src/lib.rs`: `protocol` reads the JSONL fields they need: `SlotRef` (the slot to release), `Memory` (the frame, checked like `vpipe.check_line`) and `Detection` (checked like `vpipe.check_detection`), `draw` draws detections on a copy of a frame, and `pipe` tells when the reader of a pipe or a FIFO has exited (on macOS, a FIFO only shows it to a write).
+Every binary is a folder in `src/bin/`, `src/bin/vpipe-<name>/main.rs` plus the modules only it uses (`vpipe-source/ffmpeg.rs`), and Cargo picks it up automatically. Code that several binaries share lives in the crate's library, `src/lib.rs`: `protocol` reads the JSONL fields they need: `SlotRef` (the slot to release), `Memory` (the frame, checked like `vpipe.check_line`) and `Detection` (checked like `vpipe.check_detection`), `draw` draws detections on a copy of a frame, `pipe` tells when the reader of a pipe or a FIFO has exited (on macOS, a FIFO only shows it to a write), and `describe` parses the command line of every binary (`describe::parse`, instead of clap's `Args::parse()`), which gives each one [`--describe`](#driving-vpipe-from-a-program).
 
 ```bash
 cargo build  --release --package vpipe-cli   # → target/release/vpipe-sink, ...

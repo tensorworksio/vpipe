@@ -1,9 +1,15 @@
 """Format, lint, type-check, build and test tasks."""
 
+import json
 from pathlib import Path
 
 from invoke.context import Context
 from invoke.tasks import task
+
+ROOT = Path(__file__).resolve().parent.parent
+# The golden files of INTERFACE.md: what the tools print for a program, which the
+# tests check and a client copies
+GOLDEN = ROOT / "tests/fixtures/interface"
 
 
 @task(help={"check": "Only check the formatting, don't modify any file."})
@@ -63,6 +69,26 @@ def _integration(c: Context) -> None:
 def integration(c: Context) -> None:
     """Build, then run whole pipelines (source | plugin | sink). Needs ffmpeg."""
     _integration(c)
+
+
+def described_commands(root: Path) -> list[Path]:
+    """The commands that take --describe: the tools of vpipe-cli, as built."""
+    tools = sorted(path.name for path in (root / "crates/vpipe-cli/src/bin").iterdir() if path.is_dir())
+    return [root / "target/release" / tool for tool in tools]
+
+
+@task(pre=[build])
+def golden(c: Context) -> None:
+    """Build, then rewrite the golden files of INTERFACE.md (tests/fixtures/interface)
+    from what the tools print. Review their diff: programs read it."""
+    folder = GOLDEN / "describe"
+    folder.mkdir(parents=True, exist_ok=True)
+    for command in described_commands(ROOT):
+        result = c.run(f"{command} --describe", hide="out", echo=True)
+        assert result is not None
+        description = json.loads(result.stdout)
+        text = json.dumps(description, indent=2, ensure_ascii=False) + "\n"
+        (folder / f"{command.name}.json").write_text(text, encoding="utf-8")
 
 
 @task(help={"integration": "Also run the integration tests (default): --no-integration skips them."})

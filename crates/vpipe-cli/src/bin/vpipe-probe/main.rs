@@ -11,6 +11,7 @@ use std::process::ExitCode;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use vpipe_cli::describe::{self, Role};
 use vpipe_cli::pipe::{exit_for_closed_stdout, watch_stdout};
 
 #[derive(Parser, Debug)]
@@ -377,7 +378,7 @@ fn run(args: Args) -> Result<ExitCode> {
 }
 
 fn main() -> ExitCode {
-    match run(Args::parse()) {
+    match run(describe::parse(Role::MetaStage, &[])) {
         Ok(code) => code,
         Err(e) => {
             log(&Prefix::new(None, false), &format!("{:#}", e));
