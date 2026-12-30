@@ -1,0 +1,38 @@
+{
+  "interface": 1,
+  "name": "vpipe-tap",
+  "version": "0.1.0",
+  "protocol": "1.1",
+  "layout": 1,
+  "kind": "stage",
+  "reads": "frames",
+  "summary": "Pass JSONL lines through unchanged and send their frames to the programs that ask for them, on a Unix socket",
+  "description": null,
+  "options": [
+    {
+      "name": "socket",
+      "flags": [
+        "--socket"
+      ],
+      "type": "path",
+      "metavar": "PATH",
+      "required": true,
+      "repeatable": false,
+      "help": "Unix socket to listen on. The file is removed at the end"
+    },
+    {
+      "name": "name",
+      "flags": [
+        "--name"
+      ],
+      "type": "string",
+      "metavar": "NAME",
+      "required": false,
+      "repeatable": false,
+      "help": "Name sent to the programs that connect, to tell the taps of one pipeline apart"
+    }
+  ],
+  "groups": [],
+  "positionals": [],
+  "trailing": null
+}

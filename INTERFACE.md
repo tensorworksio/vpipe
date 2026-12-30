@@ -9,7 +9,7 @@ It is a contract between two repositories. vpipe implements it, a client consume
 | [`--describe`](#--describe-what-a-stage-is) | What a tool or a plugin is, and every option it takes, as JSON | Available, but `value_optional`, `trailing.requires`, [numbers checked by a function](#option-types) and `path` for `vpipe-track --calibration`: to implement |
 | [The cameras](#the-cameras-of-the-machine) | The cameras that `vpipe-source --device` can open, as JSON | To implement |
 | [`vpipe-probe --json`](#vpipe-probe---json-measures) | The measures at one point of a pipe, as JSON lines on `stderr` | To implement |
-| [`vpipe-tap`](#vpipe-tap-frames-on-demand) | The frames going past one point of a pipe, on demand, over a Unix socket | To implement |
+| [`vpipe-tap`](#vpipe-tap-frames-on-demand) | The frames going past one point of a pipe, on demand, over a Unix socket | Available |
 | [`vpipe-top --json`](#vpipe-top---json-the-machine) | Every arena of the machine, as JSON | To implement |
 | [What already holds](#what-already-holds) | Exit statuses, signals, environment variables, the models folder | Available (0.1.0) |
 

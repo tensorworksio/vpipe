@@ -243,6 +243,7 @@ Tinygrad picks the GPU: set `DEV=CPU` (or `CUDA`, `METAL`, …) to choose. To go
 | | [`vpipe-reid`](./plugins/vpipe-reid/README.md) | Describes how each detection looks (a Re-ID embedding), which `vpipe-track --reid` compares to tell people apart |
 | **Watch and branch** | [`vpipe-view`](./crates/vpipe-cli/README.md#vpipe-view) | Shows the frames with their detections drawn (`ffplay`), or records them (`--out`) |
 | | [`vpipe-probe`](./crates/vpipe-cli/README.md#vpipe-probe) | Reports the frame rate, latency, dropped frames and busy slots at its place in the pipe, on `stderr` |
+| | [`vpipe-tap`](./crates/vpipe-cli/README.md#vpipe-tap) | Sends the frames, with their results, to the programs that ask for them on a socket |
 | | [`vpipe-tee`](./crates/vpipe-cli/README.md#vpipe-tee) | Splits a pipeline into branches that work on the same frames, each ending with its own `vpipe-sink` |
 | **End** | [`vpipe-sink`](./crates/vpipe-cli/README.md#vpipe-sink) | Ends every pipeline: frees the slot of each frame and prints its line |
 | **Outside** | [`vpipe-top`](./crates/vpipe-cli/README.md#vpipe-top) | Shows the running pipelines from another terminal: their arenas, busy slots, frame rates and processes |

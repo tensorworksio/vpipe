@@ -10,6 +10,7 @@ This README defines the [words used here](#words-used-here), and explains [how a
 | [`vpipe-source`](#vpipe-source) | ✅ Available | Decodes a webcam, a video file or an RTSP stream into the ring buffer | 0 → 1 |
 | [`vpipe-probe`](#vpipe-probe) | ✅ Available | Passes lines through and reports frame rate, latency, drops and pool occupancy | none |
 | [`vpipe-view`](#vpipe-view) | ✅ Available | Passes lines through and shows their frames with the detections drawn (ffplay), or records them (ffmpeg) | none |
+| [`vpipe-tap`](#vpipe-tap) | ✅ Available | Passes lines through and sends their frames to the programs that ask for them, on a Unix socket | none |
 | [`vpipe-top`](#vpipe-top) | ✅ Available | Shows every arena from outside the pipelines: busy slots, frame rate, processes | none |
 | [`vpipe-tee`](#vpipe-tee) | ✅ Available | Copies each line to `stdout` and to each FILE given: one branch each, ending with its own sink | +1 per FILE |
 
@@ -358,6 +359,65 @@ The recording starts at the first frame `vpipe-view` gets: the source's first on
 
 **Exit.** At the end of `stdin` it lets each child finish (`ffplay -autoexit` closes its window after the last frame) and exits with status 0. Closing the window is not an error: the lines keep going through, without a window. It exits with status 1 if `ffplay` or `ffmpeg` can't start or fails (no display, a bad option, ...): the lines go through anyway, since later stages must release their slots. When the next stage exits, even while no line comes, it stops at once with status 1: the window closes, and a recording ends with the frames it got.
 
+## `vpipe-tap`
+
+Sends the frames going past it to the programs that ask for them, over a Unix socket. It is for a program that shows a pipeline at work, such as a page in a browser. Like `vpipe-probe`, it only watches: it passes every line on byte for byte, and never touches a `ref_count`.
+
+```bash
+vpipe-source --device /dev/video0 | vpipe-tap --socket /tmp/cam.sock | vpipe-sink > events.jsonl
+```
+
+A program connects whenever it likes, says what it wants, and gets each frame with its JSON line. This one, in Python, saves the next frame as a picture 640 pixels wide:
+
+```python
+import json, socket, struct
+
+tap = socket.socket(socket.AF_UNIX)
+tap.connect("/tmp/cam.sock")
+stream = tap.makefile("rwb")
+
+def receive():
+    header, payload = struct.unpack("<II", stream.read(8))
+    return json.loads(stream.read(header)), stream.read(payload)
+
+print(receive()[0])  # {'type': 'hello', 'interface': 1, 'name': None, 'protocol': '1.1'}
+ask = json.dumps({"type": "subscribe", "frames": True, "max_width": 640}).encode()
+stream.write(struct.pack("<II", len(ask), 0) + ask)
+stream.flush()
+frame, pixels = receive()
+with open("frame.ppm", "wb") as picture:
+    picture.write(b"P6 %d %d 255\n" % (frame["width"], frame["height"]) + pixels)
+```
+
+[`INTERFACE.md`](../../INTERFACE.md#vpipe-tap-frames-on-demand) defines every message, and `tests/fixtures/interface/tap/messages.json` has one of each.
+
+```mermaid
+flowchart TD
+    IN["next line on stdin"] --> WANTED{"a client is due a frame?"}
+    WANTED -->|"no"| PASS["write the line to stdout,<br/>without parsing it"]
+    PASS --> IN
+    WANTED -->|"yes"| COPY["parse the line and copy its pixels, checking before<br/>and after that the slot holds its frame (check_frame)"]
+    COPY --> OUT["write the line to stdout"]
+    OUT --> GIVE["put the frame in the mailbox<br/>of each client that is ready"]
+    GIVE --> IN
+    GIVE -.-> THREAD["a thread per client: reduce the frame<br/>to the size asked for, and send it"]
+```
+
+**Never slower than the pipeline.** Each client has a mailbox of one frame. While it still receives a frame, it misses the next ones, and the frame it then gets says how many (`skipped`). A client that stops reading holds back neither the pipeline nor the other clients.
+
+**Nothing when nobody watches.** Without a client that wants frames, a line costs a read and a write.
+
+**Smaller pictures.** `max_width` and `max_height` reduce the frame before it is sent, and keep its proportions. Each pixel is the average of those it stands for.
+
+**Stale lines.** A line whose slot was refilled since (see [stale lines](../libvpipe-shm/README.md#stale-lines)) gives no frame. The first line that can't be read is reported on `stderr`. Every line goes on, for the sink to report it.
+
+| Option | Default | Description |
+| :--- | :--- | :--- |
+| `--socket PATH` | required | Unix socket to listen on. Only your user can connect to it. A socket left by a tap that was killed is replaced. One that another tap listens on, or a file that isn't a socket, is an error |
+| `--name NAME` | — | Name sent to each client, to tell the taps of one pipeline apart |
+
+**Exit.** At the end of `stdin` it tells its clients (`end`), waits for them half a second at most, and exits with status 0. When the next stage exits, even while no line comes, it stops at once with status 1. A signal stops it with status 130. The socket file is removed each time, but not after a `SIGKILL`.
+
 ## `vpipe-top`
 
 Shows every arena of the [arena directory](../libvpipe-shm/README.md#where-arenas-live) (`/dev/shm` on Linux), like `top` does for processes. It isn't a stage: it runs on its own, next to any number of pipelines, and redraws its view every second until Ctrl+C.
@@ -562,13 +622,14 @@ The kernel guarantees that a `write()` of at most `PIPE_BUF` bytes to a pipe is 
 
 ## Monitoring a pipeline
 
-Three tools watch a pipeline without changing it: none of them retains or releases a slot.
+Four tools watch a pipeline without changing it: none of them retains or releases a slot.
 
 | Question | Tool |
 | :--- | :--- |
 | Which pipelines are running, and how many of their slots are busy? | [`vpipe-top`](#vpipe-top), in another terminal. An arena that no process maps any more was left by a source killed with `SIGKILL`: it shows the `rm` command that removes it |
 | How fast do frames go past this point of the pipe, how old are they, and how many were dropped? | [`vpipe-probe --name NAME`](#vpipe-probe), anywhere in the pipe, as many times as you like. Two of them around a plugin show whether frames wait in front of it |
 | What does this stage see? | [`vpipe-view`](#vpipe-view), anywhere in the pipe: it draws the detections of the lines going past |
+| Can a program of mine show it instead? | [`vpipe-tap`](#vpipe-tap), anywhere in the pipe: a program connects to it, at any time, and gets the frames with their lines |
 
 ```bash
 vpipe-top --once     # every arena, printed once (vpipe-top alone refreshes it every second)

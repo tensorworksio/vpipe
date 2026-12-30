@@ -54,7 +54,8 @@ def test_golden_writes_what_each_tool_and_plugin_describes(
     monkeypatch.setattr(dev, "GOLDEN", tmp_path)
     dev.golden(Recording())
 
-    tools = ["vpipe-probe", "vpipe-sink", "vpipe-source", "vpipe-tee", "vpipe-top", "vpipe-view"]
+    names = ["probe", "sink", "source", "tap", "tee", "top", "view"]
+    tools = [f"vpipe-{name}" for name in names]
     plugins = ["vpipe-classify", "vpipe-detect", "vpipe-ocr", "vpipe-reid", "vpipe-track"]
     assert commands == [
         *(f"{dev.ROOT / 'target/release' / tool} --describe" for tool in tools),
