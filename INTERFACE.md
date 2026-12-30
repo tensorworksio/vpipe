@@ -6,13 +6,16 @@ It is a contract between two repositories. vpipe implements it, a client consume
 
 | Part | What a program gets | Status |
 | :--- | :--- | :--- |
-| [`--describe`](#--describe-what-a-stage-is) | What a tool or a plugin is, and every option it takes, as JSON | Available, but `value_optional`, `trailing.requires` and [numbers checked by a function](#option-types): to implement |
+| [`--describe`](#--describe-what-a-stage-is) | What a tool or a plugin is, and every option it takes, as JSON | Available, but `value_optional`, `trailing.requires`, [numbers checked by a function](#option-types) and `path` for `vpipe-track --calibration`: to implement |
+| [The cameras](#the-cameras-of-the-machine) | The cameras that `vpipe-source --device` can open, as JSON | To implement |
 | [`vpipe-probe --json`](#vpipe-probe---json-measures) | The measures at one point of a pipe, as JSON lines on `stderr` | To implement |
 | [`vpipe-tap`](#vpipe-tap-frames-on-demand) | The frames going past one point of a pipe, on demand, over a Unix socket | To implement |
 | [`vpipe-top --json`](#vpipe-top---json-the-machine) | Every arena of the machine, as JSON | To implement |
 | [What already holds](#what-already-holds) | Exit statuses, signals, environment variables, the models folder | Available (0.1.0) |
 
 Nothing here changes the JSONL protocol (`vpipe_version` 1.1) or the arena layout (`LAYOUT_VERSION` 1): every part is a new option or a new tool.
+
+**Finding the tools and the plugins.** They are the executables named `vpipe-*` in the folders of `PATH`, the first one of each name, as a shell finds them. The official plugins and the ones written with [the guide](./plugins/README.md#write-your-first-plugin) install there. One that answers `--describe` with an object of this `interface` can be driven. Any other can't: a tool from before `--describe`, which fails with status 2, or a program that isn't vpipe's. A client closes the `stdin` of the program it asks, and gives up on it after a few seconds.
 
 ## Rules for every part
 
@@ -110,7 +113,7 @@ A consumer that meets a type it doesn't know treats it as `string`.
 | `string` | Any text | clap `String`, argparse default |
 | `int` | An integer | clap integers, argparse `int` |
 | `float` | A number | clap `f64`, argparse `float` |
-| `path` | A file or a folder | clap `PathBuf` |
+| `path` | A file or a folder | clap `PathBuf`, argparse `Path` |
 | `choice` | One of `choices` | clap `ValueEnum`, argparse `choices` |
 | `positive_int` | An integer of at least 1 | `vpipe.args.positive_int` |
 | `fraction` | A number from 0 to 1 | `vpipe.args.fraction` |
@@ -141,6 +144,16 @@ vpipe-detect --describe --onnx yolo26n.onnx
 `onnx` is the file the plugin would load: the path given, or the file found in the models folder. `classes` is in the order of the model's class numbers, as `vpipe.class_names` gives them with `--labels` taken into account, and `[]` when the model has no names. A class without a name, among others that have one, is its number as a string (`"3"`).
 
 A model that can't be found or read is a usage error, with status 2, as without `--describe`. Only the metadata is read: the model isn't loaded or compiled, so a file that isn't a model the plugin can run may still be described, and fail when the plugin starts.
+
+### The cameras of the machine
+
+`vpipe-source --list-devices` prints one JSON object on `stdout`, and exits with status 0. Like `--describe`, it needs no input:
+
+```json
+{"interface": 1, "devices": [{"device": "/dev/video0", "name": "USB Live camera"}]}
+```
+
+`device` is a value of `--device`, and `name` what the system calls the camera. They come from ffmpeg, which opens them. A camera in the list may still fail to open: another program may be using it, and most cameras serve one at a time.
 
 ---
 
@@ -174,16 +187,18 @@ The measures are those of the [CLI README](./crates/vpipe-cli/README.md#vpipe-pr
 
 `vpipe-tap` lets a program see the frames going past it. It is a stage that only watches, like `vpipe-probe`: it passes every line on byte for byte, and never retains or releases a slot. It listens on a Unix socket, and sends a client the frames it asks for.
 
-Put it in a branch of `vpipe-tee`, once per source. The branch holds its own reference to each slot, so the tap reads the pixels while the other branch works, and never delays it:
+Put it in the pipe itself, after the stage whose results you want to see, like `vpipe-view`:
 
 ```bash
 vpipe-source --device /dev/video0 --shm /cam \
-  | vpipe-tee >(vpipe-tap --socket /tmp/cam.sock | vpipe-sink > /dev/null) \
   | vpipe-detect --onnx yolo26n.onnx \
+  | vpipe-tap --socket /tmp/cam.sock \
   | vpipe-sink
 ```
 
-No stage changes the pixels, so the frames of one source are the same at every point of its pipeline: one tap per source is enough. A program pairs a frame with the results of any later stage by `memory.shm_name` and `frame_id`, which every line keeps.
+Each frame it sends comes with its line, as it is at that point: a program draws the results of the stages before the tap over their own frame, and has nothing to pair. A tap before the sink shows the results of every stage, since stages only add to the line. One after each stage shows what each of them did.
+
+A tap sees the frames that reach it: behind a slow stage, those that the stage processed. To watch a source at its own rate meanwhile, put a tap in a branch of its own: `vpipe-tee >(vpipe-tap --socket /tmp/cam.sock | vpipe-sink > /dev/null)`.
 
 | Option | Default | Description |
 | :--- | :--- | :--- |
@@ -195,7 +210,7 @@ No stage changes the pixels, so the frames of one source are the same at every p
 1. **With no client that wants frames, it reads no pixel and parses no line.** It costs one pipe hop.
 2. **It never stops reading its input for a client.** Each client has a mailbox of one frame, filled by the stage and emptied by a thread that writes to the socket. A client that is slow, stalled or gone only misses frames.
 3. **A frame it sends is the line's frame.** It checks the slot with `check_frame` before and after it reads the pixels, and sends nothing for a stale line.
-4. **It reads the pixels before it passes the line on**, and only for the frames a client is ready for, so a tap put directly in a pipe, without a tee, delays only those lines.
+4. **It reads the pixels before it passes the line on**, and only for the frames a client is ready for: only those lines are delayed, by the time of one copy.
 5. **The socket file is removed on every exit path**, and it stops when the next stage exits, like every stage.
 
 ### The socket protocol
@@ -289,20 +304,35 @@ A program also relies on what vpipe 0.1.0 already documents. These are part of t
 | Stopping a pipeline: `SIGTERM` to each source, which closes its output, drains and removes its arena; every stage then ends at the end of its input | [`vpipe-source`, *Shutdown* and *Signals*](./crates/vpipe-cli/README.md#vpipe-source) |
 | Exit statuses: 0 at the end of the input, 1 when a line failed or the next stage exited, 2 for a usage error, 130 after `SIGINT` in a plugin or `vpipe-probe` | Each tool's section, and [Stopping](./python/vpipe/README.md#stopping) |
 | `--shm NAME` names a source's arena, and a source refuses a name whose file exists | [`vpipe-source`](./crates/vpipe-cli/README.md#vpipe-source) |
+| The `calibration.json` that `vpipe-track --calibration` reads: `sensors`, each with its `id` (the arena's name, without its `/`), `attributes`, `rois`, and its matrices or its `homography`, from the floor in meters to the image | [Tracking on the floor](./plugins/vpipe-track/README.md#tracking-on-the-floor) |
 | `--version` prints `NAME VERSION (protocol P, layout L)`, or `NAME VERSION (vpipe V, protocol P)` for a plugin | [The message format](./crates/vpipe-cli/README.md#the-message-format-jsonl) |
 | `VPIPE_SHM_DIR`: where the arenas live. `VPIPE_MODELS`: the models folder, `vpipe/models` in `$XDG_DATA_HOME` (`~/.local/share`) without it | [Shared memory](./crates/vpipe-cli/README.md#shared-memory), [Models](./python/vpipe/README.md#models) |
 | `DEV` picks Tinygrad's device, and Tinygrad's own variables, such as `JITBEAM`, reach every plugin unchanged | [Run a model](./plugins/README.md#run-a-model) |
 | A plugin builds and warms up its model before it reads its first line | [Run a model](./plugins/README.md#run-a-model) |
 
+### One arena folder per run
+
+A calibration names the arenas after the cameras, so two runs of one pipeline would ask for the same names, and a source that was killed leaves a file that refuses its next start. A program avoids both by giving each run a folder of its own as `VPIPE_SHM_DIR`, the same for every stage. It creates that folder first, in the default one (`/dev/shm` on Linux): no tool does. Once no process of the run is left, it removes the folder, with the arenas that a killed source left in it. `vpipe-top` shows the arenas of a run when it is given the same `VPIPE_SHM_DIR`.
+
 ### Compiling a pipeline before it runs
 
-Each plugin compiles its model when it starts, and with `JITBEAM` set, Tinygrad first searches the fastest kernels, for minutes, then caches them on disk. A program can spend that time once, before the pipeline is put to work:
+A plugin compiles its model when it starts, in about half a minute. With `JITBEAM` set, Tinygrad first searches the fastest kernels, by timing them on the device, for up to half an hour per model. Both are cached on disk. A program can spend that time before the pipeline is put to work, without its sources: a plugin compiles before it reads a line, and exits at the end of its input.
 
-1. It starts the pipeline with the environment it will run with (`DEV`, `JITBEAM`), and a `vpipe-probe --json` after each stage.
-2. A stage is **compiling** until the probe after it writes its first `first_line`. The pipeline is compiled once the last probe of every branch has written a `first_line` for the arena of every source: the program knows them, since it names them with `--shm`.
-3. It stops the pipeline. Started again with the same environment, models and options, each plugin finds its kernels in Tinygrad's cache.
+1. For each stage that takes an option of type `model`, it runs the stage's command alone, with the options and the environment it will run with (`DEV`, `JITBEAM`), and an empty `stdin`:
 
-vpipe adds nothing for this: it is the two guarantees above, the environment and the warm-up, put to use.
+   ```bash
+   JITBEAM=2 vpipe-detect --onnx yolo26n.onnx < /dev/null
+   ```
+
+   Status 0 means compiled. Another status is the failure that the pipeline would have had, with the reason on `stderr`.
+2. It runs them **one after the other**. Together, they would time their kernels against each other, and keep the wrong ones.
+3. It starts the pipeline, with the same environment, models and options. Each plugin finds its kernels in the cache, but still loads its model and prepares it: a pipeline of two or three models takes about a minute and a half. A stage has started when the probe after it writes its first `first_line`.
+
+One thing is left for the first frame: the resize from the frame's size to the model's, a kernel or two.
+
+**Several sources.** `vpipe-detect` runs a model exported with a variable batch on one frame of each source at once, and compiles each batch size when it first comes. With several sources, a program gives it their number with `--batch`, or a size that was never compiled could come up while the pipeline runs.
+
+vpipe adds nothing for this: it is the guarantees above, put to use.
 
 ---
 
