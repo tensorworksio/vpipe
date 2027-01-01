@@ -1,0 +1,113 @@
+{
+  "interface": 1,
+  "name": "vpipe-reid",
+  "version": "0.1.0",
+  "vpipe": "0.1.0",
+  "protocol": "1.1",
+  "layout": 1,
+  "kind": "stage",
+  "reads": "frames",
+  "summary": "Gives detections a Re-ID embedding, a vector that describes how an object looks, with an ONNX model (NVIDIA's ReIdentificationNet, OSNet, ...).",
+  "description": "Put it after a detector: the boxes of the classes of --on (default: all) are cropped, stretched to the model's input size and run in batches. Each gets its embedding, scaled to a length of 1, in its attributes as --attribute (`reid` by default): two boxes of one person, in two cameras or a minute apart, point the same way. `vpipe-track --reid` uses it to tell people apart. A float input gets `(pixel - mean) / std`, with ImageNet's values by default: set --mean and --std for models trained with others.",
+  "options": [
+    {
+      "name": "on-error",
+      "flags": [
+        "--on-error"
+      ],
+      "type": "choice",
+      "metavar": "{pass,drop,raise}",
+      "default": "pass",
+      "choices": [
+        "pass",
+        "drop",
+        "raise"
+      ],
+      "required": false,
+      "repeatable": false,
+      "help": "what to do with a line that fails: pass it on with an error, drop it, or stop (default: pass)"
+    },
+    {
+      "name": "onnx",
+      "flags": [
+        "--onnx"
+      ],
+      "type": "model",
+      "metavar": "ONNX",
+      "required": true,
+      "repeatable": false,
+      "help": "Re-ID model (.onnx): a path, or a file name in /models"
+    },
+    {
+      "name": "on",
+      "flags": [
+        "--on"
+      ],
+      "type": "name_list",
+      "metavar": "ON",
+      "required": false,
+      "repeatable": false,
+      "help": "comma-separated classes of the detections to describe (default: all)"
+    },
+    {
+      "name": "attribute",
+      "flags": [
+        "--attribute"
+      ],
+      "type": "attribute_name",
+      "metavar": "ATTRIBUTE",
+      "default": "reid",
+      "required": false,
+      "repeatable": false,
+      "help": "the attribute that receives the embedding (default: reid)"
+    },
+    {
+      "name": "mean",
+      "flags": [
+        "--mean"
+      ],
+      "type": "per_channel",
+      "metavar": "MEAN",
+      "default": [
+        123.675,
+        116.28,
+        103.53
+      ],
+      "required": false,
+      "repeatable": false,
+      "help": "R,G,B (or one value) subtracted from the pixels, in [0, 255], of a float input (default: ImageNet's, 123.675,116.28,103.53)"
+    },
+    {
+      "name": "std",
+      "flags": [
+        "--std"
+      ],
+      "type": "per_channel",
+      "metavar": "STD",
+      "default": [
+        58.395,
+        57.12,
+        57.375
+      ],
+      "required": false,
+      "repeatable": false,
+      "help": "R,G,B (or one value) the pixels of a float input are then divided by (default: ImageNet's, 58.395,57.12,57.375)"
+    },
+    {
+      "name": "batch",
+      "flags": [
+        "--batch"
+      ],
+      "type": "positive_int",
+      "metavar": "BATCH",
+      "default": 8,
+      "min": 1,
+      "required": false,
+      "repeatable": false,
+      "help": "most crops run at once, for a model without a fixed batch size: batches of 1, 2, 4, ... up to it are compiled when the plugin starts (default: 8)"
+    }
+  ],
+  "groups": [],
+  "positionals": [],
+  "trailing": null
+}

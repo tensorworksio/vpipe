@@ -243,6 +243,7 @@ Tinygrad picks the GPU: set `DEV=CPU` (or `CUDA`, `METAL`, …) to choose. To go
 | | [`vpipe-reid`](./plugins/vpipe-reid/README.md) | Describes how each detection looks (a Re-ID embedding), which `vpipe-track --reid` compares to tell people apart |
 | **Watch and branch** | [`vpipe-view`](./crates/vpipe-cli/README.md#vpipe-view) | Shows the frames with their detections drawn (`ffplay`), or records them (`--out`) |
 | | [`vpipe-probe`](./crates/vpipe-cli/README.md#vpipe-probe) | Reports the frame rate, latency, dropped frames and busy slots at its place in the pipe, on `stderr` |
+| | [`vpipe-tap`](./crates/vpipe-cli/README.md#vpipe-tap) | Sends the frames, with their results, to the programs that ask for them on a socket |
 | | [`vpipe-tee`](./crates/vpipe-cli/README.md#vpipe-tee) | Splits a pipeline into branches that work on the same frames, each ending with its own `vpipe-sink` |
 | **End** | [`vpipe-sink`](./crates/vpipe-cli/README.md#vpipe-sink) | Ends every pipeline: frees the slot of each frame and prints its line |
 | **Outside** | [`vpipe-top`](./crates/vpipe-cli/README.md#vpipe-top) | Shows the running pipelines from another terminal: their arenas, busy slots, frame rates and processes |
@@ -315,6 +316,7 @@ Read [`AGENTS.md`](./AGENTS.md) before changing code: it covers dependencies, fo
 | [`python/vpipe`](./python/vpipe/README.md) | Look up the plugin SDK: `VPipePlugin` and its methods, options, models, the Tinygrad tensor bridge, and how a plugin runs |
 | [`crates/libvpipe-shm`](./crates/libvpipe-shm/README.md) | See how the ring buffer in shared memory works: its layout, the `ref_count` of a slot, Linux and macOS |
 | [`crates/vpipe-py`](./crates/vpipe-py/README.md) | See the Rust → Python binding (`vpipe._core`) |
+| [`INTERFACE.md`](./INTERFACE.md) | Drive vpipe from a program: what `--describe` prints for every tool and plugin, and everything else a program may rely on |
 
 The [examples](./examples/README.md) each have their own README, and an index.
 

@@ -1,0 +1,15 @@
+{
+  "interface": 1,
+  "name": "vpipe-sink",
+  "version": "0.1.0",
+  "protocol": "1.1",
+  "layout": 1,
+  "kind": "sink",
+  "reads": "meta",
+  "summary": "End a pipeline: release each line's slot, then print the line unchanged",
+  "description": null,
+  "options": [],
+  "groups": [],
+  "positionals": [],
+  "trailing": null
+}

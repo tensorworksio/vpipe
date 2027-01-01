@@ -10,6 +10,17 @@ Each release starts with the protocol (`vpipe_version` in the JSON lines) and th
 
 ## [Unreleased]
 
+### Tools
+- `vpipe-tap` sends the frames going past it, each with its JSON line, to the programs that ask for them on a Unix socket: a page that shows a running pipeline, for instance. It never slows the pipeline down, and with nobody watching it reads no pixel. [`INTERFACE.md`](./INTERFACE.md#vpipe-tap-frames-on-demand) defines its messages.
+- `--describe`, on every tool: what the tool is and every option it takes, as one JSON object on `stdout`, for the programs that drive vpipe. [`INTERFACE.md`](./INTERFACE.md) defines it, and `tests/fixtures/interface/describe/` holds what each tool prints.
+
+### Python SDK (`vpipe`)
+- `--describe`, on every plugin started with `VPipePlugin.main()`, read from its `argparse` parser: the options of `add_arguments`, with the types of `vpipe.args` and `vpipe.model_arg` by their names. With `--onnx` (and `--labels`), it adds the model's class names, read from the file's metadata without loading the model. A plugin can no longer have a `--describe` option of its own.
+- `vpipe.LAYOUT_VERSION`: the arena layout of this build.
+
+### Plugins
+- `tests/fixtures/interface/describe/` holds what each official plugin prints with `--describe`.
+
 ## [0.1.0] - 2026-11-28
 
 Protocol 1.1 · Layout 1

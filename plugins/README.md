@@ -207,7 +207,7 @@ Frames 0 to 4 are darker than 5: the plugin drops them, and the SDK frees their 
 {"frame_id":19,"slot":3,"brightness":19.0}
 ```
 
-Besides your options, every plugin started with `main()` gets `--help` and `--on-error`: see [Command-line options](../python/vpipe/README.md#command-line-options).
+Besides your options, every plugin started with `main()` gets `--help`, `--on-error`, and `--describe`, which tells a program what the plugin is and the options it takes: see [Command-line options](../python/vpipe/README.md#command-line-options).
 
 ### 5. Test it
 

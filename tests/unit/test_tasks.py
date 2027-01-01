@@ -1,5 +1,6 @@
 import re
 import shutil
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +35,38 @@ def test_check_skips_the_integration_tests_when_told_to(
     assert "ty check" in commands
     assert 'pytest -m "not integration"' in commands
     assert ("pytest -m integration -v" in commands) is integration
+
+
+def test_golden_writes_what_each_tool_and_plugin_describes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    commands: list[str] = []
+
+    class Recording(Context):
+        def run(self, command: str, **kwargs: Any) -> Result:
+            commands.append(command)
+            # Not the models folder of this machine, which a plugin's help names
+            assert kwargs["env"] == {"VPIPE_MODELS": "/models"}
+            # A tool prints its description on one line, with its keys in the contract's order
+            name = Path(command.split()[0]).name
+            return Result(stdout=f'{{"interface":1,"name":"{name}","summary":"café","options":[]}}\n')
+
+    monkeypatch.setattr(dev, "GOLDEN", tmp_path)
+    dev.golden(Recording())
+
+    names = ["probe", "sink", "source", "tap", "tee", "top", "view"]
+    tools = [f"vpipe-{name}" for name in names]
+    plugins = ["vpipe-classify", "vpipe-detect", "vpipe-ocr", "vpipe-reid", "vpipe-track"]
+    assert commands == [
+        *(f"{dev.ROOT / 'target/release' / tool} --describe" for tool in tools),
+        *(f"{Path(sys.executable).parent / plugin} --describe" for plugin in plugins),
+    ]
+    written = sorted(path.name for path in (tmp_path / "describe").iterdir())
+    assert written == sorted(f"{command}.json" for command in tools + plugins)
+    # Indented, to review its changes line by line, with the keys as the tool wrote them
+    assert (tmp_path / "describe/vpipe-sink.json").read_text(encoding="utf-8") == (
+        '{\n  "interface": 1,\n  "name": "vpipe-sink",\n  "summary": "café",\n  "options": []\n}\n'
+    )
 
 
 # The files that hold the version, copied into tmp_path by the `repo` fixture

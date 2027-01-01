@@ -5,7 +5,7 @@ from itertools import pairwise
 
 import pytest
 
-from vpipe import NO_FRAME, PyShmArena, StaleFrameError, shm_dir, shm_path
+from vpipe import LAYOUT_VERSION, NO_FRAME, PyShmArena, StaleFrameError, shm_dir, shm_path
 
 from conftest import FRAME_BYTES, NUM_SLOTS, SHAPE, Arena
 
@@ -13,6 +13,11 @@ from conftest import FRAME_BYTES, NUM_SLOTS, SHAPE, Arena
 def test_create_allocates_every_slot(arena: Arena) -> None:
     size = os.path.getsize(shm_path(arena.name))
     assert size == 64 + NUM_SLOTS * (64 + FRAME_BYTES)
+
+
+def test_the_layout_version_is_the_one_of_the_golden_files() -> None:
+    # libvpipe-shm's, which tests/fixtures/interface carries: bumping it rewrites them
+    assert LAYOUT_VERSION == 1
 
 
 def test_open_reads_the_layout_from_the_arena(arena: Arena) -> None:

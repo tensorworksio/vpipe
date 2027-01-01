@@ -1,0 +1,39 @@
+{
+  "interface": 1,
+  "name": "vpipe-probe",
+  "version": "0.1.0",
+  "protocol": "1.1",
+  "layout": 1,
+  "kind": "stage",
+  "reads": "meta",
+  "summary": "Pass JSONL lines through unchanged and report the frame rate, latency, dropped frames and pool occupancy on stderr",
+  "description": null,
+  "options": [
+    {
+      "name": "name",
+      "flags": [
+        "--name"
+      ],
+      "type": "string",
+      "metavar": "NAME",
+      "required": false,
+      "repeatable": false,
+      "help": "Name shown in the reports, to tell the vpipe-probe of one pipeline apart"
+    },
+    {
+      "name": "interval",
+      "flags": [
+        "--interval"
+      ],
+      "type": "float",
+      "metavar": "INTERVAL",
+      "default": 1.0,
+      "required": false,
+      "repeatable": false,
+      "help": "Seconds between two reports"
+    }
+  ],
+  "groups": [],
+  "positionals": [],
+  "trailing": null
+}

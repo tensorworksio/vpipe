@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 use view::{Monitor, Style};
+use vpipe_cli::describe::{self, Bound, Role};
 
 #[derive(Parser, Debug)]
 #[command(
@@ -31,10 +32,14 @@ struct Args {
     interval: Duration,
 }
 
+/// The shortest time between two refreshes, in seconds: what --interval checks, and
+/// how it is described
+const INTERVAL_MIN: f64 = 0.1;
+
 fn parse_interval(s: &str) -> Result<Duration, String> {
     let secs: f64 = s.parse().map_err(|e| format!("{e}"))?;
-    if secs.is_nan() || secs < 0.1 {
-        return Err("must be at least 0.1 seconds".into());
+    if secs.is_nan() || secs < INTERVAL_MIN {
+        return Err(format!("must be at least {INTERVAL_MIN} seconds"));
     }
     Duration::try_from_secs_f64(secs).map_err(|e| e.to_string())
 }
@@ -105,7 +110,7 @@ fn once() -> io::Result<()> {
 }
 
 fn main() -> ExitCode {
-    let args = Args::parse();
+    let args: Args = describe::parse(Role::Tool, &[Bound::Min("interval", INTERVAL_MIN)]);
     let result = if args.once || !io::stdout().is_terminal() {
         once()
     } else {

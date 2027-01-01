@@ -6,10 +6,11 @@ This README is the SDK's reference. To write a plugin, start with [Write your fi
 
 | File | Content |
 | :--- | :--- |
-| `__init__.py` | Public API: `PyShmArena`, `StaleFrameError`, `NO_FRAME`, `VPipePlugin`, `Frame`, `Meta`, `Detection`, `check_detection`, `ProtocolError`, `find_model`, `model_arg`, `models_dir`, `class_names`, `read_labels`, `onnx_metadata`, `VPIPE_VERSION`, `shm_dir`, `shm_path`, and `__version__`, the release of the installed package |
+| `__init__.py` | Public API: `PyShmArena`, `StaleFrameError`, `NO_FRAME`, `VPipePlugin`, `Frame`, `Meta`, `Detection`, `check_detection`, `ProtocolError`, `find_model`, `model_arg`, `models_dir`, `class_names`, `read_labels`, `onnx_metadata`, `VPIPE_VERSION`, `LAYOUT_VERSION`, `shm_dir`, `shm_path`, and `__version__`, the release of the installed package |
 | `py.typed` | Tells type checkers that the package has type annotations |
 | `plugin.py` | `VPipePlugin`: stdio loop, `stdout` protection, zero-copy frame view, `process_frames`, `process_meta`, `emit`, `finish` |
 | `args.py` | `positive_int()`, `fraction()`, `name_list()`, `per_channel()`, `attribute_name()`: argparse types for the options of plugins. `UsageError`: options that don't go together (see [Command-line options](#command-line-options)) |
+| `describe.py` | What `--describe` prints: a plugin's description, read from its `argparse` parser (see [Describing a plugin to a program](#describing-a-plugin-to-a-program)) |
 | `models.py` | `models_dir()`, `find_model()`, `model_arg()`: where plugins find their models. `class_names()`, `read_labels()`, `onnx_metadata()`: their class names |
 | `protocol.py` | `check_line()`: checks that a JSONL line points at a frame the SDK can read. `Detection` and `check_detection()`: one entry of `detections` |
 | `tensor_bridge.py` | `frame_tensor()`, `crop()`, `to_nchw()`, `letterbox()`, `crop_batch()`: frames → `tinygrad.Tensor` model inputs. `InputSpec`, `batch_sizes()`: the input of a model that reads crops, and the batches to compile it for. `warming_up()`: shows Tinygrad's progress while a model compiles |
@@ -113,7 +114,7 @@ Keep the keys you don't know, in a detection as in the line. `vpipe.check_detect
 
 ### Command-line options
 
-Every plugin started with `main()` gets `--help`, which shows the class docstring, `--on-error pass|drop|raise`, or `pass|raise` with `process_meta` (see [When a line fails](#when-a-line-fails)), and `--version` (`-V`). That prints the release of the plugin's package, then vpipe's and the protocol it speaks: `vpipe-detect 0.1.0 (vpipe 0.1.0, protocol 1.1)`. The package is the one named after the plugin's top-level module (`vpipe_detect` is `vpipe-detect`), or else the one that installed it. A plugin run as a script prints vpipe's alone. Override the class method `version()` to print something else. To add options, override two class methods: `add_arguments` declares them on an `argparse` parser, and `from_args` builds the plugin from the parsed values. Step 4 of the guide, [Add an option](../../plugins/README.md#4-add-an-option), adds one.
+Every plugin started with `main()` gets `--help`, which shows the class docstring, `--on-error pass|drop|raise`, or `pass|raise` with `process_meta` (see [When a line fails](#when-a-line-fails)), `--describe` (see [Describing a plugin to a program](#describing-a-plugin-to-a-program)), and `--version` (`-V`). That prints the release of the plugin's package, then vpipe's and the protocol it speaks: `vpipe-detect 0.1.0 (vpipe 0.1.0, protocol 1.1)`. The package is the one named after the plugin's top-level module (`vpipe_detect` is `vpipe-detect`), or else the one that installed it. A plugin run as a script prints vpipe's alone. Override the class method `version()` to print something else. To add options, override two class methods: `add_arguments` declares them on an `argparse` parser, and `from_args` builds the plugin from the parsed values. Step 4 of the guide, [Add an option](../../plugins/README.md#4-add-an-option), adds one.
 
 `from_argv(argv)` does the same as `main()` without running the plugin, which is handy in tests: `BrightnessPlugin.from_argv(["--min", "50"])`.
 
@@ -146,6 +147,78 @@ Conventions, so that every plugin takes the same flags:
 
 - A model plugin takes its model as `--onnx PATH`, with `type=vpipe.model_arg` (see [Models](#models)).
 - The Tinygrad device isn't a flag: Tinygrad reads it from the `DEV` environment variable (`DEV=CUDA`, `DEV=METAL`, `DEV=CPU`, …), and picks the best available one when it's unset.
+
+### Describing a plugin to a program
+
+`--help` is written for people. A program that builds pipelines, such as [vpipe-studio](https://github.com/tensorworksio/vpipe-studio), asks a plugin what it is with `--describe`, as it asks [every `vpipe-*` tool](../../crates/vpipe-cli/README.md#driving-vpipe-from-a-program). Every plugin started with `main()` takes it, with nothing to write:
+
+```bash
+vpipe-detect --describe
+```
+
+It prints one JSON object on one line of `stdout`, cut short here, and exits with status 0:
+
+```json
+{"interface": 1, "name": "vpipe-detect", "version": "0.1.0", "vpipe": "0.1.0", "protocol": "1.1", "layout": 1,
+ "kind": "stage", "reads": "frames",
+ "summary": "Detects objects with a YOLO model in ONNX, such as YOLO26 or YOLO11.",
+ "description": "The model outputs either its final detections, ...",
+ "options": [
+   {"name": "on-error", "flags": ["--on-error"], "type": "choice", "metavar": "{pass,drop,raise}", "default": "pass",
+    "choices": ["pass", "drop", "raise"], "required": false, "repeatable": false, "help": "what to do with a line that fails: ..."},
+   {"name": "onnx", "flags": ["--onnx"], "type": "model", "metavar": "ONNX", "required": true, "repeatable": false,
+    "help": "detection model (.onnx): a path, or a file name in /home/me/.local/share/vpipe/models"},
+   {"name": "conf", "flags": ["--conf"], "type": "fraction", "metavar": "CONF", "default": 0.25, "min": 0, "max": 1,
+    "required": false, "repeatable": false, "help": "minimum score of a detection (default: 0.25)"}
+ ],
+ "groups": [], "positionals": [], "trailing": null}
+```
+
+The plugin isn't built: no model is loaded, and the options it requires, such as `--onnx`, aren't needed. Those given are still checked, so a bad one is a usage error, with status 2.
+
+The SDK reads the object from the plugin's class and from the parser that `add_arguments` fills, so it follows the options by itself:
+
+| Key | Comes from |
+| :--- | :--- |
+| `name` | The command, as `--help` shows it |
+| `version`, `vpipe`, `protocol`, `layout` | The release of the plugin's package, as `--version` finds it (`null` for a plugin that no package holds, such as a script), vpipe's, and the protocol and the arena layout it speaks |
+| `kind`, `reads` | `stage`, and the method the class overrides: `meta` with `process_meta`, `frames` otherwise |
+| `summary`, `description` | The class docstring: its first paragraph, then the rest, each paragraph on one line |
+| `options` | Every option of `--help`, in its order, but `--help`, `--version` and `--describe`, with what `add_argument` was given: its flags, `metavar`, `default`, `choices`, `required`, and `help` with its `%(default)s` filled in. An option with `action="append"` is `repeatable`. An empty list or mapping is no `default` |
+| `groups` | The groups of `add_mutually_exclusive_group`: options of which one at most may be given |
+| `positionals` | The arguments without a flag |
+
+The `type` of an option is the name of its argparse `type`. A program knows how to ask for each of these, so prefer them to a function of your own:
+
+| `type=` in `add_argument` | `type` in the description | Bounds |
+| :--- | :--- | :--- |
+| none, `str` | `string` | |
+| `int`, `float` | `int`, `float` | |
+| `pathlib.Path` | `path` | |
+| `choices=[...]` | `choice`, with its `choices` | |
+| `action="store_true"` | `flag` | |
+| `vpipe.model_arg` | `model` | |
+| `vpipe.args.positive_int` | `positive_int` | `min` 1 |
+| `vpipe.args.fraction` | `fraction` | `min` 0, `max` 1 |
+| `vpipe.args.name_list`, `per_channel`, `attribute_name` | `name_list`, `per_channel`, `attribute_name` | |
+| Any other function | `string`, with the function's name as `type_name` | |
+
+What `from_args` checks, such as an option that needs another (`UsageError`), isn't described: argparse doesn't know it.
+
+**A model's classes.** With `--onnx`, and `--labels` when the plugin has it, the description gains what the plugin would read in the model, so that a program can offer its classes without parsing ONNX:
+
+```bash
+vpipe-detect --describe --onnx yolo26n.onnx
+```
+
+```json
+{"interface": 1, "name": "vpipe-detect", "...": "...",
+ "model": {"onnx": "/home/me/.local/share/vpipe/models/yolo26n.onnx", "classes": ["person", "bicycle", "car"]}}
+```
+
+`classes` holds the names that [`vpipe.class_names`](#models) gives, each at the place of its class number, and is empty for a model without names. Only the metadata of the file is read: the model is neither loaded nor compiled. A model that can't be found or read is a usage error, with status 2. A plugin gets this by following the conventions above: its model is `--onnx`, its labels file `--labels`.
+
+[`INTERFACE.md`](../../INTERFACE.md) is the reference: every key and every type. [`tests/fixtures/interface/describe/`](../../tests/fixtures/interface/describe) holds what each official plugin prints, which its tests compare (`helpers.check_golden`): after a change of options, `uv run invoke golden` rewrites the files.
 
 ### Models
 

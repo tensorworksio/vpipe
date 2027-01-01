@@ -1,0 +1,57 @@
+{
+  "interface": 1,
+  "name": "vpipe-view",
+  "version": "0.1.0",
+  "protocol": "1.1",
+  "layout": 1,
+  "kind": "stage",
+  "reads": "frames",
+  "summary": "Pass JSONL lines through unchanged and show their frames, with the detections drawn on them, in an ffplay window (or record them with ffmpeg)",
+  "description": null,
+  "options": [
+    {
+      "name": "out",
+      "flags": [
+        "--out"
+      ],
+      "type": "string",
+      "metavar": "OUTPUT",
+      "required": false,
+      "repeatable": false,
+      "help": "Record the frames to this file (or URL) with ffmpeg, instead of showing them. Every frame is recorded, so a slow encoder slows the pipeline down"
+    },
+    {
+      "name": "fps",
+      "flags": [
+        "--fps"
+      ],
+      "type": "float",
+      "metavar": "FPS",
+      "default": 25.0,
+      "required": false,
+      "repeatable": false,
+      "requires": [
+        "out"
+      ],
+      "help": "Frame rate of the recording for lines without pts_ns: each of their frames lasts 1/FPS. Frames with a pts_ns keep their time in the video"
+    },
+    {
+      "name": "draw",
+      "flags": [
+        "--draw"
+      ],
+      "type": "string",
+      "type_name": "Shape",
+      "metavar": "SHAPE",
+      "required": false,
+      "repeatable": true,
+      "help": "Draw a line or a polygon over every frame, for debugging: `line:X,Y:X,Y[:LABEL]` or `poly:X,Y:X,Y:X,Y[:LABEL]`, with points relative to the frame ((0,0) is the top-left corner, (1,1) the bottom-right one). Repeat it for several shapes"
+    }
+  ],
+  "groups": [],
+  "positionals": [],
+  "trailing": {
+    "metavar": "FFMPEG_OPTIONS",
+    "help": "Options of ffmpeg's output, placed before OUTPUT, e.g. `-- -c:v libx264 -pix_fmt yuv420p`"
+  }
+}

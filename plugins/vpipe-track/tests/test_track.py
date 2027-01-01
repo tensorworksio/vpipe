@@ -11,6 +11,8 @@ import pytest
 from vpipe import Detection, ProtocolError, check_detection
 from vpipe_track import TrackPlugin, attach
 
+from helpers import check_golden
+
 
 def box(x: float, y: float = 100, size: float = 40) -> list[float]:
     return [x, y, x + size, y + size]
@@ -215,3 +217,15 @@ def test_options_are_checked() -> None:
         )
         assert result.returncode == 2
         assert error in result.stderr
+
+
+def test_describe_prints_the_golden_file() -> None:
+    description = check_golden("vpipe-track")
+
+    # It reads only the JSON, so it can't drop a line, and no option is required
+    assert description["reads"] == "meta"
+    options = {option["name"]: option for option in description["options"]}
+    assert options["on-error"]["choices"] == ["pass", "raise"]
+    assert not any(option["required"] for option in options.values())
+    assert (options["attach"]["repeatable"], options["attach"]["type_name"]) == (True, "_attachment")
+    assert options["time"]["choices"] == ["pts_ns", "timestamp_ns"]

@@ -1,0 +1,26 @@
+{
+  "subscribe": {"type": "subscribe", "frames": true, "max_width": 2, "max_height": null, "max_fps": 15, "shm_name": "/cam"},
+  "hello": {"type": "hello", "interface": 1, "name": "cam", "protocol": "1.1"},
+  "frame": {
+    "type": "frame",
+    "shm_name": "/cam",
+    "frame_id": 0,
+    "pts_ns": 40000000,
+    "timestamp_ns": 1729248000123456789,
+    "width": 2,
+    "height": 1,
+    "channels": 3,
+    "format": "rgb24",
+    "skipped": 0,
+    "line": {
+      "vpipe_version": "1.1",
+      "frame_id": 0,
+      "timestamp_ns": 1729248000123456789,
+      "pts_ns": 40000000,
+      "memory": {"shm_name": "/cam", "slot_id": 0, "shape": [2, 4, 3]},
+      "detections": [{"class": "car", "score": 0.5, "bbox": [0, 0, 1, 1]}]
+    }
+  },
+  "error": {"type": "error", "message": "only a subscribe message is accepted"},
+  "end": {"type": "end"}
+}

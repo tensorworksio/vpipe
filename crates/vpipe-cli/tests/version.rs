@@ -2,10 +2,11 @@
 
 use std::process::Command;
 
-const BINARIES: [(&str, &str); 6] = [
+const BINARIES: [(&str, &str); 7] = [
     ("vpipe-probe", env!("CARGO_BIN_EXE_vpipe-probe")),
     ("vpipe-sink", env!("CARGO_BIN_EXE_vpipe-sink")),
     ("vpipe-source", env!("CARGO_BIN_EXE_vpipe-source")),
+    ("vpipe-tap", env!("CARGO_BIN_EXE_vpipe-tap")),
     ("vpipe-tee", env!("CARGO_BIN_EXE_vpipe-tee")),
     ("vpipe-top", env!("CARGO_BIN_EXE_vpipe-top")),
     ("vpipe-view", env!("CARGO_BIN_EXE_vpipe-view")),
