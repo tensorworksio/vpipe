@@ -30,6 +30,10 @@ struct Args {
     /// Seconds between two refreshes
     #[arg(long, default_value = "1", value_parser = parse_interval)]
     interval: Duration,
+
+    /// Write each snapshot as a JSON line
+    #[arg(long)]
+    json: bool,
 }
 
 /// The shortest time between two refreshes, in seconds: what --interval checks, and
@@ -109,9 +113,45 @@ fn once() -> io::Result<()> {
     io::stdout().write_all(text.as_bytes())
 }
 
+fn write_json_line(stdout: &mut impl Write, snapshot: &view::Snapshot) -> io::Result<()> {
+    let mut line = serde_json::to_string(&view::to_json(snapshot)).map_err(io::Error::other)?;
+    line.push('\n');
+    stdout.write_all(line.as_bytes())?;
+    stdout.flush()
+}
+
+fn json_once() -> io::Result<()> {
+    let mut stdout = io::stdout().lock();
+    write_json_line(&mut stdout, &Monitor::default().snapshot())
+}
+
+fn json_live(args: &Args) -> io::Result<()> {
+    let stop = Arc::new(AtomicBool::new(false));
+    let handler_stop = Arc::clone(&stop);
+    ctrlc::set_handler(move || handler_stop.store(true, Ordering::SeqCst))
+        .map_err(io::Error::other)?;
+
+    let mut monitor = Monitor::default();
+    let mut stdout = io::stdout().lock();
+    while !stop.load(Ordering::SeqCst) {
+        write_json_line(&mut stdout, &monitor.snapshot())?;
+        let next = Instant::now() + args.interval;
+        while !stop.load(Ordering::SeqCst) && Instant::now() < next {
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args: Args = describe::parse(Role::Tool, &[Bound::Min("interval", INTERVAL_MIN)]);
-    let result = if args.once || !io::stdout().is_terminal() {
+    let result = if args.json {
+        if args.once {
+            json_once()
+        } else {
+            json_live(&args)
+        }
+    } else if args.once || !io::stdout().is_terminal() {
         once()
     } else {
         live(&args)

@@ -10,7 +10,7 @@ It is a contract between two repositories. vpipe implements it, a client consume
 | [The cameras](#the-cameras-of-the-machine) | The cameras that `vpipe-source --device` can open, as JSON | To implement |
 | [`vpipe-probe --json`](#vpipe-probe---json-measures) | The measures at one point of a pipe, as JSON lines on `stderr` | Available |
 | [`vpipe-tap`](#vpipe-tap-frames-on-demand) | The frames going past one point of a pipe, on demand, over a Unix socket | Available |
-| [`vpipe-top --json`](#vpipe-top---json-the-machine) | Every arena of the machine, as JSON | To implement |
+| [`vpipe-top --json`](#vpipe-top---json-the-machine) | Every arena of the machine, as JSON | Available |
 | [What already holds](#what-already-holds) | Exit statuses, signals, environment variables, the models folder | Available (0.1.0) |
 
 Nothing here changes the JSONL protocol (`vpipe_version` 1.1) or the arena layout (`LAYOUT_VERSION` 1): every part is a new option or a new tool.
