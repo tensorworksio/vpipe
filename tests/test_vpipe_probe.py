@@ -10,14 +10,14 @@ from conftest import PROBE, SINK, TESTSRC, probe_summary, run_pipeline, source
 
 
 def test_probe_json_emits_structured_events(tmp_path: Path, shm_name: str) -> None:
-    src = source(shm_name, "--lavfi", TESTSRC, "--realtime", "--frames", "15")
+    src = source(shm_name, "--lavfi", TESTSRC, "--realtime", "--frames", "40")
     lines, codes, pipeline = run_pipeline(
         tmp_path,
         [src],
-        [[PROBE, "--name", "src", "--interval", "0.2", "--json"], [SINK]],
+        [[PROBE, "--name", "src", "--interval", "0.1", "--json"], [SINK]],
     )
     assert codes == [0, 0, 0], [pipeline.stderr(i) for i in range(3)]
-    assert len(lines) == 15
+    assert len(lines) == 40
 
     events = [json.loads(line) for line in pipeline.stderr(1).splitlines() if line.strip()]
     kinds = [event["event"] for event in events]
@@ -27,7 +27,7 @@ def test_probe_json_emits_structured_events(tmp_path: Path, shm_name: str) -> No
     assert "report" in kinds
     assert kinds[-1] == "summary"
     assert events[-1]["reason"] == "eof"
-    assert events[-1]["lines"] == 15
+    assert events[-1]["lines"] == 40
     assert events[-1]["dropped"] == 0
     assert not shm_path(shm_name).exists()
 
