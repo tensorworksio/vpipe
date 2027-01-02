@@ -218,7 +218,7 @@ vpipe-detect --describe --onnx yolo26n.onnx
 
 `classes` holds the names that [`vpipe.class_names`](#models) gives, each at the place of its class number, and is empty for a model without names. Only the metadata of the file is read: the model is neither loaded nor compiled. A model that can't be found or read is a usage error, with status 2. A plugin gets this by following the conventions above: its model is `--onnx`, its labels file `--labels`.
 
-[`INTERFACE.md`](../../INTERFACE.md) is the reference: every key and every type. [`tests/fixtures/interface/describe/`](../../tests/fixtures/interface/describe) holds what each official plugin prints, which its tests compare (`helpers.check_golden`): after a change of options, `uv run invoke golden` rewrites the files.
+[`interface/README.md`](../../interface/README.md) is the reference: every key and every type. [`interface/describe/`](../../interface/describe) holds what each official plugin prints, which its tests compare (`helpers.check_golden`): after a change of options, `uv run invoke golden` rewrites the files.
 
 ### Models
 

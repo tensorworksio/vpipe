@@ -1,4 +1,4 @@
-//! The messages of the socket (`INTERFACE.md`, "The socket protocol"): two lengths, a
+//! The messages of the socket (`interface/README.md`, "The socket protocol"): two lengths, a
 //! JSON header, then the pixels of a frame.
 
 use serde::Deserialize;

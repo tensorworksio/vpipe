@@ -1,4 +1,4 @@
-# `INTERFACE.md` — The machine interface of vpipe
+# `interface/` — The machine interface of vpipe
 
 vpipe's tools talk to people: `--help`, reports on a terminal, a window. This file defines what they give a **program** instead, such as [vpipe-studio](https://github.com/tensorworksio/vpipe-studio), which builds pipelines in a browser, starts them, and shows what they do. A program that drives vpipe relies on this file and on nothing else: it never links a vpipe crate, never maps an arena, and never reads a tool's text output.
 
@@ -15,7 +15,7 @@ It is a contract between two repositories. vpipe implements it, a client consume
 
 Nothing here changes the JSONL protocol (`vpipe_version` 1.1) or the arena layout (`LAYOUT_VERSION` 1): every part is a new option or a new tool.
 
-**Finding the tools and the plugins.** They are the executables named `vpipe-*` in the folders of `PATH`, the first one of each name, as a shell finds them. The official plugins and the ones written with [the guide](./plugins/README.md#write-your-first-plugin) install there. One that answers `--describe` with an object of this `interface` can be driven. Any other can't: a tool from before `--describe`, which fails with status 2, or a program that isn't vpipe's. A client closes the `stdin` of the program it asks, and gives up on it after a few seconds.
+**Finding the tools and the plugins.** They are the executables named `vpipe-*` in the folders of `PATH`, the first one of each name, as a shell finds them. The official plugins and the ones written with [the guide](../plugins/README.md#write-your-first-plugin) install there. One that answers `--describe` with an object of this `interface` can be driven. Any other can't: a tool from before `--describe`, which fails with status 2, or a program that isn't vpipe's. A client closes the `stdin` of the program it asks, and gives up on it after a few seconds.
 
 ## Rules for every part
 
@@ -179,7 +179,7 @@ vpipe-source --lavfi testsrc2=size=640x480:rate=30 --realtime --frames 90 \
 | `summary` | Once, before it exits | `reason`: `eof`, `signal`, or `downstream` when the next stage exited; `lines`, `seconds` and `fps` since the first line; `dropped`; `latency_ms` (`mean`, `max`), or `null` |
 | `warning` | A line it can't read, an arena it can't map | `message`, and `line`, its number, when it is about one |
 
-The measures are those of the [CLI README](./crates/vpipe-cli/README.md#vpipe-probe): the text reports and the JSON ones come from the same numbers.
+The measures are those of the [CLI README](../crates/vpipe-cli/README.md#vpipe-probe): the text reports and the JSON ones come from the same numbers.
 
 ---
 
@@ -299,16 +299,16 @@ A program also relies on what vpipe 0.1.0 already documents. These are part of t
 
 | What | Where it is defined |
 | :--- | :--- |
-| The JSONL line, its `memory`, `frame_id`, `pts_ns`, `timestamp_ns`, `detections` and `errors` | [The message format](./crates/vpipe-cli/README.md#the-message-format-jsonl) |
-| `stdout` carries only lines, logs go to `stderr` | [Rules every stage must follow](./crates/vpipe-cli/README.md#rules-every-stage-must-follow) |
-| Stopping a pipeline: `SIGTERM` to each source, which closes its output, drains and removes its arena; every stage then ends at the end of its input | [`vpipe-source`, *Shutdown* and *Signals*](./crates/vpipe-cli/README.md#vpipe-source) |
-| Exit statuses: 0 at the end of the input, 1 when a line failed or the next stage exited, 2 for a usage error, 130 after `SIGINT` in a plugin or `vpipe-probe` | Each tool's section, and [Stopping](./python/vpipe/README.md#stopping) |
-| `--shm NAME` names a source's arena, and a source refuses a name whose file exists | [`vpipe-source`](./crates/vpipe-cli/README.md#vpipe-source) |
-| The `calibration.json` that `vpipe-track --calibration` reads: `sensors`, each with its `id` (the arena's name, without its `/`), `attributes`, `rois`, and its matrices or its `homography`, from the floor in meters to the image | [Tracking on the floor](./plugins/vpipe-track/README.md#tracking-on-the-floor) |
-| `--version` prints `NAME VERSION (protocol P, layout L)`, or `NAME VERSION (vpipe V, protocol P)` for a plugin | [The message format](./crates/vpipe-cli/README.md#the-message-format-jsonl) |
-| `VPIPE_SHM_DIR`: where the arenas live. `VPIPE_MODELS`: the models folder, `vpipe/models` in `$XDG_DATA_HOME` (`~/.local/share`) without it | [Shared memory](./crates/vpipe-cli/README.md#shared-memory), [Models](./python/vpipe/README.md#models) |
-| `DEV` picks Tinygrad's device, and Tinygrad's own variables, such as `JITBEAM`, reach every plugin unchanged | [Run a model](./plugins/README.md#run-a-model) |
-| A plugin builds and warms up its model before it reads its first line | [Run a model](./plugins/README.md#run-a-model) |
+| The JSONL line, its `memory`, `frame_id`, `pts_ns`, `timestamp_ns`, `detections` and `errors` | [The message format](../crates/vpipe-cli/README.md#the-message-format-jsonl) |
+| `stdout` carries only lines, logs go to `stderr` | [Rules every stage must follow](../crates/vpipe-cli/README.md#rules-every-stage-must-follow) |
+| Stopping a pipeline: `SIGTERM` to each source, which closes its output, drains and removes its arena; every stage then ends at the end of its input | [`vpipe-source`, *Shutdown* and *Signals*](../crates/vpipe-cli/README.md#vpipe-source) |
+| Exit statuses: 0 at the end of the input, 1 when a line failed or the next stage exited, 2 for a usage error, 130 after `SIGINT` in a plugin or `vpipe-probe` | Each tool's section, and [Stopping](../python/vpipe/README.md#stopping) |
+| `--shm NAME` names a source's arena, and a source refuses a name whose file exists | [`vpipe-source`](../crates/vpipe-cli/README.md#vpipe-source) |
+| The `calibration.json` that `vpipe-track --calibration` reads: `sensors`, each with its `id` (the arena's name, without its `/`), `attributes`, `rois`, and its matrices or its `homography`, from the floor in meters to the image | [Tracking on the floor](../plugins/vpipe-track/README.md#tracking-on-the-floor) |
+| `--version` prints `NAME VERSION (protocol P, layout L)`, or `NAME VERSION (vpipe V, protocol P)` for a plugin | [The message format](../crates/vpipe-cli/README.md#the-message-format-jsonl) |
+| `VPIPE_SHM_DIR`: where the arenas live. `VPIPE_MODELS`: the models folder, `vpipe/models` in `$XDG_DATA_HOME` (`~/.local/share`) without it | [Shared memory](../crates/vpipe-cli/README.md#shared-memory), [Models](../python/vpipe/README.md#models) |
+| `DEV` picks Tinygrad's device, and Tinygrad's own variables, such as `JITBEAM`, reach every plugin unchanged | [Run a model](../plugins/README.md#run-a-model) |
+| A plugin builds and warms up its model before it reads its first line | [Run a model](../plugins/README.md#run-a-model) |
 
 ### One arena folder per run
 
@@ -339,6 +339,6 @@ vpipe adds nothing for this: it is the guarantees above, put to use.
 ## Changing this interface
 
 - **This file is the contract.** vpipe's READMEs explain each tool; when they disagree with this file, this file is right and the README has a bug.
-- **Golden files** live in `tests/fixtures/interface/`: the output of `--describe` for every tool and official plugin, probe events, `vpipe-top` objects, and tap messages. vpipe's tests produce or check them, and a client copies them to test its own readers without running vpipe. Those of the plugins are written with `VPIPE_MODELS=/models`, since a help text quotes the models folder: a client checks its readers against them, and never compares them with what a tool prints on its machine.
+- **Golden files** live next to this file, in `interface/` ([`describe/`](./describe), [`tap/`](./tap), …): the output of `--describe` for every tool and official plugin, probe events, `vpipe-top` objects, and tap messages. vpipe's tests produce or check them, and a client copies them to test its own readers without running vpipe. Those of the plugins are written with `VPIPE_MODELS=/models`, since a help text quotes the models folder: a client checks its readers against them, and never compares them with what a tool prints on its machine.
 - **A change starts here.** Whoever needs one edits this file first, in vpipe, with the reason. The implementation and the client follow it, never the other way round. An implementation that can't meet a clause stops and says so, instead of drifting from it.
 - **Additions keep `interface`**: a new optional key, a new event, a new message type that a client may ignore. Anything else bumps it, and is noted under `[Unreleased]` in `CHANGELOG.md`.
