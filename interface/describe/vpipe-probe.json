@@ -31,6 +31,16 @@
       "required": false,
       "repeatable": false,
       "help": "Seconds between two reports"
+    },
+    {
+      "name": "json",
+      "flags": [
+        "--json"
+      ],
+      "type": "flag",
+      "required": false,
+      "repeatable": false,
+      "help": "Write the reports as JSON lines"
     }
   ],
   "groups": [],
