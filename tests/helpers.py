@@ -1,6 +1,6 @@
 """What the plugins' tests (plugins/*/tests/) share with the tests of tests/:
 test arena names, Tinygrad devices, tiny detection models, and the golden files of
-INTERFACE.md.
+interface/README.md.
 
 pytest.ini puts tests/ on the path, so every test imports them with
 `from helpers import ...`. Fixtures and hooks stay in conftest.py, which only the
@@ -38,9 +38,9 @@ def temp_shm_name() -> Generator[str]:
         shm_path(name).unlink(missing_ok=True)
 
 
-# --- The golden files of INTERFACE.md: what each command prints for a program ---
+# --- The golden files of interface/README.md: what each command prints for a program ---
 
-GOLDEN = Path(__file__).resolve().parent / "fixtures" / "interface"
+GOLDEN = Path(__file__).resolve().parent.parent / "interface"
 # A plugin names its models folder in the help of --onnx: the golden files were
 # written with this one (`uv run invoke golden`)
 GOLDEN_MODELS = "/models"

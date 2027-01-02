@@ -1,5 +1,5 @@
 """--describe: what a plugin is and every option it takes, as the JSON object of
-INTERFACE.md, read from its argparse parser."""
+interface/README.md, read from its argparse parser."""
 
 import argparse
 import json

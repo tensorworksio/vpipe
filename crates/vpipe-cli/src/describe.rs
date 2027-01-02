@@ -1,5 +1,5 @@
 //! `--describe`: what a tool is and every option it takes, as one JSON object, for the
-//! programs that drive vpipe (see `INTERFACE.md`, the contract this module implements).
+//! programs that drive vpipe (see `interface/README.md`, the contract this module implements).
 //!
 //! The description is read from clap's `Command`, the one that parses the command
 //! line, so it can't drift from the real options. clap keeps two things to itself:
@@ -69,7 +69,7 @@ pub enum Bound {
     Max(&'static str, f64),
 }
 
-/// What `--describe` prints: the object of `INTERFACE.md`
+/// What `--describe` prints: the object of `interface/README.md`
 #[derive(Serialize, Debug)]
 pub struct Description {
     interface: u32,

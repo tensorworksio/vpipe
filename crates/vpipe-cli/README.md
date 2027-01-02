@@ -389,7 +389,7 @@ with open("frame.ppm", "wb") as picture:
     picture.write(b"P6 %d %d 255\n" % (frame["width"], frame["height"]) + pixels)
 ```
 
-[`INTERFACE.md`](../../INTERFACE.md#vpipe-tap-frames-on-demand) defines every message, and `tests/fixtures/interface/tap/messages.json` has one of each.
+[`interface/README.md`](../../interface/README.md#vpipe-tap-frames-on-demand) defines every message, and [`interface/tap/messages.json`](../../interface/tap/messages.json) has one of each.
 
 ```mermaid
 flowchart TD
@@ -687,11 +687,11 @@ The tool reads no line and maps no arena, and needs none of the arguments it oth
 | `positionals` | The arguments without a flag: the `FILE`s of `vpipe-tee` |
 | `trailing` | What follows `--`: the ffmpeg options of `vpipe-view` |
 
-[`INTERFACE.md`](../../INTERFACE.md) is the reference: every key and every type, and what else a program may rely on. It is a contract between vpipe and the programs that drive it, so a change starts in that file.
+[`interface/README.md`](../../interface/README.md) is the reference: every key and every type, and what else a program may rely on. It is a contract between vpipe and the programs that drive it, so a change starts in that file.
 
 **It can't drift from the options.** `vpipe_cli::describe` reads the description from the clap command that parses the command line. clap keeps two things to itself. What an option requires is found by asking its parser. The bounds of a number are declared by the tool, next to its options, and checked against its parser every time the tool is described: a bound that isn't the one the tool checks makes `--describe` fail.
 
-**Golden files.** [`tests/fixtures/interface/describe/`](../../tests/fixtures/interface/describe) holds what each tool and each official plugin prints, one file each. The tests compare them, so an option can't change without its file, and a program copies them to test its own reader without running vpipe. After a change of options, `uv run invoke golden` rewrites them: review their diff, since it is what the programs will see.
+**Golden files.** [`interface/describe/`](../../interface/describe) holds what each tool and each official plugin prints, one file each. The tests compare them, so an option can't change without its file, and a program copies them to test its own reader without running vpipe. After a change of options, `uv run invoke golden` rewrites them: review their diff, since it is what the programs will see.
 
 ---
 

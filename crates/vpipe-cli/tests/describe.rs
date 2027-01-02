@@ -1,5 +1,5 @@
-//! `--describe` of every binary: the JSON object of INTERFACE.md, which the golden
-//! files of `tests/fixtures/interface/describe/` keep, for the programs that read it.
+//! `--describe` of every binary: the JSON object of `interface/README.md`, which the
+//! golden files of `interface/describe/` keep, for the programs that read it.
 
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -68,7 +68,7 @@ fn help_flags(name: &str) -> Vec<String> {
 /// that the programs driving vpipe will see.
 fn check_golden(name: &str) {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/fixtures/interface/describe")
+        .join("../../interface/describe")
         .join(format!("{name}.json"));
     let golden = std::fs::read_to_string(&path)
         .unwrap_or_else(|e| panic!("{}: {e}: run `uv run invoke golden`", path.display()));

@@ -158,7 +158,7 @@ impl Client {
 fn golden(name: &str) -> Value {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../tests/fixtures/interface/tap/messages.json"
+        "/../../interface/tap/messages.json"
     );
     let messages: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     messages[name].clone()

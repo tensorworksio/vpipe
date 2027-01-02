@@ -16,7 +16,7 @@ def test_create_allocates_every_slot(arena: Arena) -> None:
 
 
 def test_the_layout_version_is_the_one_of_the_golden_files() -> None:
-    # libvpipe-shm's, which tests/fixtures/interface carries: bumping it rewrites them
+    # libvpipe-shm's, which interface/describe/ carries: bumping it rewrites them
     assert LAYOUT_VERSION == 1
 
 

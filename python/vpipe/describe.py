@@ -1,5 +1,5 @@
 """`--describe`: what a plugin is and every option it takes, as one JSON object, for
-the programs that drive vpipe (see INTERFACE.md, the contract this module follows).
+the programs that drive vpipe (see interface/README.md, the contract this module follows).
 
 The object is read from the argparse parser that parses the plugin's command line,
 so it follows the options of `add_arguments` by itself. `VPipePlugin` adds the
@@ -141,7 +141,7 @@ def _help(parser: argparse.ArgumentParser, action: argparse.Action) -> str:
 
 def _argument(parser: argparse.ArgumentParser, action: argparse.Action) -> dict[str, Any]:
     """An option, or a positional argument (without `flags`), with its keys in the
-    order of INTERFACE.md."""
+    order of interface/README.md."""
     described: dict[str, Any] = {"name": _name(action)}
     if action.option_strings:
         described["flags"] = list(action.option_strings)

@@ -10,9 +10,9 @@ from invoke.tasks import task
 from .release import plugin_projects
 
 ROOT = Path(__file__).resolve().parent.parent
-# The golden files of INTERFACE.md: what the tools print for a program, which the
-# tests check and a client copies
-GOLDEN = ROOT / "tests/fixtures/interface"
+# The golden files of interface/README.md: what the tools print for a program,
+# which the tests check and a client copies
+GOLDEN = ROOT / "interface"
 # A plugin names its models folder in the help of --onnx: the golden files are
 # written with this one, wherever the models of the machine are
 GOLDEN_MODELS = "/models"
@@ -90,7 +90,7 @@ def described_commands(root: Path) -> list[Path]:
 
 @task(pre=[build])
 def golden(c: Context) -> None:
-    """Build, then rewrite the golden files of INTERFACE.md (tests/fixtures/interface)
+    """Build, then rewrite the golden files of interface/README.md (interface/describe/)
     from what the tools and the official plugins print. Review their diff: programs
     read it."""
     folder = GOLDEN / "describe"
