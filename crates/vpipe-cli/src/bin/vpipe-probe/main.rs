@@ -345,7 +345,7 @@ impl Stats {
         let seconds = self
             .first_line
             .map_or(0.0, |first| now.duration_since(first).as_secs_f64());
-        let fps = (seconds > 0.0).then(|| self.lines as f64 / seconds);
+        let fps = (seconds > 0.0).then_some(self.lines as f64 / seconds);
         let latency_ns = (self.latency_count > 0).then(|| {
             let mean = (self.latency_sum_ns / u128::from(self.latency_count)) as u64;
             (mean, self.latency_max_ns)
