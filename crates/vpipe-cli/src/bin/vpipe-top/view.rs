@@ -3,6 +3,7 @@
 
 use crate::procs::{self, Process};
 use libvpipe_shm::{shm_dir, ShmArena};
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::ffi::CString;
 use std::fmt::Write as _;
@@ -27,6 +28,8 @@ pub struct ArenaView {
     pub ref_counts: Vec<u32>,
     /// Width and height of the newest frame, once the source wrote one
     pub frame_size: Option<(u32, u32)>,
+    /// Channels of the newest frame, once the source wrote one
+    pub channels: Option<u32>,
     /// `frame_id` and `timestamp_ns` of the newest frame
     pub newest: Option<(u64, u64)>,
     /// The busy slot that holds the oldest frame: the one held the longest
@@ -152,6 +155,7 @@ fn read_arena(arena: &ShmArena, name: String, path: PathBuf, file_bytes: u64) ->
         file_bytes,
         ref_counts,
         frame_size: newest.as_ref().map(|meta| (meta.width, meta.height)),
+        channels: newest.as_ref().map(|meta| meta.channels),
         newest: newest
             .as_ref()
             .map(|meta| (meta.frame_id, meta.timestamp_ns)),
@@ -255,6 +259,124 @@ pub fn human(bytes: u64) -> String {
         size /= 1024.0;
     }
     unreachable!()
+}
+
+/// Machine-readable snapshot for `vpipe-top --json` (`interface/README.md`)
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TopJson {
+    pub interface: u32,
+    pub t_ns: u64,
+    pub shm_dir: String,
+    pub filesystem: Option<FilesystemJson>,
+    pub arenas: Vec<ArenaJson>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FilesystemJson {
+    pub used_bytes: u64,
+    pub total_bytes: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ArenaJson {
+    pub shm_name: String,
+    pub bytes: u64,
+    pub slots: usize,
+    pub busy: usize,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub channels: Option<u32>,
+    pub fps: Option<f64>,
+    pub newest: Option<NewestJson>,
+    pub oldest: Option<OldestJson>,
+    pub ref_counts: Vec<u32>,
+    pub processes: Vec<ProcessJson>,
+    pub stale: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NewestJson {
+    pub frame_id: u64,
+    pub age_ms: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OldestJson {
+    pub slot: usize,
+    pub frame_id: u64,
+    pub held_ms: f64,
+    pub behind: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProcessJson {
+    pub pid: u32,
+    pub command: String,
+}
+
+fn round1(value: f64) -> f64 {
+    (value * 10.0).round() / 10.0
+}
+
+pub fn to_json(snapshot: &Snapshot) -> TopJson {
+    let arenas = snapshot
+        .arenas
+        .iter()
+        .map(|arena| {
+            let slots = arena.ref_counts.len();
+            let busy = arena.ref_counts.iter().filter(|&&c| c > 0).count();
+            let (width, height) = match arena.frame_size {
+                Some((w, h)) => (Some(w), Some(h)),
+                None => (None, None),
+            };
+            let newest = arena.newest.map(|(frame_id, ts)| NewestJson {
+                frame_id,
+                age_ms: round1(snapshot.now_ns.saturating_sub(ts) as f64 / 1e6),
+            });
+            let oldest = arena.oldest_busy.as_ref().map(|held| OldestJson {
+                slot: held.slot,
+                frame_id: held.frame_id,
+                held_ms: round1(snapshot.now_ns.saturating_sub(held.timestamp_ns) as f64 / 1e6),
+                behind: arena
+                    .newest
+                    .map_or(0, |(newest_id, _)| newest_id.saturating_sub(held.frame_id)),
+            });
+            ArenaJson {
+                shm_name: arena.name.clone(),
+                bytes: arena.file_bytes,
+                slots,
+                busy,
+                width,
+                height,
+                channels: arena.channels,
+                fps: arena.fps.map(round1),
+                newest,
+                oldest,
+                ref_counts: arena.ref_counts.clone(),
+                processes: arena
+                    .procs
+                    .iter()
+                    .map(|p| ProcessJson {
+                        pid: p.pid,
+                        command: p.command.clone(),
+                    })
+                    .collect(),
+                stale: arena.procs.is_empty(),
+            }
+        })
+        .collect();
+    TopJson {
+        interface: 1,
+        t_ns: snapshot.now_ns,
+        shm_dir: snapshot.dir.to_string_lossy().into_owned(),
+        filesystem: snapshot
+            .usage
+            .map(|(used_bytes, total_bytes)| FilesystemJson {
+                used_bytes,
+                total_bytes,
+            }),
+        arenas,
+    }
 }
 
 /// Draws a snapshot. `width` cuts the process lines to the terminal's width.
@@ -383,6 +505,7 @@ mod tests {
             file_bytes: 44_236_864,
             ref_counts,
             frame_size: Some((1280, 720)),
+            channels: Some(3),
             newest: Some((1042, 1_000_000_000 - 12_000_000)),
             oldest_busy: None,
             fps: Some(25.0),
@@ -509,5 +632,30 @@ vpipe-top  /dev/shm  150.7 MiB of 7.5 GiB used  ░░░░░░░░░░�
         assert_eq!(human(2048), "2.0 KiB");
         assert_eq!(human(99_614_720), "95.0 MiB");
         assert_eq!(human(8 << 40), "8192.0 GiB");
+    }
+
+    #[test]
+    fn json_snapshot_matches_contract_and_golden_file() {
+        let mut view = arena("/vpipe_cam1", vec![0, 1, 0, 0], &[(10, "vpipe-source")]);
+        view.oldest_busy = Some(Held {
+            slot: 1,
+            frame_id: 1041,
+            timestamp_ns: 1_000_000_000 - 52_000_000,
+        });
+        let json = to_json(&snapshot(vec![view]));
+        assert_eq!(json.interface, 1);
+        assert_eq!(json.arenas.len(), 1);
+        assert_eq!(json.arenas[0].busy, 1);
+        assert_eq!(json.arenas[0].slots, 4);
+        assert_eq!(json.arenas[0].channels, Some(3));
+        assert!(!json.arenas[0].stale);
+        assert_eq!(json.arenas[0].oldest.as_ref().unwrap().behind, 1);
+
+        let path =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../interface/top/snapshot.json");
+        let text = std::fs::read_to_string(&path).expect("interface/top/snapshot.json");
+        let parsed: TopJson = serde_json::from_str(&text).unwrap();
+        let raw: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(serde_json::to_value(&parsed).unwrap(), raw);
     }
 }

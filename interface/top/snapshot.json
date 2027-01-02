@@ -1,0 +1,39 @@
+{
+  "interface": 1,
+  "t_ns": 1795854795109884305,
+  "shm_dir": "/dev/shm",
+  "filesystem": {
+    "used_bytes": 78328627,
+    "total_bytes": 8375590912
+  },
+  "arenas": [
+    {
+      "shm_name": "/vpipe_cam1",
+      "bytes": 44237184,
+      "slots": 16,
+      "busy": 1,
+      "width": 1280,
+      "height": 720,
+      "channels": 3,
+      "fps": 25.5,
+      "newest": {
+        "frame_id": 101,
+        "age_ms": 12.0
+      },
+      "oldest": {
+        "slot": 5,
+        "frame_id": 101,
+        "held_ms": 12.0,
+        "behind": 0
+      },
+      "ref_counts": [0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+      "processes": [
+        {
+          "pid": 69973,
+          "command": "vpipe-source --lavfi testsrc2=size=1280x720:rate=25 --realtime --shm /vpipe_cam1"
+        }
+      ],
+      "stale": false
+    }
+  ]
+}
