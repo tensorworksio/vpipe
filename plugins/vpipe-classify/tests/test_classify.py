@@ -15,7 +15,7 @@ from tinygrad.helpers import Context
 from vpipe import Frame, check_detection
 from vpipe_classify import ClassifyPlugin, Region, probabilities
 
-from helpers import CLASSIFIER_GAIN, DEVICES, tiny_classifier_onnx
+from helpers import CLASSIFIER_GAIN, DEVICES, check_golden, tiny_classifier_onnx
 
 # The tiny model's probability for the channel of a pure color: its logit is the
 # gain, against 0 for the two others
@@ -278,3 +278,11 @@ def test_bad_options_are_usage_errors(tmp_path: Path, args: list[str], error: st
     assert result.returncode == 2
     assert error in result.stderr
     assert "Traceback" not in result.stderr
+
+
+def test_describe_prints_the_golden_file() -> None:
+    description = check_golden("vpipe-classify")
+
+    assert description["reads"] == "frames"
+    (roi,) = (option for option in description["options"] if option["name"] == "roi")
+    assert (roi["repeatable"], roi["metavar"]) == (True, "X1,Y1,X2,Y2:CLASS")

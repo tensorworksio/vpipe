@@ -1,9 +1,21 @@
 """Format, lint, type-check, build and test tasks."""
 
+import json
+import sys
 from pathlib import Path
 
 from invoke.context import Context
 from invoke.tasks import task
+
+from .release import plugin_projects
+
+ROOT = Path(__file__).resolve().parent.parent
+# The golden files of interface/README.md: what the tools print for a program,
+# which the tests check and a client copies
+GOLDEN = ROOT / "interface"
+# A plugin names its models folder in the help of --onnx: the golden files are
+# written with this one, wherever the models of the machine are
+GOLDEN_MODELS = "/models"
 
 
 @task(help={"check": "Only check the formatting, don't modify any file."})
@@ -63,6 +75,32 @@ def _integration(c: Context) -> None:
 def integration(c: Context) -> None:
     """Build, then run whole pipelines (source | plugin | sink). Needs ffmpeg."""
     _integration(c)
+
+
+def described_commands(root: Path) -> list[Path]:
+    """The commands that take --describe: the tools of vpipe-cli, as built, and the
+    official plugins, as installed next to the interpreter."""
+    tools = sorted(path.name for path in (root / "crates/vpipe-cli/src/bin").iterdir() if path.is_dir())
+    plugins = sorted(project.parent.name for project in plugin_projects(root))
+    return [
+        *(root / "target/release" / tool for tool in tools),
+        *(Path(sys.executable).parent / plugin for plugin in plugins),
+    ]
+
+
+@task(pre=[build])
+def golden(c: Context) -> None:
+    """Build, then rewrite the golden files of interface/README.md (interface/describe/)
+    from what the tools and the official plugins print. Review their diff: programs
+    read it."""
+    folder = GOLDEN / "describe"
+    folder.mkdir(parents=True, exist_ok=True)
+    for command in described_commands(ROOT):
+        result = c.run(f"{command} --describe", hide="out", echo=True, env={"VPIPE_MODELS": GOLDEN_MODELS})
+        assert result is not None
+        description = json.loads(result.stdout)
+        text = json.dumps(description, indent=2, ensure_ascii=False) + "\n"
+        (folder / f"{command.name}.json").write_text(text, encoding="utf-8")
 
 
 @task(help={"integration": "Also run the integration tests (default): --no-integration skips them."})

@@ -18,9 +18,13 @@ use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use vpipe_cli::describe::{self, Bound, Role};
 use vpipe_cli::pipe::{reader_closed, watch_stdout};
 
 const CHANNELS: u32 = 3;
+
+/// The fewest slots of an arena: what --pool-size checks, and how it is described
+const POOL_SIZE_MIN: u32 = 1;
 
 /// Filters of live inputs without --vf: a camera filming a still scene sends the same
 /// image again and again, and the stages would run their models on every copy
@@ -126,7 +130,7 @@ struct Args {
     shm: Option<String>,
 
     /// Number of frame slots in the arena
-    #[arg(long, default_value_t = 16, value_parser = clap::value_parser!(u32).range(1..))]
+    #[arg(long, default_value_t = 16, value_parser = clap::value_parser!(u32).range(i64::from(POOL_SIZE_MIN)..))]
     pool_size: u32,
 
     /// On exit, give up waiting for the pipeline to release its slots after this many
@@ -175,7 +179,7 @@ impl Leaky {
 }
 
 #[derive(clap::Args, Debug)]
-#[group(required = true, multiple = false)]
+#[group(id = "input", required = true, multiple = false)]
 struct InputArgs {
     /// Video file
     #[arg(long)]
@@ -630,7 +634,10 @@ fn run(args: Args) -> Result<()> {
 }
 
 fn main() -> ExitCode {
-    match run(Args::parse()) {
+    match run(describe::parse(
+        Role::Source,
+        &[Bound::Min("pool-size", f64::from(POOL_SIZE_MIN))],
+    )) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("vpipe-source: {:#}", e);

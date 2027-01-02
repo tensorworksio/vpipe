@@ -88,6 +88,7 @@ SOURCE = str(BIN_DIR / "vpipe-source")
 SINK = str(BIN_DIR / "vpipe-sink")
 PROBE = str(BIN_DIR / "vpipe-probe")
 VIEW = str(BIN_DIR / "vpipe-view")
+TAP = str(BIN_DIR / "vpipe-tap")
 TEE = str(BIN_DIR / "vpipe-tee")
 # The console scripts of the Python plugins, next to the interpreter
 DETECT = str(Path(sys.executable).parent / "vpipe-detect")
@@ -107,7 +108,7 @@ PIPELINE_TIMEOUT = 60.0
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     """The tests directly in tests/ run whole pipelines: they are integration tests,
     skipped when ffmpeg or the binaries are missing."""
-    missing = [Path(b).name for b in (SOURCE, SINK, PROBE, VIEW, TEE) if not Path(b).exists()]
+    missing = [Path(b).name for b in (SOURCE, SINK, PROBE, VIEW, TAP, TEE) if not Path(b).exists()]
     for item in items:
         if item.path.parent != TESTS:
             continue

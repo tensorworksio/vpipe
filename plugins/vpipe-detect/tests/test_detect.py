@@ -21,6 +21,8 @@ from vpipe_detect.nms import nms
 
 from helpers import (
     DEVICES,
+    check_golden,
+    describe_command,
     temp_shm_name,
     tiny_detector_onnx,
     tiny_raw_detector_onnx,
@@ -394,3 +396,24 @@ def test_vpipe_detect_reports_a_missing_model_without_a_traceback(
     assert result.returncode == 2
     assert "error: argument --onnx: model missing.onnx not found" in result.stderr
     assert "Traceback" not in result.stderr
+
+
+def test_describe_prints_the_golden_file() -> None:
+    description = check_golden("vpipe-detect")
+
+    assert description["reads"] == "frames"
+    (onnx,) = (option for option in description["options"] if option["name"] == "onnx")
+    assert (onnx["type"], onnx["required"]) == ("model", True)
+
+
+def test_describe_with_a_model_adds_its_classes(model_path: str, tmp_path: Path) -> None:
+    # The model is read, never built: no warm-up reaches stderr
+    assert describe_command("vpipe-detect", "--onnx", model_path)["model"] == {
+        "onnx": model_path,
+        "classes": ["person", "car"],
+    }
+
+    labels = tmp_path / "labels.txt"
+    labels.write_text("pedestrian\nvehicle\n")
+    described = describe_command("vpipe-detect", "--onnx", model_path, "--labels", str(labels))
+    assert described["model"]["classes"] == ["pedestrian", "vehicle"]

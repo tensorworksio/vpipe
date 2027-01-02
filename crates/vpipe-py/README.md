@@ -85,6 +85,7 @@ remaining = arena.release_slot(14)  # 0 → the slot is free again
 | `vpipe.shm_dir()` *(function)* | `pathlib.Path` | `libvpipe_shm::shm_dir` |
 | `vpipe.shm_path(name)` *(function)* | `pathlib.Path` | `libvpipe_shm::shm_path` |
 | `vpipe.VPIPE_VERSION` *(constant)* | `str` | `libvpipe_shm::VPIPE_VERSION`, the protocol version of this build (`vpipe_version` field) |
+| `vpipe.LAYOUT_VERSION` *(constant)* | `int` | `libvpipe_shm::LAYOUT_VERSION`, the arena layout of this build |
 | `vpipe.NO_FRAME` *(constant)* | `int` | `libvpipe_shm::NO_FRAME`, the `frame_id` of a slot being refilled |
 
 A `slot_id` outside the arena raises `IndexError`, and a negative one raises `OverflowError`. A slot that no longer holds the line's frame raises `vpipe.StaleFrameError`, a subclass of `RuntimeError` (see [stale lines](../libvpipe-shm/README.md#stale-lines)). Other Rust errors (missing arena, double free, …) are raised as `RuntimeError`.

@@ -12,6 +12,7 @@ use std::io::{self, BufRead, BufReader, ErrorKind, Write};
 use std::os::fd::{AsRawFd, RawFd};
 use std::path::PathBuf;
 use std::process::ExitCode;
+use vpipe_cli::describe::{self, Role};
 use vpipe_cli::pipe::reader_closed;
 use vpipe_cli::protocol::SlotRef;
 
@@ -214,7 +215,7 @@ fn run(args: Args) -> Result<ExitCode> {
 }
 
 fn main() -> ExitCode {
-    match run(Args::parse()) {
+    match run(describe::parse(Role::MetaStage, &[])) {
         Ok(code) => code,
         Err(e) => {
             eprintln!("vpipe-tee: {:#}", e);

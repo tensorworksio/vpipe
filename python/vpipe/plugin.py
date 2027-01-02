@@ -16,8 +16,9 @@ import numpy as np
 import numpy.typing as npt
 import orjson
 
-from ._core import VPIPE_VERSION, PyShmArena, StaleFrameError
+from ._core import LAYOUT_VERSION, VPIPE_VERSION, PyShmArena, StaleFrameError
 from .args import UsageError
+from .describe import describe, describe_model
 from .protocol import ProtocolError, check_line
 
 Frame = npt.NDArray[np.uint8]
@@ -136,6 +137,33 @@ class _Version(argparse.Action):
         parser.exit()
 
 
+class _Describe(argparse.Action):
+    """`--describe`, which keeps what the plugin is and the options it takes, read
+    from the parser as `add_arguments` left it, for `VPipePlugin._parse` to print.
+    From then on nothing is required: a program describes a plugin without the
+    model it needs. The other options are still read and checked."""
+
+    def __init__(self, plugin: "type[VPipePlugin]", **kwargs: Any) -> None:
+        super().__init__(nargs=0, **kwargs)
+        self.plugin = plugin
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: object,
+        option_string: str | None = None,
+    ) -> None:
+        if getattr(namespace, self.dest) is not None:
+            return  # given twice
+        setattr(namespace, self.dest, describe(parser, self.plugin._about(), self.plugin.__doc__))
+        # argparse looks for what is missing once it has read the whole command line
+        for action in parser._actions:
+            action.required = False
+        for group in parser._mutually_exclusive_groups:
+            group.required = False
+
+
 class VPipePlugin:
     """A stage of a pipeline: it reads JSON lines on stdin and writes them on stdout.
 
@@ -214,11 +242,11 @@ class VPipePlugin:
     def from_argv(cls, argv: Sequence[str] | None = None) -> Self:
         """Builds the plugin from a command line (`sys.argv[1:]` by default).
 
-        Every plugin gets `--on-error`, plus the options of `add_arguments`. The
-        class docstring is the description shown by `--help`.
+        Every plugin gets `--on-error`, `--version` and `--describe`, plus the
+        options of `add_arguments`. The class docstring is the description shown by
+        `--help`.
         """
-        parser = cls._parser()
-        return cls._build(parser, parser.parse_args(argv))
+        return cls._build(*cls._parse(argv))
 
     @classmethod
     def _parser(cls) -> argparse.ArgumentParser:
@@ -237,29 +265,80 @@ class VPipePlugin:
             help=f"what to do with a line that fails: {what} (default: %(default)s)",
         )
         parser.add_argument("-V", "--version", action=_Version, plugin=cls, help="print the version")
+        describe = parser.add_argument(
+            "--describe",
+            action=_Describe,
+            plugin=cls,
+            help="print what this plugin is and the options it takes, as JSON, and exit",
+        )
         cls.add_arguments(parser)
+        if "--onnx" in parser._option_string_actions:
+            describe.help = f"{describe.help}; with --onnx, the classes of the model too"
         return parser
+
+    @classmethod
+    def _parse(cls, argv: Sequence[str] | None) -> tuple[argparse.ArgumentParser, argparse.Namespace]:
+        """Parses a command line. With `--describe`, prints the plugin's description
+        on stdout instead, as one JSON object on a line, and exits with status 0."""
+        parser = cls._parser()
+        args = parser.parse_args(argv)
+        description: dict[str, Any] | None = args.describe
+        if description is None:
+            return parser, args
+        # By convention, the model is --onnx, and its class names --labels
+        onnx: str | None = getattr(args, "onnx", None)
+        if onnx is not None:
+            try:
+                description["model"] = describe_model(onnx, getattr(args, "labels", None))
+            # Whatever a file that isn't a model fails with, it is a bad option
+            except Exception as error:  # noqa: BLE001
+                parser.error(f"can't read the model {onnx}: {error}")  # exits with status 2
+        # As UTF-8 whatever the locale: a help text may hold any character
+        sys.stdout.flush()
+        sys.stdout.buffer.write(orjson.dumps(description) + b"\n")
+        sys.stdout.buffer.flush()
+        parser.exit()
+
+    @classmethod
+    def _about(cls) -> dict[str, Any]:
+        """What `--describe` says of the plugin besides its options: its release,
+        vpipe's, the protocol and the arena layout it speaks, and what it reads."""
+        return {
+            "version": cls._package_release(),
+            "vpipe": metadata.version("vpipe"),
+            "protocol": VPIPE_VERSION,
+            "layout": LAYOUT_VERSION,
+            "kind": "stage",
+            "reads": "meta" if _reads_meta(cls) else "frames",
+        }
+
+    @classmethod
+    def _package_release(cls) -> str | None:
+        """The release of the package that holds the plugin: the one named after
+        its top-level module (`vpipe_detect` is `vpipe-detect`), or else the one
+        that installed it. None for a plugin that no package holds, such as a
+        script."""
+        module = cls.__module__.partition(".")[0]
+        if module == "__main__":
+            return None
+        names = [module, *metadata.packages_distributions().get(module, [])]
+        for name in names:
+            try:
+                return metadata.version(name)
+            except metadata.PackageNotFoundError:
+                pass
+        return None
 
     @classmethod
     def version(cls) -> str:
         """What `--version` prints after the command's name: the release of the
-        package that holds the plugin, then vpipe's and the protocol it speaks.
-
-        The package is the one named after the plugin's top-level module
-        (`vpipe_detect` is `vpipe-detect`), or else the one that installed it. A
-        plugin that no package holds, such as a script, prints vpipe's alone.
+        package that holds the plugin (see `_package_release`), then vpipe's and the
+        protocol it speaks. A plugin that no package holds, such as a script,
+        prints vpipe's alone.
         """
         sdk = f"vpipe {metadata.version('vpipe')}, protocol {VPIPE_VERSION}"
-        module = cls.__module__.partition(".")[0]
-        if module == "__main__":
-            return f"({sdk})"
-        names = [module, *metadata.packages_distributions().get(module, [])]
-        for name in names:
-            try:
-                return f"{metadata.version(name)} ({sdk})"
-            except metadata.PackageNotFoundError:
-                pass
-        return f"({sdk})"
+        release = cls._package_release()
+        return f"({sdk})" if release is None else f"{release} ({sdk})"
 
     @classmethod
     def _build(cls, parser: argparse.ArgumentParser, args: argparse.Namespace) -> Self:
@@ -277,11 +356,10 @@ class VPipePlugin:
         The entry point of a plugin: call `MyPlugin.main()` at the end of a script,
         or point a console script at it (`vpipe-my = "my_module:MyPlugin.main"`).
         """
-        # --help and usage errors still print to stdout. From here on, stdout is
-        # protected, so that what the plugin prints while it builds (a library
-        # loading or compiling a model, say) can't reach the pipe
-        parser = cls._parser()
-        args = parser.parse_args(argv)
+        # --help, --describe and usage errors still print to stdout. From here on,
+        # stdout is protected, so that what the plugin prints while it builds (a
+        # library loading or compiling a model, say) can't reach the pipe
+        parser, args = cls._parse(argv)
         _protect_stdout(cls.__name__)
         try:
             plugin = cls._build(parser, args)

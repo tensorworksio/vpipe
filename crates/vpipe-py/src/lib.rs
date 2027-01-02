@@ -210,6 +210,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(shm_dir, m)?)?;
     m.add_function(wrap_pyfunction!(shm_path, m)?)?;
     m.add("VPIPE_VERSION", libvpipe_shm::VPIPE_VERSION)?;
+    m.add("LAYOUT_VERSION", libvpipe_shm::LAYOUT_VERSION)?;
     m.add("NO_FRAME", libvpipe_shm::NO_FRAME)?;
     m.add("StaleFrameError", m.py().get_type::<StaleFrameError>())?;
     m.add_class::<PyShmArena>()?;

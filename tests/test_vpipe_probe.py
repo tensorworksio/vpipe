@@ -1,11 +1,35 @@
 """vpipe-probe: where frames wait in a pipeline."""
 
+import json
 import re
 from pathlib import Path
 
 from vpipe import shm_path
 
 from conftest import PROBE, SINK, TESTSRC, probe_summary, run_pipeline, source
+
+
+def test_probe_json_emits_structured_events(tmp_path: Path, shm_name: str) -> None:
+    src = source(shm_name, "--lavfi", TESTSRC, "--realtime", "--frames", "40")
+    lines, codes, pipeline = run_pipeline(
+        tmp_path,
+        [src],
+        [[PROBE, "--name", "src", "--interval", "0.1", "--json"], [SINK]],
+    )
+    assert codes == [0, 0, 0], [pipeline.stderr(i) for i in range(3)]
+    assert len(lines) == 40
+
+    events = [json.loads(line) for line in pipeline.stderr(1).splitlines() if line.strip()]
+    kinds = [event["event"] for event in events]
+    assert kinds[0] == "first_line"
+    assert events[0]["probe"] == "src"
+    assert events[0]["shm_name"] == shm_name
+    assert "report" in kinds
+    assert kinds[-1] == "summary"
+    assert events[-1]["reason"] == "eof"
+    assert events[-1]["lines"] == 40
+    assert events[-1]["dropped"] == 0
+    assert not shm_path(shm_name).exists()
 
 
 def test_probes_show_where_frames_wait(tmp_path: Path, shm_name: str, plugin: list[str]) -> None:

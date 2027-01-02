@@ -1,5 +1,6 @@
 """What the plugins' tests (plugins/*/tests/) share with the tests of tests/:
-test arena names, Tinygrad devices and tiny detection models.
+test arena names, Tinygrad devices, tiny detection models, and the golden files of
+interface/README.md.
 
 pytest.ini puts tests/ on the path, so every test imports them with
 `from helpers import ...`. Fixtures and hooks stay in conftest.py, which only the
@@ -7,10 +8,15 @@ tests of tests/ see.
 """
 
 import functools
+import json
+import os
+import subprocess
+import sys
 import uuid
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import numpy.typing as npt
@@ -30,6 +36,71 @@ def temp_shm_name() -> Generator[str]:
         yield name
     finally:
         shm_path(name).unlink(missing_ok=True)
+
+
+# --- The golden files of interface/README.md: what each command prints for a program ---
+
+GOLDEN = Path(__file__).resolve().parent.parent / "interface"
+# A plugin names its models folder in the help of --onnx: the golden files were
+# written with this one (`uv run invoke golden`)
+GOLDEN_MODELS = "/models"
+
+
+def run_command(command: str, *args: str) -> subprocess.CompletedProcess[str]:
+    """Runs the console script `command`, next to the interpreter, with no input,
+    and with the models folder of the golden files."""
+    return subprocess.run(
+        [str(Path(sys.executable).parent / command), *args],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        check=False,
+        text=True,
+        timeout=60,
+        env={**os.environ, "VPIPE_MODELS": GOLDEN_MODELS},
+    )
+
+
+def describe_command(command: str, *args: str) -> dict[str, Any]:
+    """What `command` prints with --describe (and `args`): one JSON object on one
+    line of stdout, and nothing else."""
+    result = run_command(command, "--describe", *args)
+    assert result.returncode == 0, result.stderr
+    assert result.stderr == ""
+    assert result.stdout.endswith("\n") and result.stdout.count("\n") == 1, result.stdout
+    description = json.loads(result.stdout)
+    assert isinstance(description, dict)
+    return description
+
+
+def check_golden(command: str) -> dict[str, Any]:
+    """Checks what `command` describes against its golden file, and that it holds
+    every option of --help, in its order. Returns the description.
+    `uv run invoke golden` rewrites the file, which a change of options calls for."""
+    path = GOLDEN / "describe" / f"{command}.json"
+    description = describe_command(command)
+    assert description == json.loads(path.read_text(encoding="utf-8")), (
+        f"{command} --describe no longer prints {path}: if its options changed on "
+        "purpose, run `uv run invoke golden` and review the diff"
+    )
+    assert description["name"] == command
+    in_help = help_options(run_command(command, "--help").stdout)
+    assert {"help", "version", "describe"} < set(in_help)
+    assert [option["name"] for option in description["options"]] == [
+        option for option in in_help if option not in ("help", "version", "describe")
+    ]
+    return description
+
+
+def help_options(help_text: str) -> list[str]:
+    """The options of a plugin's --help, in its order, by their long flag without
+    its dashes. argparse starts the line of an option with 2 spaces; its help
+    text is further in."""
+    options = []
+    for line in help_text.splitlines():
+        if line.startswith("  -"):
+            flag = next(word for word in line.replace(",", " ").split() if word.startswith("--"))
+            options.append(flag.removeprefix("--"))
+    return options
 
 
 # --- Tinygrad devices: the CPU, and the default device when it is another -------

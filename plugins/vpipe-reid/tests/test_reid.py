@@ -12,7 +12,7 @@ from tinygrad.helpers import Context
 from vpipe import Frame, check_detection
 from vpipe_reid import MEAN, STD, ReidPlugin
 
-from helpers import DEVICES, tiny_classifier_onnx
+from helpers import DEVICES, check_golden, tiny_classifier_onnx
 
 RED = [1.0, 0.0, 0.0]
 BLUE = [0.0, 0.0, 1.0]
@@ -147,3 +147,7 @@ def test_a_frame_without_detections_is_left_as_it_is(model_path: str) -> None:
     plugin = ReidPlugin(model_path)
 
     assert plugin.process_frame(_frame(), {"memory": {}}) == {"memory": {}}
+
+
+def test_describe_prints_the_golden_file() -> None:
+    assert check_golden("vpipe-reid")["reads"] == "frames"

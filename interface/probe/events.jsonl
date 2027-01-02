@@ -1,0 +1,4 @@
+{"event":"first_line","probe":"src","t_ns":1795854795109884305,"shm_name":"/vpipe_src_40063"}
+{"event":"report","probe":"src","t_ns":1795854796109991002,"interval_s":1.0,"lines":30,"fps":30.0,"latency_ms":{"p50":0.02,"max":0.11},"dropped":0,"total":{"lines":30,"dropped":0},"pools":{"/vpipe_src_40063":{"busy":1,"slots":16}}}
+{"event":"summary","probe":"src","t_ns":1795854798110120417,"reason":"eof","lines":90,"seconds":3.0,"fps":30.0,"dropped":0,"latency_ms":{"mean":0.02,"max":0.14}}
+{"event":"warning","probe":"src","t_ns":1795854797000000000,"message":"invalid JSON","line":42}

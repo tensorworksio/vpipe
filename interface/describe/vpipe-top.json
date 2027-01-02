@@ -1,0 +1,49 @@
+{
+  "interface": 1,
+  "name": "vpipe-top",
+  "version": "0.1.0",
+  "protocol": "1.1",
+  "layout": 1,
+  "kind": "tool",
+  "reads": "none",
+  "summary": "Show the vpipe arenas: busy slots, frame rate, and the processes that map them. Refreshes until Ctrl+C on a terminal, prints once otherwise",
+  "description": null,
+  "options": [
+    {
+      "name": "once",
+      "flags": [
+        "--once"
+      ],
+      "type": "flag",
+      "required": false,
+      "repeatable": false,
+      "help": "Print the arenas once and exit"
+    },
+    {
+      "name": "interval",
+      "flags": [
+        "--interval"
+      ],
+      "type": "float",
+      "metavar": "INTERVAL",
+      "default": 1.0,
+      "min": 0.1,
+      "required": false,
+      "repeatable": false,
+      "help": "Seconds between two refreshes"
+    },
+    {
+      "name": "json",
+      "flags": [
+        "--json"
+      ],
+      "type": "flag",
+      "required": false,
+      "repeatable": false,
+      "help": "Write each snapshot as a JSON line"
+    }
+  ],
+  "groups": [],
+  "positionals": [],
+  "trailing": null
+}

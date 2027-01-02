@@ -5,6 +5,7 @@ use serde_json::Value;
 use std::collections::hash_map::{Entry, HashMap};
 use std::io::{self, BufRead, Write};
 use std::process::ExitCode;
+use vpipe_cli::describe::{self, Role};
 use vpipe_cli::pipe::{exit_for_closed_stdout, watch_stdout};
 use vpipe_cli::protocol::SlotRef;
 
@@ -86,7 +87,7 @@ fn closed_stdout() -> ! {
 struct Args {}
 
 fn main() -> ExitCode {
-    Args::parse();
+    let Args {} = describe::parse(Role::Sink, &[]);
     // The next stage exited, found by the watch, even while no line comes (the lines
     // left in stdin hold their slots, and the stages before may be waiting for them),
     // or by a failed write

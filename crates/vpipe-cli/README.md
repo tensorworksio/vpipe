@@ -2,7 +2,7 @@
 
 This crate holds the native binaries that do the **plumbing** of a pipeline: they bring frames into shared memory, route JSONL lines between parallel branches, and give slots back to the pool. They run no inference, start in milliseconds, and only touch shared memory through [`libvpipe-shm`](../libvpipe-shm/README.md).
 
-This README defines the [words used here](#words-used-here), and explains [how a pipeline works](#how-a-pipeline-works), the [message format](#the-message-format-jsonl) every stage reads and writes, the [rules](#rules-every-stage-must-follow) every stage follows, how to [build pipelines](#building-pipelines) of several branches or cameras, and how to [monitor](#monitoring-a-pipeline) them.
+This README defines the [words used here](#words-used-here), and explains [how a pipeline works](#how-a-pipeline-works), the [message format](#the-message-format-jsonl) every stage reads and writes, the [rules](#rules-every-stage-must-follow) every stage follows, how to [build pipelines](#building-pipelines) of several branches or cameras, how to [monitor](#monitoring-a-pipeline) them, and how a [program](#driving-vpipe-from-a-program) asks a tool what it is.
 
 | Binary | Status | Role | `ref_count` effect |
 | :--- | :--- | :--- | :--- |
@@ -10,6 +10,7 @@ This README defines the [words used here](#words-used-here), and explains [how a
 | [`vpipe-source`](#vpipe-source) | ✅ Available | Decodes a webcam, a video file or an RTSP stream into the ring buffer | 0 → 1 |
 | [`vpipe-probe`](#vpipe-probe) | ✅ Available | Passes lines through and reports frame rate, latency, drops and pool occupancy | none |
 | [`vpipe-view`](#vpipe-view) | ✅ Available | Passes lines through and shows their frames with the detections drawn (ffplay), or records them (ffmpeg) | none |
+| [`vpipe-tap`](#vpipe-tap) | ✅ Available | Passes lines through and sends their frames to the programs that ask for them, on a Unix socket | none |
 | [`vpipe-top`](#vpipe-top) | ✅ Available | Shows every arena from outside the pipelines: busy slots, frame rate, processes | none |
 | [`vpipe-tee`](#vpipe-tee) | ✅ Available | Copies each line to `stdout` and to each FILE given: one branch each, ending with its own sink | +1 per FILE |
 
@@ -123,7 +124,7 @@ The schema grows with the stages that produce its fields: a field is added when 
 
 Stages that read pixels (Python plugins, `vpipe-view`) check each line before reading its frame: a missing `memory` field, another `vpipe_version`, or a pixel format other than `posix_shm` / `uint8` / `HWC` / `RGB` is an error (`vpipe.ProtocolError` in Python). Python and Rust apply the same rules with the same messages, tested on the shared cases of `tests/fixtures/`. See the [SDK README](../../python/vpipe/README.md#which-lines-are-accepted). Stages that only release slots read `memory.shm_name`, `memory.slot_id` and `frame_id` alone, so that a line no stage could read is still released.
 
-Every tool and plugin prints the protocol and layout it speaks with `--version`: `vpipe-source 0.1.0 (protocol 1.1, layout 1)`, or `vpipe-detect 0.1.0 (vpipe 0.1.0, protocol 1.1)` for a plugin, whose layout is vpipe's. Stages of different releases can share a pipeline as long as these match: [`CHANGELOG.md`](../../CHANGELOG.md) names them for each release.
+Every tool and plugin prints the protocol and layout it speaks with `--version`: `vpipe-source 0.1.0 (protocol 1.1, layout 1)`, or `vpipe-detect 0.1.0 (vpipe 0.1.0, protocol 1.1)` for a plugin, whose layout is vpipe's. Stages of different releases can share a pipeline as long as these match: [`CHANGELOG.md`](../../CHANGELOG.md) names them for each release. A program reads them, with every option of the tool, in what `--describe` prints: see [Driving vpipe from a program](#driving-vpipe-from-a-program).
 
 ---
 
@@ -358,6 +359,65 @@ The recording starts at the first frame `vpipe-view` gets: the source's first on
 
 **Exit.** At the end of `stdin` it lets each child finish (`ffplay -autoexit` closes its window after the last frame) and exits with status 0. Closing the window is not an error: the lines keep going through, without a window. It exits with status 1 if `ffplay` or `ffmpeg` can't start or fails (no display, a bad option, ...): the lines go through anyway, since later stages must release their slots. When the next stage exits, even while no line comes, it stops at once with status 1: the window closes, and a recording ends with the frames it got.
 
+## `vpipe-tap`
+
+Sends the frames going past it to the programs that ask for them, over a Unix socket. It is for a program that shows a pipeline at work, such as a page in a browser. Like `vpipe-probe`, it only watches: it passes every line on byte for byte, and never touches a `ref_count`.
+
+```bash
+vpipe-source --device /dev/video0 | vpipe-tap --socket /tmp/cam.sock | vpipe-sink > events.jsonl
+```
+
+A program connects whenever it likes, says what it wants, and gets each frame with its JSON line. This one, in Python, saves the next frame as a picture 640 pixels wide:
+
+```python
+import json, socket, struct
+
+tap = socket.socket(socket.AF_UNIX)
+tap.connect("/tmp/cam.sock")
+stream = tap.makefile("rwb")
+
+def receive():
+    header, payload = struct.unpack("<II", stream.read(8))
+    return json.loads(stream.read(header)), stream.read(payload)
+
+print(receive()[0])  # {'type': 'hello', 'interface': 1, 'name': None, 'protocol': '1.1'}
+ask = json.dumps({"type": "subscribe", "frames": True, "max_width": 640}).encode()
+stream.write(struct.pack("<II", len(ask), 0) + ask)
+stream.flush()
+frame, pixels = receive()
+with open("frame.ppm", "wb") as picture:
+    picture.write(b"P6 %d %d 255\n" % (frame["width"], frame["height"]) + pixels)
+```
+
+[`interface/README.md`](../../interface/README.md#vpipe-tap-frames-on-demand) defines every message, and [`interface/tap/messages.json`](../../interface/tap/messages.json) has one of each.
+
+```mermaid
+flowchart TD
+    IN["next line on stdin"] --> WANTED{"a client is due a frame?"}
+    WANTED -->|"no"| PASS["write the line to stdout,<br/>without parsing it"]
+    PASS --> IN
+    WANTED -->|"yes"| COPY["parse the line and copy its pixels, checking before<br/>and after that the slot holds its frame (check_frame)"]
+    COPY --> OUT["write the line to stdout"]
+    OUT --> GIVE["put the frame in the mailbox<br/>of each client that is ready"]
+    GIVE --> IN
+    GIVE -.-> THREAD["a thread per client: reduce the frame<br/>to the size asked for, and send it"]
+```
+
+**Never slower than the pipeline.** Each client has a mailbox of one frame. While it still receives a frame, it misses the next ones, and the frame it then gets says how many (`skipped`). A client that stops reading holds back neither the pipeline nor the other clients.
+
+**Nothing when nobody watches.** Without a client that wants frames, a line costs a read and a write.
+
+**Smaller pictures.** `max_width` and `max_height` reduce the frame before it is sent, and keep its proportions. Each pixel is the average of those it stands for.
+
+**Stale lines.** A line whose slot was refilled since (see [stale lines](../libvpipe-shm/README.md#stale-lines)) gives no frame. The first line that can't be read is reported on `stderr`. Every line goes on, for the sink to report it.
+
+| Option | Default | Description |
+| :--- | :--- | :--- |
+| `--socket PATH` | required | Unix socket to listen on. Only your user can connect to it. A socket left by a tap that was killed is replaced. One that another tap listens on, or a file that isn't a socket, is an error |
+| `--name NAME` | — | Name sent to each client, to tell the taps of one pipeline apart |
+
+**Exit.** At the end of `stdin` it tells its clients (`end`), waits for them half a second at most, and exits with status 0. When the next stage exits, even while no line comes, it stops at once with status 1. A signal stops it with status 130. The socket file is removed each time, but not after a `SIGKILL`.
+
 ## `vpipe-top`
 
 Shows every arena of the [arena directory](../libvpipe-shm/README.md#where-arenas-live) (`/dev/shm` on Linux), like `top` does for processes. It isn't a stage: it runs on its own, next to any number of pipelines, and redraws its view every second until Ctrl+C.
@@ -562,13 +622,14 @@ The kernel guarantees that a `write()` of at most `PIPE_BUF` bytes to a pipe is 
 
 ## Monitoring a pipeline
 
-Three tools watch a pipeline without changing it: none of them retains or releases a slot.
+Four tools watch a pipeline without changing it: none of them retains or releases a slot.
 
 | Question | Tool |
 | :--- | :--- |
 | Which pipelines are running, and how many of their slots are busy? | [`vpipe-top`](#vpipe-top), in another terminal. An arena that no process maps any more was left by a source killed with `SIGKILL`: it shows the `rm` command that removes it |
 | How fast do frames go past this point of the pipe, how old are they, and how many were dropped? | [`vpipe-probe --name NAME`](#vpipe-probe), anywhere in the pipe, as many times as you like. Two of them around a plugin show whether frames wait in front of it |
 | What does this stage see? | [`vpipe-view`](#vpipe-view), anywhere in the pipe: it draws the detections of the lines going past |
+| Can a program of mine show it instead? | [`vpipe-tap`](#vpipe-tap), anywhere in the pipe: a program connects to it, at any time, and gets the frames with their lines |
 
 ```bash
 vpipe-top --once     # every arena, printed once (vpipe-top alone refreshes it every second)
@@ -591,9 +652,52 @@ On macOS, the arenas are files in `$TMPDIR`. Set `VPIPE_SHM_DIR` to put them som
 
 ---
 
+## Driving vpipe from a program
+
+`--help` is written for people. A program that builds pipelines and starts them, such as [vpipe-studio](https://github.com/tensorworksio/vpipe-studio), asks a tool what it is with `--describe` instead. Every `vpipe-*` tool takes it, and so does every [plugin](../../python/vpipe/README.md#describing-a-plugin-to-a-program).
+
+```bash
+vpipe-probe --describe
+```
+
+It prints one JSON object on one line of `stdout`, shown here on several, and exits with status 0:
+
+```json
+{"interface": 1, "name": "vpipe-probe", "version": "0.1.0", "protocol": "1.1", "layout": 1,
+ "kind": "stage", "reads": "meta",
+ "summary": "Pass JSONL lines through unchanged and report the frame rate, latency, dropped frames and pool occupancy on stderr",
+ "description": null,
+ "options": [
+   {"name": "name", "flags": ["--name"], "type": "string", "metavar": "NAME", "required": false,
+    "repeatable": false, "help": "Name shown in the reports, to tell the vpipe-probe of one pipeline apart"},
+   {"name": "interval", "flags": ["--interval"], "type": "float", "metavar": "INTERVAL", "default": 1.0,
+    "required": false, "repeatable": false, "help": "Seconds between two reports"}
+ ],
+ "groups": [], "positionals": [], "trailing": null}
+```
+
+The tool reads no line and maps no arena, and needs none of the arguments it otherwise requires: `vpipe-source --describe` takes no input, `vpipe-tee --describe` no `FILE`. Other options may come with it. They are checked as usual, so a bad one is still a usage error, with status 2.
+
+| Key | What it tells |
+| :--- | :--- |
+| `kind`, `reads` | Where the tool goes in a pipe. `kind` is `source` (`vpipe-source`), `stage`, `sink` (`vpipe-sink`) or `tool` (`vpipe-top`, outside the pipes). `reads` is `frames` for a stage that reads the pixels, which goes before the sink (`vpipe-view`), `meta` for one that reads only the JSON, and `none` |
+| `version`, `protocol`, `layout` | What `--version` prints: the release, the `vpipe_version` it speaks and the arena layout it maps |
+| `options` | Every option of `--help`, in its order, but `--help`, `--version` and `--describe`: its `type` (`flag`, `string`, `int`, `float`, `path`, `choice`), its `default`, the bounds of a number (`min`, `max`), the `choices` of a `choice`, whether it is `required` or `repeatable`, and the options it `requires` or `conflicts` with |
+| `groups` | Options that go together: exactly one of the four inputs of `vpipe-source` |
+| `positionals` | The arguments without a flag: the `FILE`s of `vpipe-tee` |
+| `trailing` | What follows `--`: the ffmpeg options of `vpipe-view` |
+
+[`interface/README.md`](../../interface/README.md) is the reference: every key and every type, and what else a program may rely on. It is a contract between vpipe and the programs that drive it, so a change starts in that file.
+
+**It can't drift from the options.** `vpipe_cli::describe` reads the description from the clap command that parses the command line. clap keeps two things to itself. What an option requires is found by asking its parser. The bounds of a number are declared by the tool, next to its options, and checked against its parser every time the tool is described: a bound that isn't the one the tool checks makes `--describe` fail.
+
+**Golden files.** [`interface/describe/`](../../interface/describe) holds what each tool and each official plugin prints, one file each. The tests compare them, so an option can't change without its file, and a program copies them to test its own reader without running vpipe. After a change of options, `uv run invoke golden` rewrites them: review their diff, since it is what the programs will see.
+
+---
+
 ## Development
 
-Every binary is a folder in `src/bin/`, `src/bin/vpipe-<name>/main.rs` plus the modules only it uses (`vpipe-source/ffmpeg.rs`), and Cargo picks it up automatically. Code that several binaries share lives in the crate's library, `src/lib.rs`: `protocol` reads the JSONL fields they need: `SlotRef` (the slot to release), `Memory` (the frame, checked like `vpipe.check_line`) and `Detection` (checked like `vpipe.check_detection`), `draw` draws detections on a copy of a frame, and `pipe` tells when the reader of a pipe or a FIFO has exited (on macOS, a FIFO only shows it to a write).
+Every binary is a folder in `src/bin/`, `src/bin/vpipe-<name>/main.rs` plus the modules only it uses (`vpipe-source/ffmpeg.rs`), and Cargo picks it up automatically. Code that several binaries share lives in the crate's library, `src/lib.rs`: `protocol` reads the JSONL fields they need: `SlotRef` (the slot to release), `Memory` (the frame, checked like `vpipe.check_line`) and `Detection` (checked like `vpipe.check_detection`), `draw` draws detections on a copy of a frame, `pipe` tells when the reader of a pipe or a FIFO has exited (on macOS, a FIFO only shows it to a write), and `describe` parses the command line of every binary (`describe::parse`, instead of clap's `Args::parse()`), which gives each one [`--describe`](#driving-vpipe-from-a-program).
 
 ```bash
 cargo build  --release --package vpipe-cli   # → target/release/vpipe-sink, ...
